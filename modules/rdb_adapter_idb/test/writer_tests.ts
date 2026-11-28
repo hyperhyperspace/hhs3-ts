@@ -5,8 +5,8 @@
 import "fake-indexeddb/auto";
 
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { projectGroup, syncGroup, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { createTypedGroup, rdbRows, recordWriter } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+import { projectGroup, QueryEngine, syncGroup, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { createTypedGroup, rdbRows, recordWriter, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
 
 import { IdbTarget } from "../src/idb_target.js";
 
@@ -79,7 +79,38 @@ function observerCase(listening: boolean): { name: string; invoke: () => Promise
     };
 }
 
+// A tab's watch of a row it wrote, settled by the host in another target:
+// the settle, broadcast, reaches the tab with no forwarding.
+const rowHashCase = {
+    name: "[ADPTI-14] a second target's watchRowHash gets the hash of a row written there once the host's settle reaches it over the BroadcastChannel",
+    invoke: async () => {
+        const name = uniqueDbName('row-hash');
+        const host = await IdbTarget.open(name, { captureChanges: true });
+        const { group, admin } = await createTypedGroup();
+        try {
+            await projectGroup(group, host);
+            await recordWriter(host, 'auto', admin);
+            const tab = await IdbTarget.open(name);
+            const engine = new QueryEngine(tab);
+            try {
+                const id = await tab.openWriter().insert('things', { label: 'a' });
+                const got: string[] = [];
+                engine.source.watchRowHash('things', id, (hash) => { got.push(hash); });
+                await syncGroup(group, host, { writer: admin });
+                await until(() => got.length > 0);
+                const row = (await rdbRows(group, 'things'))[0];
+                assertEquals(JSON.stringify(got), JSON.stringify([row?.rowId]), "the tab's watch is called once, with rdb's row hash");
+            } finally {
+                engine.close();
+                tab.close();
+            }
+        } finally {
+            host.close();
+        }
+    },
+};
+
 export const idbWriterTests = {
     title: '[ADPTI] IndexedDB: HIP-20 writer on a second target',
-    tests: [observerCase(true), observerCase(false)],
+    tests: [observerCase(true), observerCase(false), rowHashCase],
 };

@@ -1,9 +1,9 @@
-import { assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 
 import { QueryEngine } from "../src/query_monitor.js";
 import { MemoryTarget } from "../src/memory_target.js";
 import type { QuerySnapshot, QuerySubscription } from "../src/query_builder.js";
-import type { OpEvent, RowAction } from "../src/types.js";
+import type { OpEvent, RowAction, SyncStatus, TargetCommitListener } from "../src/types.js";
 
 async function table(target: MemoryTarget): Promise<void> {
     await target.apply('g', [{
@@ -65,6 +65,42 @@ function countQueries(target: MemoryTarget, latencyMs = 0): string[] {
         return original(plan);
     };
     return tables;
+}
+
+// Settles a local insert of `notes` as ingestion would: its outbox rows leave,
+// and its mapping is written. A refused insert whose local id had no identity
+// is marked `ingestion_failure`, and its row is removed (HIP-29's settle).
+async function mapInsert(target: MemoryTarget, localId: number, rowId: string, status: SyncStatus = 'active'): Promise<void> {
+    const consumed = (await target.drainChanges()).changes
+        .filter((change) => change.table === 'notes' && change.localId === localId).map((change) => change.id);
+    await target.commitIngest({
+        consumed,
+        inserts: [{ table: 'notes', localId, rowId, uuid: `u-${rowId}`, status }],
+        ...(status === 'ingestion_failure' ? { orphans: [{ table: 'notes', localId }] } : {}),
+    });
+}
+
+// The row of each row hash lookup the target answers from now on. With
+// `hold`, the first lookup reads the target, then waits for `hold` before it
+// returns what it read.
+function countLookups(target: MemoryTarget, hold?: Promise<void>): string[] {
+    const asked: string[] = [];
+    const original = target.rowIdentityForLocalId.bind(target);
+    let first = true;
+    target.rowIdentityForLocalId = async (table, id) => {
+        asked.push(`${table}#${id}`);
+        const held = first && hold !== undefined;
+        first = false;
+        const found = await original(table, id);
+        if (held) await hold;
+        return found;
+    };
+    return asked;
+}
+
+// How many rows the engine waits for the hash of.
+function waiting(engine: QueryEngine): number {
+    return (engine as unknown as { waiters: Map<string, unknown> }).waiters.size;
 }
 
 // What the engine holds: its monitors and its query sets.
@@ -506,6 +542,228 @@ export const queryMonitorTests = {
                 target.localInsert('folders', { name: 'bag' });
                 await pause();
                 assertEquals(queries.length, before, 'and later writes run no query');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ26] a settle that reverts nothing re-runs no query and leaves the snapshot as it was',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const sub = engine.monitor(engine.selectFrom('notes'));
+                const seen = await live(sub);
+                const queries = countQueries(target);
+                const id = target.localInsert('notes', { title: 'a', folder_id: null });
+                await pause();
+                assertEquals(`${queries.length} ${seen.length} ${ids(sub.getSnapshot().data)}`, `1 1 ${id}`, 'the insert re-ran the query once and shows');
+                const shown = sub.getSnapshot();
+                await mapInsert(target, id, 'R1');
+                await pause();
+                assertEquals(`${queries.length} ${seen.length}`, '1 1', 'its settle runs no query and delivers nothing');
+                assertTrue(sub.getSnapshot() === shown, 'and the snapshot is the same object');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ27] watchRowHash gives a projected row its hash once, after one lookup',
+            invoke: async () => {
+                const target = new MemoryTarget();
+                await table(target);
+                await project(target, [note('N1', 'a')]);
+                const id = (await target.localIdForRowHash('notes', 'N1'))!;
+                const engine = new QueryEngine(target);
+                const asked = countLookups(target);
+                const got: string[] = [];
+                engine.watchRowHash('notes', id, (hash) => { got.push(hash); });
+                await pause();
+                assertEquals(`${got.join(',')} ${asked.length} ${waiting(engine)}`, 'N1 1 0', 'its hash, after one lookup, with nothing left waiting');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ28] a row written here gets its hash at the settle that maps it, and later settles look nothing up for it',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const a = target.localInsert('notes', { title: 'a', folder_id: null });
+                const asked = countLookups(target);
+                const got: string[] = [];
+                engine.watchRowHash('notes', a, (hash) => { got.push(hash); });
+                await pause();
+                assertEquals(`${got.length} ${asked.length} ${waiting(engine)}`, '0 1 1', 'no hash yet, after one lookup, and the row waits');
+                await mapInsert(target, a, 'RA');
+                await pause();
+                assertEquals(`${got.join(',')} ${asked.length} ${waiting(engine)}`, 'RA 2 0', 'its settle delivers the hash');
+                const b = target.localInsert('notes', { title: 'b', folder_id: null });
+                await mapInsert(target, b, 'RB');
+                await pause();
+                assertEquals(`${got.join(',')} ${asked.length}`, 'RA 2', 'a later settle looks nothing up for it and delivers nothing again');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ29] a settle that maps another row makes a waiting row look again and keep waiting',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const a = target.localInsert('notes', { title: 'a', folder_id: null });
+                const b = target.localInsert('notes', { title: 'b', folder_id: null });
+                const asked = countLookups(target);
+                const got: string[] = [];
+                engine.watchRowHash('notes', a, (hash) => { got.push(hash); });
+                await pause();
+                await mapInsert(target, b, 'RB');
+                await pause();
+                assertEquals(`${got.length} ${asked.length} ${waiting(engine)}`, '0 2 1', "B's settle makes A look again, find nothing, and wait");
+                await mapInsert(target, a, 'RA');
+                await pause();
+                assertEquals(got.join(','), 'RA', "A's own settle delivers its hash");
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ30] a settle whose event arrives while a lookup that read before it is running makes the row look again',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const a = target.localInsert('notes', { title: 'a', folder_id: null });
+                let release!: () => void;
+                const hold = new Promise<void>((resolve) => { release = resolve; });
+                const asked = countLookups(target, hold);
+                const got: string[] = [];
+                engine.watchRowHash('notes', a, (hash) => { got.push(hash); });
+                // The first lookup has read the target, which has no mapping
+                // yet, and is held; the settle commits and sends its event.
+                await mapInsert(target, a, 'RA');
+                release();
+                await pause();
+                assertEquals(`${got.join(',')} ${asked.length}`, 'RA 2', 'the hash comes with no further settle, from a second lookup');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ31] a refused insert ends its wait with nothing delivered, and has no row hash',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const a = target.localInsert('notes', { title: 'a', folder_id: null });
+                const asked = countLookups(target);
+                const got: string[] = [];
+                engine.watchRowHash('notes', a, (hash) => { got.push(hash); });
+                await pause();
+                await mapInsert(target, a, 'RA', 'ingestion_failure');
+                await pause();
+                assertEquals(`${got.length} ${waiting(engine)} ${asked.length}`, '0 0 2', 'nothing is delivered, and the row no longer waits');
+                const b = target.localInsert('notes', { title: 'b', folder_id: null });
+                await mapInsert(target, b, 'RB');
+                await pause();
+                assertEquals(asked.length, 2, 'later settles look nothing up for it');
+                assertEquals(await engine.source.rowHash('notes', a), undefined, 'rowHash gives nothing for it');
+                assertEquals(JSON.stringify(await target.rowIdentityForLocalId('notes', a)), JSON.stringify({ rowHash: 'RA', status: 'ingestion_failure' }),
+                    'while its mapping keeps the refused hash, marked');
+                engine.close();
+            },
+        },
+        {
+            name: "[ADPTQ32] a voided row's mapping, marked deleted, still gives its hash, and a reinstate keeps its local id and hash",
+            invoke: async () => {
+                const target = new MemoryTarget();
+                await table(target);
+                await project(target, [note('N1', 'a')]);
+                const id = (await target.localIdForRowHash('notes', 'N1'))!;
+                await project(target, [gone('notes', 'N1')], [flip('void', 'OP1', { table: 'notes', rowId: 'N1' })]);
+                assertEquals((await target.rowIdentityForLocalId('notes', id))?.status, 'deleted', 'the void marks its mapping deleted');
+                const engine = new QueryEngine(target);
+                const got: string[] = [];
+                engine.watchRowHash('notes', id, (hash) => { got.push(hash); });
+                await pause();
+                assertEquals(got.join(','), 'N1', 'a watch started then gives its hash');
+                await project(target, [note('N1', 'a')], [flip('reinstate', 'OP1', { table: 'notes', rowId: 'N1' })]);
+                assertEquals(await target.localIdForRowHash('notes', 'N1'), id, 'the reinstate brings the row back under the same local id');
+                assertEquals(JSON.stringify(await target.rowIdentityForLocalId('notes', id)), JSON.stringify({ rowHash: 'N1', status: 'active' }),
+                    'with the same hash, marked active');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ33] a stopped watch gets nothing and is looked up no more, a watch stopped during a delivery is skipped, and close ends every wait',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const a = target.localInsert('notes', { title: 'a', folder_id: null });
+                const asked = countLookups(target);
+                const got: string[] = [];
+                const stop = engine.watchRowHash('notes', a, (hash) => { got.push(`stopped ${hash}`); });
+                await pause();
+                stop();
+                stop();
+                assertEquals(waiting(engine), 0, 'a stopped watch, stopped twice, leaves no wait');
+                await mapInsert(target, a, 'RA');
+                await pause();
+                assertEquals(`${got.length} ${asked.length}`, '0 1', 'its settle delivers nothing and looks nothing up');
+
+                // Two watches of one row: the first, when called, stops the second.
+                const b = target.localInsert('notes', { title: 'b', folder_id: null });
+                let stopSecond = (): void => {};
+                engine.watchRowHash('notes', b, (hash) => { got.push(`first ${hash}`); stopSecond(); });
+                stopSecond = engine.watchRowHash('notes', b, (hash) => { got.push(`second ${hash}`); });
+                await mapInsert(target, b, 'RB');
+                await pause();
+                assertEquals(got.join(','), 'first RB', 'a watch stopped during the delivery is not called');
+
+                const c = target.localInsert('notes', { title: 'c', folder_id: null });
+                engine.watchRowHash('notes', c, (hash) => { got.push(`closed ${hash}`); });
+                engine.close();
+                assertEquals(waiting(engine), 0, 'close ends every wait');
+                await mapInsert(target, c, 'RC');
+                await pause();
+                assertEquals(got.join(','), 'first RB', 'and nothing is delivered after it');
+            },
+        },
+        {
+            name: "[ADPTQ34] a reconnect makes a waiting row look again: it finds the hash of a settle the engine didn't hear",
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const a = target.localInsert('notes', { title: 'a', folder_id: null });
+                const got: string[] = [];
+                engine.watchRowHash('notes', a, (hash) => { got.push(hash); });
+                await pause();
+                const onCommit = (engine as unknown as { onCommit: TargetCommitListener }).onCommit;
+                target.removeCommitListener(onCommit);
+                await mapInsert(target, a, 'RA');
+                target.addCommitListener(onCommit);
+                await pause();
+                assertEquals(got.length, 0, 'the settle went unheard');
+                target.notifyExternalCommit({ source: 'reconnect' });
+                await pause();
+                assertEquals(got.join(','), 'RA', 'a reconnect delivers its hash');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ35] two watches of one row share its lookups, and each is called once',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const a = target.localInsert('notes', { title: 'a', folder_id: null });
+                const asked = countLookups(target);
+                const got: string[] = [];
+                engine.watchRowHash('notes', a, (hash) => { got.push(`one ${hash}`); });
+                engine.watchRowHash('notes', a, (hash) => { got.push(`two ${hash}`); });
+                await pause();
+                assertEquals(`${asked.length} ${waiting(engine)}`, '1 1', 'one lookup, and one wait');
+                await mapInsert(target, a, 'RA');
+                await pause();
+                assertEquals(`${got.join(',')} ${asked.length}`, 'one RA,two RA 2', 'one more lookup at the settle, and each watch is called once');
                 engine.close();
             },
         },

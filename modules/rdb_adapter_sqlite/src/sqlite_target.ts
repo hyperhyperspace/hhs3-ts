@@ -55,7 +55,7 @@ import {
     CheckpointMovedError, PendingChangesError, DEFAULT_KEY_TABLE, IndexDecl, IndexSpec, IndexState, IndexTarget, IngestSettle,
     KeyIndex, MaterializationTarget, MaterializedChangeSource, OpEvent, OpEventQuery, OpEventReason,
     ResolvedIndex, resolveOpEventQuery, RowAction, RowIdentityIndex, SchemaAction, StoredOpEvent, SyncMapping,
-    versionsEqual, WriterRecord, WriterRecordStore,
+    type SyncStatus, versionsEqual, WriterRecord, WriterRecordStore,
     CapturedChangeId, ChangeRecord, mergeChangeRecord, RowRevert, opEventRows, withLocalIds, type OpEventWrite,
     checkWritable, checkWrite, memberTableNames, recordedWriterKeyId, WriteRefusedError,
     type CheckedWrite, type RowValues as WriteValues, type RowWriter, type TableNameIndex, type TableShape,
@@ -1639,13 +1639,13 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const logged = this.pendingEvents ?? [];
         this.pendingEvents = undefined;
         for (const id of settle.consumed) this.emittedOutboxIds.delete(typeof id === 'number' ? id : Number.NaN);
-        if (written.size > 0 || logged.length > 0) {
-            const revertedTables = [...new Set([
-                ...written,
-                ...logged.flatMap((stored) => opEventRows(stored.event).map((row) => row.table)),
-            ])];
-            for (const listener of [...this.commitListeners]) listener({ source: 'settle', revertedTables, events: logged });
-        }
+        // Every settle is announced: one that only accepted writes re-runs no
+        // query, and wakes the row hashes waiting in watchRowHash.
+        const revertedTables = [...new Set([
+            ...written,
+            ...logged.flatMap((stored) => opEventRows(stored.event).map((row) => row.table)),
+        ])];
+        for (const listener of [...this.commitListeners]) listener({ source: 'settle', revertedTables, events: logged });
     }
 
     // Sets a row to rdb's row, or to none, then puts its changes still in the
@@ -1888,11 +1888,16 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // -----------------------------------------------------------------------
 
     async rowHashForLocalId(table: string, id: number): Promise<string | undefined> {
+        const identity = await this.rowIdentityForLocalId(table, id);
+        return identity === undefined || identity.status === 'ingestion_failure' ? undefined : identity.rowHash;
+    }
+
+    async rowIdentityForLocalId(table: string, id: number): Promise<{ rowHash: B64Hash; status: SyncStatus } | undefined> {
         this.ensureBookkeeping();
         const meta = this.loadMeta(table);
-        const row = this.db.prepare(`SELECT "row_hash" AS rh FROM ${quoteId(meta.syncTable)} WHERE "id" = ?`)
-            .get(id) as { rh: string } | undefined;
-        return row?.rh;
+        const row = this.db.prepare(`SELECT "row_hash" AS rh, "status" AS status FROM ${quoteId(meta.syncTable)} WHERE "id" = ?`)
+            .get(id) as { rh: string; status: SyncStatus } | undefined;
+        return row === undefined ? undefined : { rowHash: row.rh, status: row.status };
     }
 
     async localIdForRowHash(table: string, rowHash: string): Promise<number | undefined> {

@@ -29,7 +29,7 @@ The forward projection planner is universal, and should be usable without limita
 
 Change ingestion works at the data level only. Schema changes can only be performed directly on the **Rdb** instance, since the schema change logic imposes limitations that make concurrent state reconciliation in the face of schema updates more straightforward. The forward planner then applies schema changes safely on any projections.
 
-The projection replaces hash-based ids with database-native numeric ids, that also are used for foreign key dependencies when possible. The numeric ids are not inter-replica stable, and are meant for local usage. If the app needs to communicate off-replica, it sould use the hash-based row/key ids. They can be obtained through the query source (`rowHash(table, id)`, `localId(table, rowHash)`) and the projection (`projection.keyHashForId`) or by directly inspecting the shadow tables that maintain sync state (not recommended).
+The projection replaces hash-based ids with database-native numeric ids, that also are used for foreign key dependencies when possible. The numeric ids are not inter-replica stable, and are meant for local usage. If the app needs to communicate off-replica, it sould use the hash-based row/key ids. They can be obtained through the query source (`rowHash(table, id)`, `localId(table, rowHash)`, and `watchRowHash(table, id, onHash)` for a row that gets its hash later, see [Row identity and table names](#row-identity-and-table-names)) and the projection (`projection.keyHashForId`) or by directly inspecting the shadow tables that maintain sync state (not recommended).
 
 ## Ingestion and checkpoints
 
@@ -265,7 +265,7 @@ The engine handles the three commit streams differently:
   - A delete re-runs the monitor only if `cachedRowIds.has(localId)` (or if it deletes a cursor anchor whose sort tuple was not cached yet; once cached, the anchor's tuple is kept so the page boundary stays stable even after the anchor row is deleted).
   - An insert or update on a row already in `cachedRowIds` (or on the cursor anchor) always re-runs — that covers in-place edits and departures.
   - A row not in `cachedRowIds` is tested in memory with `evalWhere`. If it fails the `WHERE`, or falls on the wrong side of the `before`/`after` anchor tuple, or sorts past the last row of a full `limit` page, the monitor ignores it without touching the database.
-- **`settle` commits** re-run monitors on `revertedTables`: the tables of the rows the settle reverted, and of the rows its events name.
+- **`settle` commits** re-run monitors on `revertedTables`: the tables of the rows the settle reverted, and of the rows its events name. Every settle sends one. A settle that reverted nothing and logged no event sends both lists empty: it re-runs no monitor, and wakes the row hashes waiting in `watchRowHash` ([Row identity and table names](#row-identity-and-table-names)).
 
 An `apply` or `settle` commit also carries the op-events it logged, which reach the monitors as [Events in a snapshot](#events-in-a-snapshot) describes.
 
@@ -378,6 +378,17 @@ The writer offers no multi-row atomicity. Each call is its own transaction and b
 ### Row identity and table names
 
 The query source has `rowHash(table, id)` and `localId(table, rowHash)`, rdb's id of a row and back. A row has no row hash until it is ingested. `tableNames(member)` gives a member group's projected table names, keyed by their names in the schema, from the tables' meta, so a binding never builds one by hand; a member with no projected tables gives `{}`.
+
+A row written on this device gets its row hash at the settle of its ingestion: ingestion mints the row's uuid, and the hash is derived from it and the author. `watchRowHash(table, id, onHash)` waits for it, and only the hash reaches the app:
+- `onHash` is called once, with the hash: at once for a row that has one, which every row from rdb has, and otherwise when a settle gives the row one.
+- Every settle wakes the waiting rows, and so does a `reconnect`. A woken row asks the target for its mapping, whatever tables the settle names. A settle that didn't ingest the row finds nothing, and the row keeps waiting.
+- A mapping marked `active` or `deleted` gives its hash. A row that a concurrent op voided has its mapping marked `deleted`, and a later flip can reinstate it under the same local id and hash.
+- A mapping marked `ingestion_failure` belongs to an insert that ingestion refused, and its hash is no row's in rdb. The wait ends there, and `onHash` is never called. The refusal reaches the app through its query's events. `rowHash` gives `undefined` for such a row too.
+- While the host is stopped, nothing is ingested, and nothing is delivered.
+- It returns a function that stops the wait.
+- In a process that doesn't run the projection, as a client of rhost, the target hears the host's settles only when it is given the host's commits (`target.notifyExternalCommit(commit)`, see [rhost_client_node](../rhost_client_node)). Its queries need them too. Without them, the hash of a row written there never arrives. IndexedDB tabs need nothing: each settle is broadcast.
+
+React components use `useRowHash` and `useRowHashes` from [rdb_react](../rdb_react).
 
 ### Native writes
 

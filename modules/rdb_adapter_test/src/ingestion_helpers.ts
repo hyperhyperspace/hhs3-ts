@@ -97,6 +97,15 @@ export async function localRow(target: BidirectionalTarget, table: string, local
     return (await (target as unknown as QueryableTarget).executeQuery({ table })).find((r) => r.id === localId);
 }
 
+// Waits until `done()` holds, looking every 10 ms, for at most `ms`. What a
+// target delivers from its queue (IndexedDB) can arrive after the write that
+// caused it returns. It returns either way: the caller's assertion says what
+// is missing.
+export async function until(done: () => boolean, ms = 1000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
 // Live rows of an rdb group table (the assertion target: what ingestion wrote).
 export async function rdbRows(group: RTableGroup, table: string): Promise<Row[]> {
     const view = await (await group.getTable(table)).getView();

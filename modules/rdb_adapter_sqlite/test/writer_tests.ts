@@ -7,8 +7,8 @@ import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import Database from "better-sqlite3";
-import { projectGroup, syncGroup, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { createTypedGroup, rdbRows, recordWriter } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+import { projectGroup, QueryEngine, syncGroup, WriteRefusedError, type TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { createTypedGroup, rdbRows, recordWriter, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
 
 import { SqliteTarget } from "../src/sqlite_target.js";
 
@@ -137,6 +137,61 @@ export const sqliteWriterTests = {
                     assertEquals(written, 40, 'every writer call succeeds');
                     assertTrue(commits > 0, `while the other process committed (${commits} commits)`);
                     assertEquals((await host.drainChanges()).changes.length, 80, 'and capture recorded each of them');
+                } finally {
+                    host.close();
+                    hostDb.close();
+                    remove();
+                }
+            },
+        },
+        {
+            name: "[ADPTS-SQL31] a client handle's watchRowHash gets the hash of a row it wrote once the host's settle reaches it, forwarded or after a reconnect, and never without it",
+            invoke: async () => {
+                const { file, remove } = tempFile();
+                const hostDb = new Database(file);
+                const host = new SqliteTarget(hostDb, { captureChanges: true, dbPath: file });
+                const { group, admin } = await createTypedGroup();
+                try {
+                    await projectGroup(group, host);
+                    await recordWriter(host, 'auto', admin);
+                    const clientDb = new Database(file);
+                    const client = new SqliteTarget(clientDb, { dbPath: file });
+                    const engine = new QueryEngine(client);
+                    try {
+                        const writer = client.openWriter();
+                        const got: string[] = [];
+                        const hashOf = async (label: string): Promise<string | undefined> =>
+                            (await rdbRows(group, 'things')).find((r) => r.values.label === label)?.rowId;
+
+                        // The client's own watcher announces only its outbox
+                        // growing: the host's settle reaches it only through
+                        // the host's commits.
+                        const first = await writer.insert('things', { label: 'first' });
+                        engine.source.watchRowHash('things', first, (hash) => { got.push(`first ${hash}`); });
+                        await syncGroup(group, host, { writer: admin });
+                        await new Promise((resolve) => setTimeout(resolve, 200));
+                        assertEquals(got.length, 0, "without the host's commits, the client never hears of the settle");
+                        // A client's watch of the host's commits starts with a reconnect.
+                        client.notifyExternalCommit({ source: 'reconnect' });
+                        await until(() => got.length > 0);
+                        assertEquals(got.join(','), `first ${await hashOf('first')}`, "a reconnect delivers it, read through the client's handle");
+
+                        const forward = (commit: TargetCommitEvent): void => { client.notifyExternalCommit(commit); };
+                        host.addCommitListener(forward);
+                        try {
+                            const second = await writer.insert('things', { label: 'second' });
+                            engine.source.watchRowHash('things', second, (hash) => { got.push(`second ${hash}`); });
+                            await syncGroup(group, host, { writer: admin });
+                            await until(() => got.length > 1);
+                            assertEquals(got[1], `second ${await hashOf('second')}`, "with the host's commits forwarded, its settle delivers it");
+                        } finally {
+                            host.removeCommitListener(forward);
+                        }
+                    } finally {
+                        engine.close();
+                        client.close();
+                        clientDb.close();
+                    }
                 } finally {
                     host.close();
                     hostDb.close();

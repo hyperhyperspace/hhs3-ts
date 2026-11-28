@@ -25,7 +25,7 @@ import {
     QueryableTarget, ReactiveChangeTarget, SingleTableQueryPlan, TargetCommitEvent, TargetCommitListener, TargetRowChange,
     KeyIndex, MaterializationTarget, MaterializedChangeSource, OpEvent, OpEventQuery, OpEventReason,
     pageOpEvents, ResolvedIndex, RowAction, RowIdentityIndex, SchemaAction, StoredOpEvent, SyncMapping,
-    versionsEqual, WriterRecord, WriterRecordStore,
+    type SyncStatus, versionsEqual, WriterRecord, WriterRecordStore,
     CapturedChangeId, ChangeRecord, mergeChangeRecord, RowRevert, opEventRows, withLocalIds,
     checkWritable, checkWrite, keyLookups, memberTableNames, recordedWriterKeyId, WriteRefusedError,
     type CheckedWrite, type RowValues as WriteValues, type RowWriter, type TableNameIndex, type TableShape,
@@ -909,13 +909,14 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
             logged = logged.concat(ctx.events);
         });
         for (const id of settle.consumed) if (typeof id === 'number') this.emittedOutboxIds.delete(id);
-        if (written.size > 0 || logged.length > 0) {
-            const revertedTables = [...new Set([
-                ...written,
-                ...logged.flatMap((stored) => opEventRows(stored.event).map((row) => row.table)),
-            ])];
-            this.deliver({ source: 'settle', revertedTables, events: logged }, true);
-        }
+        // Every settle is announced, here and in the other tabs: one that only
+        // accepted writes re-runs no query, and wakes the row hashes waiting in
+        // watchRowHash.
+        const revertedTables = [...new Set([
+            ...written,
+            ...logged.flatMap((stored) => opEventRows(stored.event).map((row) => row.table)),
+        ])];
+        this.deliver({ source: 'settle', revertedTables, events: logged }, true);
     }
 
     // Sets a row to rdb's row, or to none, then puts its changes still in the
@@ -1133,10 +1134,15 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
     // -----------------------------------------------------------------------
 
     async rowHashForLocalId(table: string, id: number): Promise<string | undefined> {
+        const identity = await this.rowIdentityForLocalId(table, id);
+        return identity === undefined || identity.status === 'ingestion_failure' ? undefined : identity.rowHash;
+    }
+
+    async rowIdentityForLocalId(table: string, id: number): Promise<{ rowHash: B64Hash; status: SyncStatus } | undefined> {
         this.ensureOpen();
         const rec = await this.env.withRead(SYNC, (tx) =>
             indexGet<SyncRecord>(tx, SYNC, 'by_local_id', [table, id]));
-        return rec?.rowHash;
+        return rec === undefined ? undefined : { rowHash: rec.rowHash, status: rec.status };
     }
 
     async localIdForRowHash(table: string, rowHash: string): Promise<number | undefined> {

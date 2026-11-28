@@ -8,14 +8,15 @@
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import { deriveRowId, PreparedHashMismatchError, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
 import {
-    BidirectionalTarget, DEFAULT_KEY_DOMAIN, IngestSettle, ingestChanges, ingestDatabaseChanges, KeyIndex, projectGroup, syncGroup,
+    BidirectionalTarget, DEFAULT_KEY_DOMAIN, IngestSettle, ingestChanges, ingestDatabaseChanges, KeyIndex, projectGroup, QueryEngine, syncGroup,
+    type RowIdentityIndex,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import { refVersionAtOrAbove, serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
 
 import { createAnonymousGroup, createFkGroup, createGroup, createTypedGroup, makeIdentity, sameVersion } from "./group_fixture.js";
 import { beforeSettle, hooked, SimulatedCrash, throwOnCall } from "./target_hooks.js";
 import { assertAtCheckpoints, CheckedTarget } from "./consistency.js";
-import { CrashBeforeSettle, entryCount, localRow, projectAs, rdbRows } from "./ingestion_helpers.js";
+import { CrashBeforeSettle, entryCount, localRow, projectAs, rdbRows, until } from "./ingestion_helpers.js";
 import type { IngestionFactory, LocalValues } from "./ingestion_suite.js";
 import { createCapsItems, createGateGraph, createReinstateScenario, createRevocationScenario, createVoidScenario, frontierOf, newIdentity } from "./scenarios.js";
 
@@ -404,6 +405,51 @@ export function createChainCases(label: string, factory: IngestionFactory, nativ
                     assertEquals(rows.map((r) => `${r.values.label} ${r.author}`).join(','), `mine ${admin.keyId}`, 'rdb has its one row');
                     await assertAtCheckpoints(checkedOf(target), [{ group }], 'after the refused replace');
                 } finally {
+                    await cleanup?.();
+                }
+            },
+        },
+        {
+            name: `[${label}-IN96] a refused insert's local id has no row hash: its mapping keeps the refused hash, which no row in rdb has`,
+            invoke: async () => {
+                const { group, admin } = await createFkGroup();
+                const { target, local, cleanup } = await nativeFactory();
+                try {
+                    await projectAs(group, target, admin);
+                    // post_id names a local id that was never allocated.
+                    const localId = await local.insert('comments', { body: 'orphan', post_id: 9999 });
+                    const result = await ingestChanges(group, target, { writer: admin });
+                    assertEquals(`${result.accepted} ${result.rejected.length}`, '0 1', 'the insert is refused');
+                    assertEquals((await target.resolveRow('comments', localId))?.status, 'ingestion_failure', 'its mapping is marked ingestion_failure');
+                    assertEquals(await (target as unknown as RowIdentityIndex).rowHashForLocalId('comments', localId), undefined,
+                        'and its local id has no row hash');
+                } finally {
+                    await cleanup?.();
+                }
+            },
+        },
+        {
+            name: `[${label}-IN97] a watch of a refused insert's row hash is never called, and leaves no wait behind`,
+            invoke: async () => {
+                const { group, admin } = await createFkGroup();
+                const { target, local, cleanup } = await nativeFactory();
+                let engine: QueryEngine | undefined;
+                try {
+                    await projectAs(group, target, admin);
+                    engine = new QueryEngine(target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    const waits = (): number => (engine as unknown as { waiters: Map<string, unknown> }).waiters.size;
+                    const localId = await local.insert('comments', { body: 'orphan', post_id: 9999 });
+                    const got: string[] = [];
+                    engine.source.watchRowHash('comments', localId, (hash) => { got.push(hash); });
+                    const result = await ingestChanges(group, target, { writer: admin });
+                    assertEquals(`${result.accepted} ${result.rejected.length}`, '0 1', 'the insert is refused');
+                    await until(() => waits() === 0);
+                    assertEquals(`${got.length} ${waits()}`, '0 0', 'its watch is never called, and no wait is left');
+                    const mapping = await target.resolveRow('comments', localId);
+                    assertEquals(JSON.stringify(await (target as unknown as RowIdentityIndex).rowIdentityForLocalId('comments', localId)),
+                        JSON.stringify({ rowHash: mapping?.rowId, status: 'ingestion_failure' }), 'its mapping keeps the refused hash, marked');
+                } finally {
+                    engine?.close();
                     await cleanup?.();
                 }
             },

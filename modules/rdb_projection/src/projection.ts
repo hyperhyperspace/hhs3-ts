@@ -471,6 +471,12 @@ export class RdbProjection {
         return this.identities().localIdForRowHash(table, rowHash);
     }
 
+    // The query engine's watchRowHash: onHash is called once with the row's
+    // hash, when it has one or when a settle gives it one.
+    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void {
+        return this.queries().watchRowHash(table, id, onHash);
+    }
+
     async tableNames(member: string): Promise<{ [schemaName: string]: string }> {
         if (!isTableNameIndex(this.target)) throw new Error('this projection target keeps no table names');
         return this.target.tableNames(member);

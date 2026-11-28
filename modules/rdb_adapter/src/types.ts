@@ -842,8 +842,16 @@ export interface ChangeSignalSource {
 // versa) - e.g. to build a cross-group FK reference by hand.
 export interface RowIdentityIndex {
     // The rowId (row_hash) for a projection-local id, or undefined when the id
-    // is unknown in `table`.
+    // is unknown in `table`, and when its mapping is marked
+    // `ingestion_failure`: that hash is a refused insert's, and no row in rdb
+    // has it.
     rowHashForLocalId(table: string, id: number): Promise<string | undefined>;
+    // The row hash of a local id's mapping, with its mark; undefined when the
+    // local id has none. A mapping marked `ingestion_failure` belongs to an
+    // insert that ingestion refused: no row in rdb has its hash. One marked
+    // `deleted` can come back `active` with the same hash, when a flip
+    // reinstates its row.
+    rowIdentityForLocalId(table: string, id: number): Promise<{ rowHash: B64Hash; status: SyncStatus } | undefined>;
     // The projection-local id for a rowId, or undefined when the rowId was never
     // seen in `table` (survives delete: the sync mapping outlives the app row).
     localIdForRowHash(table: string, rowHash: string): Promise<number | undefined>;
@@ -932,6 +940,9 @@ export type TargetRowChange =
 export type TargetCommitEvent =
     | { source: 'local'; tables: string[] }
     | { source: 'apply'; groupId: B64Hash; schemaTables: string[]; changes: TargetRowChange[]; events: StoredOpEvent[] }
+    // After every settle. One that reverted nothing and logged no event has
+    // both lists empty: it re-runs no query, and wakes the row hashes waiting
+    // in QueryEngine.watchRowHash.
     | { source: 'settle'; revertedTables: string[]; events: StoredOpEvent[] }
     | { source: 'reconnect' };
 

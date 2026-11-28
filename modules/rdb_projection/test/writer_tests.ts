@@ -195,5 +195,25 @@ export const writerTests = {
                 }
             },
         },
+        {
+            name: "[RDBPROJ39] watchRowHash through the projection gives a new row's hash once, when its ingestion settles",
+            invoke: async () => {
+                const ctx = newCtx();
+                const { rdb } = await mixedDb(ctx);
+                const memory = new MemoryTarget({ captureChanges: true });
+                const projection = await RdbProjection.open(rdb, ctx, memory, { debounceMs: 5 });
+                try {
+                    const id = await projection.openWriter().insert('anon_posts', { title: 'p' });
+                    const got: string[] = [];
+                    projection.watchRowHash('anon_posts', id, (hash) => { got.push(hash); });
+                    await projection.sync();
+                    await poll(() => got.length > 0);
+                    assertEquals(JSON.stringify(got), JSON.stringify([await projection.rowHash('anon_posts', id)]),
+                        'it is called once, with the hash rowHash now gives');
+                } finally {
+                    await projection.stop();
+                }
+            },
+        },
     ],
 };

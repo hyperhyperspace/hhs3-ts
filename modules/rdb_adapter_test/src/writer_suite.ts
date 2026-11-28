@@ -13,12 +13,12 @@ import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
 import {
     DEFAULT_KEY_DOMAIN, ingestChanges, isWritableTarget, keyValue, projectGroup, QueryEngine, WriteRefusedError,
     type AdapterConfig, type AuthorSetting, type BidirectionalTarget, type CapturedChange, type KeyIndex, type QueryableTarget,
-    type ReactiveChangeTarget, type RowValues, type RowWriter, type WritableTarget,
+    type ReactiveChangeTarget, type RowValues, type RowWriter, type TargetCommitEvent, type WritableTarget,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
 import { createAnonymousGroup, createGatedGroup, createTypedGroup, makeIdentity, type GroupFixture } from "./group_fixture.js";
 import type { IngestionFactory, IngestionHarness } from "./ingestion_suite.js";
-import { CrashBeforeSettle, localRow, rdbRows, recordWriter, rowOps } from "./ingestion_helpers.js";
+import { CrashBeforeSettle, localRow, rdbRows, recordWriter, rowOps, until } from "./ingestion_helpers.js";
 
 type NamedTest = { name: string; invoke: () => Promise<void> };
 
@@ -761,6 +761,51 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                     }
                     assertEquals(rows.length, 2, 'and rdb has no second copy of either');
                 } finally {
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR24] a settle that only accepts a write still sends its settle event, naming no table and carrying no event`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const settles: { revertedTables: string[]; events: unknown[] }[] = [];
+                const listener = (e: TargetCommitEvent): void => {
+                    if (e.source === 'settle') settles.push({ revertedTables: e.revertedTables, events: e.events });
+                };
+                const reactive = b.target as unknown as ReactiveChangeTarget;
+                reactive.addCommitListener(listener);
+                try {
+                    await b.writer.insert('things', { label: 'a' });
+                    const result = await b.ingest();
+                    assertEquals(`${result.accepted} ${result.rejected.length}`, '1 0', 'the insert is accepted');
+                    await until(() => settles.length > 0);
+                    assertTrue(settles.length > 0, 'its settle sends a settle event');
+                    assertTrue(settles.every((s) => s.revertedTables.length === 0 && s.events.length === 0),
+                        `which names no table and carries no event, got ${JSON.stringify(settles)}`);
+                } finally {
+                    reactive.removeCommitListener(listener);
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR25] watchRowHash gives a new row's hash once its ingestion settles: the hash rdb has for the row`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    const id = await engine.source.openWriter!().insert('things', { label: 'a' });
+                    const got: string[] = [];
+                    engine.source.watchRowHash('things', id, (hash) => { got.push(hash); });
+                    await b.ingest();
+                    await until(() => got.length > 0);
+                    assertEquals(JSON.stringify(got), JSON.stringify([(await rdbRow(fixture, 'things'))?.rowId]),
+                        "it is called once, with rdb's row hash");
+                } finally {
+                    engine.close();
                     await b.cleanup();
                 }
             },

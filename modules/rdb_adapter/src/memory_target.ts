@@ -675,9 +675,9 @@ export class MemoryTarget implements MaterializationTarget, MaterializedChangeSo
             ...reverted,
             ...logged.flatMap((stored) => opEventRows(stored.event).map((row) => row.table)),
         ])];
-        if (reverted.size > 0 || logged.length > 0) {
-            this.emit({ source: 'settle', revertedTables, events: logged });
-        }
+        // Every settle is announced: one that only accepted writes re-runs no
+        // query, and wakes the row hashes waiting in watchRowHash.
+        this.emit({ source: 'settle', revertedTables, events: logged });
     }
 
     async drainOpEvents(opts?: OpEventQuery | number): Promise<StoredOpEvent[]> {
@@ -742,10 +742,15 @@ export class MemoryTarget implements MaterializationTarget, MaterializedChangeSo
     // -----------------------------------------------------------------------
 
     async rowHashForLocalId(table: string, id: number): Promise<string | undefined> {
+        const identity = await this.rowIdentityForLocalId(table, id);
+        return identity === undefined || identity.status === 'ingestion_failure' ? undefined : identity.rowHash;
+    }
+
+    async rowIdentityForLocalId(table: string, id: number): Promise<{ rowHash: B64Hash; status: SyncStatus } | undefined> {
         const state = this.store.tables.get(table);
         if (state === undefined) return undefined;
         for (const [rowId, localId] of state.sync) {
-            if (localId === id) return rowId;
+            if (localId === id) return { rowHash: rowId, status: state.syncStatus.get(rowId) ?? 'active' };
         }
         return undefined;
     }

@@ -13,7 +13,7 @@ import {
     isTableNameIndex, isWritableTarget, opEventRows,
     type BoundWhereExpr, type CursorBound, type OpEvent, type OpEventQuery, type OrderBySpec, type ProjectedRow,
     type QueryableTarget, type ReactiveChangeTarget, type RowIdentityIndex, type SingleTableQueryPlan, type StoredOpEvent,
-    type TableNameIndex, type TargetCommitEvent, type TargetRowChange, type WritableTarget,
+    type SyncStatus, type TableNameIndex, type TargetCommitEvent, type TargetRowChange, type WritableTarget,
 } from "./types.js";
 
 export type OpEventLog = {
@@ -36,11 +36,34 @@ const LOADING: QuerySnapshot<ProjectedRow[]> = Object.freeze({
 
 type Listener = { listener: () => void };
 
+// A wait for one row's row hash (watchRowHash). Its listeners are kept per
+// watch call, as a monitor keeps its listeners. `looking` is set while a lookup
+// runs, and `again` when a settle or a reconnect arrives meanwhile.
+type RowHashWaiter = {
+    table: string;
+    id: number;
+    listeners: Set<{ onHash: (rowHash: string) => void }>;
+    looking: boolean;
+    again: boolean;
+};
+
+const waiterKey = (table: string, id: number): string => table + '\u0000' + id;
+
+// An exception from a lookup or from a listener is reported, not swallowed,
+// and doesn't keep the other listeners from being called.
+function report(error: unknown): void {
+    const reportError = (globalThis as { reportError?: (e: unknown) => void }).reportError;
+    if (reportError !== undefined) reportError(error);
+    else console.error(error);
+}
+
 export class QueryEngine {
     // A query source over the target, with openWriter when the target can write.
     readonly source: QuerySourceImpl;
     private readonly monitors = new Map<string, Monitor>();
     private readonly sets = new Set<QuerySet>();
+    // The row hashes waited for, by table and local id (watchRowHash).
+    private readonly waiters = new Map<string, RowHashWaiter>();
     // The monitors whose count reached zero in the current synchronous code.
     private readonly idle = new Set<Monitor>();
     private sweepQueued = false;
@@ -60,6 +83,86 @@ export class QueryEngine {
 
     localId(table: string, rowHash: string): Promise<number | undefined> {
         return this.identities().localIdForRowHash(table, rowHash);
+    }
+
+    // Calls onHash once with the row's row hash, as soon as the target maps the
+    // row to one: at once for a row it maps already, and for a row written on
+    // this device at the settle of its ingestion. Every settle and reconnect
+    // makes a waiting row look again, whatever tables it names: the mapping
+    // decides. A mapping marked `active` or `deleted` gives its hash (a flip
+    // can bring a deleted row back, with the same hash). One marked
+    // `ingestion_failure` ends the wait with nothing delivered. Returns a
+    // function that stops the wait.
+    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void {
+        if (typeof this.target.rowIdentityForLocalId !== 'function') {
+            throw new Error("this query engine's target keeps no row identities");
+        }
+        const key = waiterKey(table, id);
+        let waiter = this.waiters.get(key);
+        const fresh = waiter === undefined;
+        if (waiter === undefined) {
+            waiter = { table, id, listeners: new Set(), looking: false, again: false };
+            this.waiters.set(key, waiter);
+        }
+        // Waiting starts before the first lookup: a settle from now on makes
+        // this waiter look again.
+        const entry = { onHash };
+        waiter.listeners.add(entry);
+        if (fresh) void this.lookUp(waiter);
+        const held = waiter;
+        return () => {
+            held.listeners.delete(entry);
+            if (held.listeners.size === 0 && this.waiters.get(key) === held) this.waiters.delete(key);
+        };
+    }
+
+    // Looks a waiter's row up, and again while settles arrive during the
+    // lookup: a lookup that read before a settle committed can return after
+    // the settle's event.
+    private async lookUp(waiter: RowHashWaiter): Promise<void> {
+        if (waiter.looking) {
+            waiter.again = true;
+            return;
+        }
+        waiter.looking = true;
+        const key = waiterKey(waiter.table, waiter.id);
+        try {
+            do {
+                waiter.again = false;
+                let found: { rowHash: string; status: SyncStatus } | undefined;
+                try {
+                    found = await (this.target as RowIdentityIndex).rowIdentityForLocalId(waiter.table, waiter.id);
+                } catch (error) {
+                    report(error);
+                    found = undefined;
+                }
+                // Stopped, or the engine closed, while it looked.
+                if (this.waiters.get(key) !== waiter) return;
+                if (found?.status === 'ingestion_failure') {
+                    this.waiters.delete(key);
+                    return;
+                }
+                if (found !== undefined) {
+                    // A watch from now on makes a new waiter. The live set
+                    // skips a watch stopped during this delivery.
+                    this.waiters.delete(key);
+                    for (const listener of waiter.listeners) {
+                        try {
+                            listener.onHash(found.rowHash);
+                        } catch (error) {
+                            report(error);
+                        }
+                    }
+                    return;
+                }
+            } while (waiter.again);
+        } finally {
+            waiter.looking = false;
+        }
+    }
+
+    private wakeRowHashes(): void {
+        for (const waiter of [...this.waiters.values()]) void this.lookUp(waiter);
     }
 
     async tableNames(member: string): Promise<{ [schemaName: string]: string }> {
@@ -115,6 +218,7 @@ export class QueryEngine {
 
     close(): void {
         this.target.removeCommitListener(this.onCommit);
+        this.waiters.clear();
     }
 
     // The monitor running for a query, by fingerprint. It never makes one.
@@ -215,6 +319,9 @@ export class QueryEngine {
         for (const monitor of this.monitors.values()) {
             if (monitor.consider(commit)) this.schedule(monitor);
         }
+        // Any settle may have given a waiting row its hash, and a reconnect
+        // follows settles this process may have missed.
+        if (commit.source === 'settle' || commit.source === 'reconnect') this.wakeRowHashes();
     }
 
     private exportedKeySnapshot(monitor: Monitor): string {

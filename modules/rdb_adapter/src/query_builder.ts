@@ -20,6 +20,12 @@ export type QuerySource = {
     rowHash(table: string, id: number): Promise<string | undefined>;
     // The local id a row hash has in this target, if any.
     localId(table: string, rowHash: string): Promise<number | undefined>;
+    // Calls onHash once with a row's row hash: when the row has one, or when
+    // a settle gives it one. Never for an insert that ingestion refused.
+    // Returns a function that stops the wait. In a process that doesn't run
+    // the projection, the target must be given the host's commits
+    // (notifyExternalCommit), as for queries.
+    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void;
     // The projected names of a member group's tables, keyed by their names in
     // the schema; {} for a member no table matches (HIP-20's Table names).
     tableNames(member: string): Promise<{ [schemaName: string]: string }>;
@@ -194,6 +200,7 @@ export class QuerySourceImpl implements QuerySource {
         monitor(query: TableQuery | { [name: string]: TableQuery }): QuerySubscription<ProjectedRow[] | { [name: string]: ProjectedRow[] }>;
         rowHash(table: string, id: number): Promise<string | undefined>;
         localId(table: string, rowHash: string): Promise<number | undefined>;
+        watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void;
         tableNames(member: string): Promise<{ [schemaName: string]: string }>;
     }, openWriter?: () => RowWriter) {
         if (openWriter !== undefined) this.openWriter = openWriter;
@@ -205,6 +212,10 @@ export class QuerySourceImpl implements QuerySource {
 
     localId(table: string, rowHash: string): Promise<number | undefined> {
         return this.engine.localId(table, rowHash);
+    }
+
+    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void {
+        return this.engine.watchRowHash(table, id, onHash);
     }
 
     tableNames(member: string): Promise<{ [schemaName: string]: string }> {

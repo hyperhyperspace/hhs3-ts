@@ -8,7 +8,7 @@ import { testing } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import { MemoryTarget, QueryEngine, type ProjectedRow, type QuerySnapshot, type QuerySource } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
-import { ProjectionProvider, useQuery, useWriter } from "../src/index.js";
+import { ProjectionProvider, useQuery, useRowHash, useRowHashes, useWriter } from "../src/index.js";
 
 async function notesTable(target: MemoryTarget): Promise<void> {
     await target.apply("g", [{
@@ -76,6 +76,31 @@ function countQueries(target: MemoryTarget, latencyMs = 0): string[] {
 function held(engine: QueryEngine): string {
     const inside = engine as unknown as { monitors: Map<string, unknown>; sets: Set<unknown> };
     return `${inside.monitors.size} monitors, ${inside.sets.size} sets`;
+}
+
+// Settles a local insert of `notes` as ingestion would: its outbox rows leave
+// and its mapping is written (HIP-29's settle). Named apart from settle(),
+// which only waits.
+async function mapInsert(target: MemoryTarget, localId: number, rowId: string): Promise<void> {
+    const consumed = (await target.drainChanges()).changes
+        .filter((change) => change.table === "notes" && change.localId === localId).map((change) => change.id);
+    await target.commitIngest({ consumed, inserts: [{ table: "notes", localId, rowId, uuid: `u-${rowId}`, status: "active" }] });
+}
+
+// The row of each row hash lookup the target answers from now on.
+function countLookups(target: MemoryTarget): string[] {
+    const asked: string[] = [];
+    const original = target.rowIdentityForLocalId.bind(target);
+    target.rowIdentityForLocalId = async (table, id) => {
+        asked.push(`${table}#${id}`);
+        return original(table, id);
+    };
+    return asked;
+}
+
+// How many rows the engine waits for the hash of.
+function waiting(engine: QueryEngine): number {
+    return (engine as unknown as { waiters: Map<string, unknown> }).waiters.size;
 }
 
 const tests: { name: string; invoke: () => Promise<void> }[] = [
@@ -420,6 +445,7 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 monitor: (query) => engine.source.monitor(query),
                 rowHash: (table, id) => engine.source.rowHash(table, id),
                 localId: (table, rowHash) => engine.source.localId(table, rowHash),
+                watchRowHash: (table, id, onHash) => engine.source.watchRowHash(table, id, onHash),
                 tableNames: (member) => engine.source.tableNames(member),
             };
             const caught: unknown[] = [];
@@ -467,6 +493,106 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             assertEquals(host.textContent, "written", "the insert renders");
             await act(async () => { root.unmount(); });
             engine.close();
+        },
+    },
+    {
+        name: "[REACT12] useRowHash renders undefined, then the row's hash after the settle that maps it, and later settles render nothing",
+        invoke: async () => {
+            const target = new MemoryTarget({ captureChanges: true });
+            await notesTable(target);
+            const id = target.localInsert("notes", { title: "a", folder_id: 1 });
+            const engine = new QueryEngine(target);
+            const renders: string[] = [];
+            function Hash() {
+                const hash = useRowHash("notes", id);
+                renders.push(hash ?? "none");
+                return createElement("div", null, hash ?? "none");
+            }
+            const { root, host } = await show(engine, createElement(Hash));
+            await settle();
+            assertEquals(JSON.stringify(renders), '["none"]', "no hash yet");
+            await act(async () => { await mapInsert(target, id, "RA"); });
+            await settle();
+            assertEquals(`${host.textContent} ${JSON.stringify(renders)}`, 'RA ["none","RA"]', "the settle renders the hash");
+            const other = target.localInsert("notes", { title: "b", folder_id: 1 });
+            await act(async () => { await mapInsert(target, other, "RB"); });
+            await settle();
+            assertEquals(renders.length, 2, "a later settle of another row renders nothing");
+            await act(async () => { root.unmount(); });
+            engine.close();
+        },
+    },
+    {
+        name: "[REACT13] useRowHashes gives the listed rows' hashes as they come, keeps its map while no hash is added, and stops watching a row that leaves the list",
+        invoke: async () => {
+            const target = new MemoryTarget({ captureChanges: true });
+            await notesTable(target);
+            await target.apply("g", [], [{ kind: "upsert-row", table: "notes", rowId: "N1", values: { title: "projected", folder_id: 1 } }], new Set(["d"]));
+            const projected = (await target.localIdForRowHash("notes", "N1"))!;
+            const fresh = target.localInsert("notes", { title: "new", folder_id: 1 });
+            const engine = new QueryEngine(target);
+            const asked = countLookups(target);
+            const maps: ReadonlyMap<number, string>[] = [];
+            let setIds: (ids: number[]) => void = () => {};
+            function Hashes() {
+                const [ids, set] = useState<number[]>([projected, fresh]);
+                setIds = set;
+                const hashes = useRowHashes("notes", ids);
+                maps.push(hashes);
+                return createElement("div", null, [...hashes].map(([id, hash]) => `${id}=${hash}`).join(","));
+            }
+            const { root, host } = await show(engine, createElement(Hashes));
+            await settle();
+            assertEquals(host.textContent, `${projected}=N1`, "the projected row's hash, after its lookup");
+            await act(async () => { await mapInsert(target, fresh, "RF"); });
+            await settle();
+            assertEquals(host.textContent, `${projected}=N1,${fresh}=RF`, "and the new row's, after its settle");
+
+            const third = target.localInsert("notes", { title: "third", folder_id: 1 });
+            const before = maps[maps.length - 1];
+            await act(async () => { setIds([projected, fresh, third]); });
+            await settle();
+            assertTrue(maps.length > 0 && maps[maps.length - 1] === before, "a listed id with no hash yet keeps the same map");
+            assertEquals(waiting(engine), 1, "and is waited for");
+
+            await act(async () => { setIds([projected, fresh]); });
+            await settle();
+            assertEquals(waiting(engine), 0, "a row that leaves the list is no longer waited for");
+            const renders = maps.length;
+            const lookups = asked.length;
+            await act(async () => { await mapInsert(target, third, "RT"); });
+            await settle();
+            assertEquals(`${maps.length - renders} ${asked.length - lookups}`, "0 0", "its settle renders nothing and looks nothing up");
+            await act(async () => { root.unmount(); });
+            engine.close();
+        },
+    },
+    {
+        name: "[REACT14] mounting and unmounting before any settle leaves no wait, with and without Strict Mode",
+        invoke: async () => {
+            for (const strict of [false, true]) {
+                const target = new MemoryTarget({ captureChanges: true });
+                await notesTable(target);
+                const a = target.localInsert("notes", { title: "a", folder_id: 1 });
+                const b = target.localInsert("notes", { title: "b", folder_id: 1 });
+                const engine = new QueryEngine(target);
+                function Both() {
+                    const one = useRowHash("notes", a);
+                    const many = useRowHashes("notes", [a, b]);
+                    return createElement("div", null, `${one ?? "none"} ${many.size}`);
+                }
+                const mode = strict ? "in Strict Mode" : "without Strict Mode";
+                const { root, host } = await show(engine, createElement(Both), strict);
+                await settle();
+                assertEquals(`${host.textContent} ${waiting(engine)}`, "none 0 2", `${mode}, both rows wait`);
+                await act(async () => { root.unmount(); });
+                assertEquals(waiting(engine), 0, `${mode}, unmounting leaves no wait`);
+                const asked = countLookups(target);
+                await mapInsert(target, a, "RA");
+                await new Promise((resolve) => setTimeout(resolve, 30));
+                assertEquals(asked.length, 0, `${mode}, and a settle looks nothing up`);
+                engine.close();
+            }
         },
     },
 ];

@@ -40,6 +40,8 @@ function RoomMessages({ roomId, beforeId }: { roomId: number; beforeId?: number 
   - `events`: the ingestion failures and concurrency void/reinstate flips about rows the query shows, in the delivery that follows their commit. A query set carries the events of its members. The rules are in [rdb_adapter's Events in a snapshot](../rdb_adapter#events-in-a-snapshot);
   - `loading`: `true` until the initial query completes;
   - `error`: populated if the query failed.
+- **`useRowHash(table, id): string | undefined`** gives a row's row hash, through the source's `watchRowHash`. It is `undefined` until the row has one: a row written on this device gets it at the settle of its ingestion. It stays `undefined` for an insert that ingestion refused. `id` may be `undefined`, for a component that renders before its row exists. The rules are in [rdb_adapter's Row identity and table names](../rdb_adapter#row-identity-and-table-names).
+- **`useRowHashes(table, ids): ReadonlyMap<number, string>`** gives the hashes of a list of rows: the listed ids that have one so far. It watches each listed id with no hash yet while the id is listed. The map stays the same object until what it holds changes: a hash is added, or an id that has one leaves the list.
 - **`useWriter(): RowWriter`** opens a writer from the provider's source, the `RowWriter` of [rdb_adapter's Writing](../rdb_adapter#writing), and throws when that source can't write (`isWritableTarget`). It is kept in a memo keyed by the source, so callbacks built on it don't change between renders. Opening a writer starts nothing, so React may run the memo twice or throw it away. A write through it re-renders the `useQuery`s over its table, as any local write does.
 
 ## How it behaves on render
