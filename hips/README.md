@@ -35,3 +35,4 @@ A HIP proposes a change to Hyper Hyper Space: to its design, its implementation,
 | [29](0029-checkpoint-consistency.md) | Checkpoint consistency | design | implemented |
 | [30](0030-cross-group-skew.md) | Skew between groups in a projection target | design | deferred |
 | [31](0031-projection-over-pending-changes.md) | Projection over pending changes | design | deferred |
+| [32](0032-generic-hashing-and-signing.md) | Generic hashing and signing | design | draft |
