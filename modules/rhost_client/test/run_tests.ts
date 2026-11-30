@@ -65,12 +65,18 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
         name: '[RHOST_CLIENT02] the line decoder reassembles lines split across chunks',
         invoke: async () => {
             const decoder = new LineDecoder();
-            assertEquals(decoder.push('{"id":1,').length, 0, 'no line yet');
-            const lines = decoder.push('"method":"status"}\n{"id":2,"method":"watchStatus"}\n{"id"');
+            throwsWith(
+                () => decoder.push('{"id":1'.repeat(Math.ceil(MAX_PROTOCOL_LINE_BYTES / 6))),
+                `${MAX_PROTOCOL_LINE_BYTES}`,
+                'a line without a newline is capped',
+            );
+            const decoder2 = new LineDecoder();
+            assertEquals(decoder2.push('{"id":1,').length, 0, 'no line yet');
+            const lines = decoder2.push('"method":"status"}\n{"id":2,"method":"watchStatus"}\n{"id"');
             assertEquals(lines.length, 2, 'two complete lines');
             assertEquals(decodeRequest(lines[1]!).method, 'watchStatus', 'the second line');
-            assertEquals(decoder.push(':3,"method":"status"}\n').length, 1, 'the rest arrives later');
-            assertEquals(decoder.push('\n\n').length, 0, 'blank lines are skipped');
+            assertEquals(decoder2.push(':3,"method":"status"}\n').length, 1, 'the rest arrives later');
+            assertEquals(decoder2.push('\n\n').length, 0, 'blank lines are skipped');
 
             const stopped: StoppedStatus = { host: 'default', database: 'DB', catalog: 'editor', created: true, running: false };
             assertTrue(isHostStatus(status) && !isHostStatus(stopped), 'a full status and a stopped one are told apart');

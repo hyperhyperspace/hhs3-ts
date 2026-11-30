@@ -98,6 +98,10 @@ export class LineDecoder {
 
     push(chunk: string): string[] {
         this.buffer += chunk;
+        if (this.buffer.length > MAX_PROTOCOL_LINE_BYTES) {
+            this.buffer = '';
+            throw new ProtocolError(`message line exceeds ${MAX_PROTOCOL_LINE_BYTES} bytes`);
+        }
         const lines = this.buffer.split('\n');
         this.buffer = lines.pop()!;
         return lines.filter((line) => line.trim().length > 0);
