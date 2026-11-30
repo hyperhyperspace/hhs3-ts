@@ -2,9 +2,9 @@ import { testing } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 
 import {
-    LineDecoder, browserClientChannel, browserFilePath, browserHostsDatabase, browserKeysDatabase,
-    browserLockName, browserProjectionDatabase, browserReplicaDatabase, decodeRequest, decodeServerMessage,
-    encodeMessage, isBrowserChannelMessage, isHostStatus,
+    LineDecoder, MAX_PROTOCOL_LINE_BYTES, browserClientChannel, browserFilePath, browserHostsDatabase,
+    browserKeysDatabase, browserLockName, browserProjectionDatabase, browserReplicaDatabase, decodeRequest,
+    decodeServerMessage, encodeMessage, isBrowserChannelMessage, isHostStatus, peekMessageId,
     type HostStatus, type StoppedStatus,
 } from "../src/index.js";
 
@@ -52,6 +52,13 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             throwsWith(() => decodeRequest('[1]'), 'JSON object', 'an object is required');
             throwsWith(() => decodeRequest('nope'), 'not JSON', 'JSON is required');
             throwsWith(() => decodeRequest('{"id":1,"method":"unwatch"}'), 'unwatch needs', 'unwatch needs its watch');
+
+            const deep = '{"id":42,"method":"status","nest":' + '['.repeat(200_000) + '1' + ']'.repeat(200_000) + '}';
+            throwsWith(() => decodeRequest(deep), `${MAX_PROTOCOL_LINE_BYTES}`, 'oversized lines are rejected');
+
+            assertEquals(peekMessageId('not json at all but "id":7 here'), 7, 'peekMessageId without JSON.parse');
+            assertEquals(peekMessageId('{"id":99'), 99, 'peekMessageId on a truncated line');
+            assertEquals(peekMessageId('x'.repeat(MAX_PROTOCOL_LINE_BYTES + 1)), 0, 'peekMessageId on an oversized line');
         },
     },
     {

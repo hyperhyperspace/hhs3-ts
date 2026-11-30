@@ -17,10 +17,12 @@ export {
 } from "./types.js";
 export {
     LineDecoder,
+    MAX_PROTOCOL_LINE_BYTES,
     ProtocolError,
     decodeRequest,
     decodeServerMessage,
     encodeMessage,
+    peekMessageId,
     type ClientCommitPush,
     type ClientError,
     type ClientMethod,

@@ -2,7 +2,7 @@
 // Unix socket on Node, a BroadcastChannel in a browser.
 
 import {
-    decodeRequest, encodeMessage,
+    decodeRequest, encodeMessage, peekMessageId,
     type ClientRequest, type HostStatus, type ServerMessage,
 } from "@hyper-hyper-space/hhs3_rhost_client";
 
@@ -16,16 +16,6 @@ export interface Connection {
 
 function errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
-}
-
-// The id of a line that failed to decode, when it has one.
-function lineId(line: string): number {
-    try {
-        const id = (JSON.parse(line) as { id?: unknown }).id;
-        return Number.isSafeInteger(id) ? id as number : 0;
-    } catch {
-        return 0;
-    }
 }
 
 export function serveClient(host: Host, connection: Connection): void {
@@ -96,7 +86,7 @@ export function serveClient(host: Host, connection: Connection): void {
         try {
             request = decodeRequest(line);
         } catch (err) {
-            send({ id: lineId(line), error: errorMessage(err) });
+            send({ id: peekMessageId(line), error: errorMessage(err) });
             return;
         }
         handle(request);
