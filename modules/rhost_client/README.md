@@ -41,7 +41,7 @@ One JSON object per line. It is read-only: it carries the host's live state, and
 client -> host   { id, method: 'status' }
                  { id, method: 'watchStatus' }
                  { id, method: 'watchCommits' }
-                 { id, method: 'unwatch', watch: <id of the watch request> }
+                 { id, method: 'unwatch', watch: <id of the watchStatus request> }
 host -> client   { id, result }   { id, error }
                  { id, event }    (a status push on watchStatus)
                  { id, commit }   (a commit push on watchCommits)
@@ -49,7 +49,7 @@ host -> client   { id, result }   { id, error }
 
 `watchCommits` is used by the Node client to stream the host projection's `local`, `apply`, and `settle` commit events over `run/rhost.sock` (browser tabs receive commit events directly on `IdbTarget`'s `BroadcastChannel`, so `RhostClient` itself stays unchanged).
 
-- `encodeMessage`, `decodeRequest` and `decodeServerMessage` encode and parse messages.
+- `encodeMessage`, `decodeRequest` and `decodeServerMessage` encode and parse messages. A request may carry only `id`, `method`, and `watch`; `decodeRequest` refuses any other field, and refuses a `method` that is not a string.
 - `LineDecoder` splits a stream of text chunks into lines.
 - `socketPathFor(hostDir, platform)` is where a running host listens: `run/rhost.sock` under its folder (`SOCKET_FILE`), or a named pipe on Windows.
 - `browserLockName(app, host)` is the Web Lock and the client BroadcastChannel (`rhost-<app>-<host>`). `browserKeysDatabase`, `browserHostsDatabase`, `browserReplicaDatabase`, `browserProjectionDatabase` and `browserFilePath` are the IndexedDB databases and the origin-private file path for that app and host.
