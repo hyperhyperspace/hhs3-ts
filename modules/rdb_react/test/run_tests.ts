@@ -54,7 +54,7 @@ async function show(engine: QueryEngine, node: ReturnType<typeof createElement>,
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
-    const tree = createElement(ProjectionProvider, { source: engine.source }, node);
+    const tree = createElement(ProjectionProvider, { source: engine }, node);
     await act(async () => { root.render(strict ? createElement(StrictMode, null, tree) : tree); });
     return { root, host };
 }
@@ -132,8 +132,8 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                     createElement(List),
                 );
             }
-            const { root, host } = mount(createElement(ProjectionProvider, { source: engine.source }, createElement(App)));
-            await act(async () => { root.render(createElement(ProjectionProvider, { source: engine.source }, createElement(App))); });
+            const { root, host } = mount(createElement(ProjectionProvider, { source: engine }, createElement(App)));
+            await act(async () => { root.render(createElement(ProjectionProvider, { source: engine }, createElement(App))); });
             await settle();
             const afterReady = opened;
             assertEquals(afterReady, 1, "one monitor");
@@ -168,8 +168,8 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 return createElement("div", null, snapshot.data.map((row) => String(row.title)).join(","));
             }
             const engine = new QueryEngine(target);
-            const { root, host } = mount(createElement(ProjectionProvider, { source: engine.source }, createElement(List)));
-            await act(async () => { root.render(createElement(ProjectionProvider, { source: engine.source }, createElement(List))); });
+            const { root, host } = mount(createElement(ProjectionProvider, { source: engine }, createElement(List)));
+            await act(async () => { root.render(createElement(ProjectionProvider, { source: engine }, createElement(List))); });
             await settle();
             let id = 0;
             await act(async () => { id = target.localInsert("notes", { title: "hello", folder_id: 1 }); });
@@ -214,10 +214,10 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 return createElement("div", null, snapshot.data.messages.map((row) => String(row.body)).join(","));
             }
             const { root, host } = mount(createElement(StrictMode, null,
-                createElement(ProjectionProvider, { source: engine.source }, createElement(Board))));
+                createElement(ProjectionProvider, { source: engine }, createElement(Board))));
             await act(async () => {
                 root.render(createElement(StrictMode, null,
-                    createElement(ProjectionProvider, { source: engine.source }, createElement(Board))));
+                    createElement(ProjectionProvider, { source: engine }, createElement(Board))));
             });
             await settle();
             assertEquals(host.textContent, "hi", "the message is rendered");
@@ -439,14 +439,20 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             const target = new MemoryTarget({ captureChanges: true });
             await notesTable(target);
             const engine = new QueryEngine(target);
-            // A source with every read and no openWriter.
+            // A source with every read of the engine, and no openWriter.
             const source: QuerySource = {
-                selectFrom: (table) => engine.source.selectFrom(table),
-                monitor: (query) => engine.source.monitor(query),
-                rowHash: (table, id) => engine.source.rowHash(table, id),
-                localId: (table, rowHash) => engine.source.localId(table, rowHash),
-                watchRowHash: (table, id, onHash) => engine.source.watchRowHash(table, id, onHash),
-                tableNames: (member) => engine.source.tableNames(member),
+                selectFrom: (table) => engine.selectFrom(table),
+                monitor: (query) => engine.monitor(query),
+                rowHash: (table, id) => engine.rowHash(table, id),
+                localId: (table, rowHash) => engine.localId(table, rowHash),
+                watchRowHash: (table, id, onHash, options) => engine.watchRowHash(table, id, onHash, options),
+                tableNames: (member) => engine.tableNames(member),
+                whenTableGroupReady: (member, options) => engine.whenTableGroupReady(member, options),
+                lookupKey: (publicKey) => engine.lookupKey(publicKey),
+                ownKeyId: () => engine.ownKeyId(),
+                canWrite: () => false,
+                opEvents: (opts) => engine.opEvents(opts),
+                onOpEvents: (listener) => engine.onOpEvents(listener),
             };
             const caught: unknown[] = [];
             class Boundary extends Component<{ children?: ReactNode }, { failed: boolean }> {
@@ -593,6 +599,36 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 assertEquals(asked.length, 0, `${mode}, and a settle looks nothing up`);
                 engine.close();
             }
+        },
+    },
+    {
+        name: "[REACT15] a hook used outside ProjectionProvider throws an error that names the provider, whichever hook it is",
+        invoke: async () => {
+            const caught: unknown[] = [];
+            class Boundary extends Component<{ children?: ReactNode }, { failed: boolean }> {
+                state = { failed: false };
+                static getDerivedStateFromError() { return { failed: true }; }
+                componentDidCatch(error: unknown) { caught.push(error); }
+                render() { return this.state.failed ? createElement("div", null, "failed") : this.props.children; }
+            }
+            function Form() {
+                useWriter();
+                return createElement("div", null, "form");
+            }
+            function Hash() {
+                useRowHash("notes", 1);
+                return createElement("div", null, "hash");
+            }
+            const messages: string[] = [];
+            for (const Hook of [Form, Hash]) {
+                caught.length = 0;
+                const { root } = mount(createElement(Boundary, null, createElement(Hook)));
+                await act(async () => { root.render(createElement(Boundary, null, createElement(Hook))); });
+                messages.push(caught[0] instanceof Error ? caught[0].message : String(caught[0]));
+                await act(async () => { root.unmount(); });
+            }
+            const expected = "rdb_react's hooks must be used inside ProjectionProvider";
+            assertEquals(messages.join(" | "), `${expected} | ${expected}`, "useWriter and useRowHash");
         },
     },
 ];

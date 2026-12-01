@@ -440,7 +440,7 @@ export function createChainCases(label: string, factory: IngestionFactory, nativ
                     const waits = (): number => (engine as unknown as { waiters: Map<string, unknown> }).waiters.size;
                     const localId = await local.insert('comments', { body: 'orphan', post_id: 9999 });
                     const got: string[] = [];
-                    engine.source.watchRowHash('comments', localId, (hash) => { got.push(hash); });
+                    engine.watchRowHash('comments', localId, (hash) => { got.push(hash); });
                     const result = await ingestChanges(group, target, { writer: admin });
                     assertEquals(`${result.accepted} ${result.rejected.length}`, '0 1', 'the insert is refused');
                     await until(() => waits() === 0);

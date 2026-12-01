@@ -3,7 +3,7 @@
 // BINARY on text (Unicode code points) and treats NULL as smaller than every
 // other value.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hyper-hyper-space/hhs3_json";
 import { likeMatch } from "@hyper-hyper-space/hhs3_rdb";
 import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
 
@@ -11,24 +11,30 @@ import type { BoundOperand, BoundValue, BoundWhereExpr, OrderBySpec, ProjectedRo
 
 export type Cell = json.Literal | null | undefined;
 export type RowView = { [column: string]: Cell };
+// A column's type, as a target's meta has it; undefined for a column the
+// caller has no type for.
+export type ColumnTypeOf = (column: string) => ColumnType | undefined;
 
 const TEXT_TYPES = new Set<ColumnType>(['string', 'bigint', 'decimal', 'bytes', 'json', 'identity']);
 
-export function evalWhere(expr: BoundWhereExpr | undefined, row: RowView, localId?: number): boolean {
+// With the column types, a comparison or IN that names a json column compares
+// canonical json text, as SQLite does; without them, values compare by their
+// JavaScript types.
+export function evalWhere(expr: BoundWhereExpr | undefined, row: RowView, localId?: number, typeOf?: ColumnTypeOf): boolean {
     if (expr === undefined) return true;
-    return evalPredicate(expr, row, localId) === true;
+    return evalPredicate(expr, row, localId, typeOf) === true;
 }
 
-function evalPredicate(expr: BoundWhereExpr, row: RowView, localId: number | undefined): boolean | null {
+function evalPredicate(expr: BoundWhereExpr, row: RowView, localId: number | undefined, typeOf: ColumnTypeOf | undefined): boolean | null {
     switch (expr.kind) {
         case 'not': {
-            const v = evalPredicate(expr.arg, row, localId);
+            const v = evalPredicate(expr.arg, row, localId, typeOf);
             return v === null ? null : !v;
         }
         case 'and': {
             let unknown = false;
             for (const arg of expr.args) {
-                const v = evalPredicate(arg, row, localId);
+                const v = evalPredicate(arg, row, localId, typeOf);
                 if (v === false) return false;
                 if (v === null) unknown = true;
             }
@@ -37,7 +43,7 @@ function evalPredicate(expr: BoundWhereExpr, row: RowView, localId: number | und
         case 'or': {
             let unknown = false;
             for (const arg of expr.args) {
-                const v = evalPredicate(arg, row, localId);
+                const v = evalPredicate(arg, row, localId, typeOf);
                 if (v === true) return true;
                 if (v === null) unknown = true;
             }
@@ -55,10 +61,11 @@ function evalPredicate(expr: BoundWhereExpr, row: RowView, localId: number | und
         case 'in': {
             const value = evalOperand(expr.arg, row, localId);
             if (value === null) return null;
+            const type = expr.arg.kind === 'col' ? typeOf?.(expr.arg.name) : undefined;
             let sawNull = false;
             for (const candidate of expr.values) {
                 if (candidate === null) { sawNull = true; continue; }
-                if (sqlEqual(value, candidate)) return expr.not ? false : true;
+                if (sqlEqual(value, candidate, type)) return expr.not ? false : true;
             }
             if (sawNull) return null;
             return expr.not ? true : false;
@@ -67,7 +74,7 @@ function evalPredicate(expr: BoundWhereExpr, row: RowView, localId: number | und
             const left = evalOperand(expr.left, row, localId);
             const right = evalOperand(expr.right, row, localId);
             if (left === null || right === null) return null;
-            const order = compareProjectedValues(left, right);
+            const order = compareProjectedValues(left, right, comparedType(expr.left, expr.right, typeOf));
             if (order === null) return false;
             switch (expr.op) {
                 case '=': return order === 0;
@@ -107,11 +114,34 @@ function evalOperand(operand: BoundOperand, row: RowView, localId: number | unde
     }
 }
 
-function sqlEqual(a: json.Literal, b: json.Literal): boolean {
-    return compareProjectedValues(a, b) === 0;
+function sqlEqual(a: json.Literal, b: json.Literal, type: ColumnType | undefined): boolean {
+    return compareProjectedValues(a, b, type) === 0;
 }
 
-// NULL is smaller than every non-null value. Text compares by Unicode code
+// The type a comparison uses: json when either side is a json column, else
+// the left column's type, else the right's.
+function comparedType(left: BoundOperand, right: BoundOperand, typeOf: ColumnTypeOf | undefined): ColumnType | undefined {
+    if (typeOf === undefined) return undefined;
+    const l = left.kind === 'col' ? typeOf(left.name) : undefined;
+    const r = right.kind === 'col' ? typeOf(right.name) : undefined;
+    if (l === 'json' || r === 'json') return 'json';
+    return l ?? r;
+}
+
+// A json value's canonical text, which is how SQLite stores it. A value the
+// canonical form refuses, such as a null inside an object that a native write
+// left behind, gives its plain JSON text instead.
+export function canonicalText(value: json.Literal): string {
+    try {
+        return json.toStringNormalized(value);
+    } catch {
+        return JSON.stringify(value);
+    }
+}
+
+// NULL is smaller than every non-null value. A json column compares canonical
+// json text, before any other rule: so `true` isn't 1, and two equal objects
+// are equal in any key order, as on SQLite. Text compares by Unicode code
 // point, which is SQLite's UTF-8 binary order. Numbers and booleans compare
 // numerically (false < true, matching stored 0/1).
 export function compareProjectedValues(
@@ -123,6 +153,7 @@ export function compareProjectedValues(
         if (aNull && bNull) return 0;
         return aNull ? -1 : 1;
     }
+    if (type === 'json') return compareCodePoints(canonicalText(a as json.Literal), canonicalText(b as json.Literal));
     if (type === 'boolean' || typeof a === 'boolean' || typeof b === 'boolean') {
         const an = a === true || a === 1 ? 1 : a === false || a === 0 ? 0 : null;
         const bn = b === true || b === 1 ? 1 : b === false || b === 0 ? 0 : null;

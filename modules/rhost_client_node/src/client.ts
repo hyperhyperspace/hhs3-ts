@@ -14,8 +14,7 @@ import { connect, type Socket } from "node:net";
 import { basename, join, resolve } from "node:path";
 import Database from "better-sqlite3";
 
-import { getHashSuite, keyIdFromPublicKey, type HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { deserializePublicKeyFromBase64, validateKey } from "@hyper-hyper-space/hhs3_mvt";
+import { publicKeyHash } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import {
     LineDecoder, decodeServerMessage, encodeMessage, socketPathFor,
     type ClientEvent, type ClientEvents, type ClientKey, type ClientStatus, type HostStatus,
@@ -213,7 +212,7 @@ export function openClient(hostDir: string, options: OpenClientOptions = {}): No
     // the replica's, which a key's hash is computed with. Without the record
     // the suite is unknown, and a guess could intern a key under a hash rdb
     // doesn't use.
-    const recordedHashSuite = (): HashSuite => {
+    const recordedSuite = (): string => {
         const row = hasTable(WRITER_RECORD_TABLE)
             ? database().prepare(`SELECT hash_suite FROM ${WRITER_RECORD_TABLE} WHERE id = 1`).get() as { hash_suite: string } | undefined
             : undefined;
@@ -221,18 +220,12 @@ export function openClient(hostDir: string, options: OpenClientOptions = {}): No
             throw new Error(`host '${basename(dir)}' has no writer record in its projection yet, `
                 + 'so the hash suite its keys are hashed with is unknown; start it once');
         }
-        const suite = getHashSuite(row.hash_suite);
-        if (suite === undefined) throw new Error(`the projection's writer record names the hash suite '${row.hash_suite}', which isn't registered`);
-        return suite;
+        return row.hash_suite;
     };
 
     // A public key's hash under the recorded suite, once validateKey accepts
-    // the key (HIP-20's Row identity).
-    const keyHashOf = (publicKey: string): string => {
-        const valid = validateKey(publicKey);
-        if (!valid.valid) throw new Error(`not a public key: ${valid.why.reason}`);
-        return keyIdFromPublicKey(deserializePublicKeyFromBase64(publicKey), recordedHashSuite());
-    };
+    // the key: the writer's own check (HIP-20's Row identity).
+    const keyHashOf = (publicKey: string): string => publicKeyHash(publicKey, recordedSuite());
 
     const eventsAfter = (afterId: number, limit?: number): ClientEvent[] => {
         if (!hasEvents()) return [];

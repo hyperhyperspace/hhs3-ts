@@ -14,6 +14,10 @@ import {
     type RowAction,
     type SchemaAction,
     type StoredOpEvent,
+    type ProjectedRow,
+    type SingleTableQueryPlan,
+    type TargetCommitEvent,
+    type TargetCommitListener,
     type SyncMapping,
     type CapturedChangeId,
     type ChangeRecord,
@@ -126,6 +130,23 @@ class FlakyTarget implements BidirectionalTarget {
 
     drainOpEvents(opts?: OpEventQuery | number): Promise<StoredOpEvent[]> {
         return this.inner.drainOpEvents(opts);
+    }
+
+    // Queries and commits, which the projection's op events go through.
+    executeQuery(plan: SingleTableQueryPlan): Promise<ProjectedRow[]> {
+        return this.inner.executeQuery(plan);
+    }
+
+    addCommitListener(listener: TargetCommitListener): void {
+        this.inner.addCommitListener(listener);
+    }
+
+    removeCommitListener(listener: TargetCommitListener): void {
+        this.inner.removeCommitListener(listener);
+    }
+
+    notifyExternalCommit(commit: TargetCommitEvent): void {
+        this.inner.notifyExternalCommit(commit);
     }
 }
 

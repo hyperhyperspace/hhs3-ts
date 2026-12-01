@@ -109,6 +109,7 @@ A host's key is unlocked once per app, by key id: relabeling it in the keystore 
 
 - `status()` and `watchStatus(listener)` come from the host.
 - `me()` is the key `host.json` records; its `id`, `registerKey(publicKey)`, `lookupKey(publicKey)` and `events` go through the running projection, and fail while it is stopped. `registerKey` and `lookupKey` hash a key with the replica's hash suite and refuse a malformed one, as [rhost_client](../rhost_client) describes.
+- `events.watch` wakes on each of the projection's commits that logs events, and reads the log after its own cursor. So it gives every event the log has, whatever the projection's `eventAuthors`, as the out-of-process clients do.
 
 `host.onCommit(listener)` subscribes in-process to the running projection's `TargetCommitEvent`s (`local`, `apply`, `settle`).
 

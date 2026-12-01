@@ -1,9 +1,10 @@
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import type { json } from "@hyper-hyper-space/hhs3_json";
 
 import { QueryEngine } from "../src/query_monitor.js";
 import { MemoryTarget } from "../src/memory_target.js";
 import type { QuerySnapshot, QuerySubscription } from "../src/query_builder.js";
-import type { OpEvent, RowAction, SyncStatus, TargetCommitListener } from "../src/types.js";
+import type { OpEvent, RowAction, SingleTableQueryPlan, SyncStatus, TargetCommitListener } from "../src/types.js";
 
 async function table(target: MemoryTarget): Promise<void> {
     await target.apply('g', [{
@@ -27,6 +28,28 @@ async function project(target: MemoryTarget, rows: RowAction[], events?: OpEvent
 
 function note(rowId: string, title: string): RowAction {
     return { kind: 'upsert-row', table: 'notes', rowId, values: { title, folder_id: null } };
+}
+
+// A table with a json column.
+async function docsTable(target: MemoryTarget): Promise<void> {
+    await target.apply('g', [{
+        kind: 'create-table', table: 'docs', schemaName: 'docs', anonymous: false, syncTable: 'docs_sync', primaryKey: 'id',
+        columns: [
+            { name: 'name', def: { type: 'string', nullable: true, pub: true, readonly: false } },
+            { name: 'data', def: { type: 'json', nullable: true, pub: true, readonly: false } },
+        ],
+    }], [], new Set([`v${++checkpoint}`]));
+}
+
+function doc(rowId: string, name: string, data: json.Literal | null): RowAction {
+    return { kind: 'upsert-row', table: 'docs', rowId, values: { name, data } };
+}
+
+// A schema change that adds a column to `notes`, as an apply carries it.
+async function addColumn(target: MemoryTarget, column: string): Promise<void> {
+    await target.apply('g', [{
+        kind: 'add-column', table: 'notes', column, def: { type: 'string', nullable: true, pub: true, readonly: false },
+    }], [], new Set([`v${++checkpoint}`]));
 }
 
 function folder(rowId: string, name: string): RowAction {
@@ -663,7 +686,7 @@ export const queryMonitorTests = {
                 await mapInsert(target, b, 'RB');
                 await pause();
                 assertEquals(asked.length, 2, 'later settles look nothing up for it');
-                assertEquals(await engine.source.rowHash('notes', a), undefined, 'rowHash gives nothing for it');
+                assertEquals(await engine.rowHash('notes', a), undefined, 'rowHash gives nothing for it');
                 assertEquals(JSON.stringify(await target.rowIdentityForLocalId('notes', a)), JSON.stringify({ rowHash: 'RA', status: 'ingestion_failure' }),
                     'while its mapping keeps the refused hash, marked');
                 engine.close();
@@ -765,6 +788,211 @@ export const queryMonitorTests = {
                 await pause();
                 assertEquals(`${got.join(',')} ${asked.length}`, 'one RA,two RA 2', 'one more lookup at the settle, and each watch is called once');
                 engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ37] a monitor whose query cannot be bound makes no apply fail, and the monitors after it still re-run',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const unbound = engine.monitor(engine.selectFrom('notes').where('title = :missing'));
+                await live(unbound);
+                assertTrue(unbound.getSnapshot().error !== undefined, 'a query without its parameter shows an error');
+                const all = engine.monitor(engine.selectFrom('notes'));
+                await live(all);
+                let failure: unknown;
+                try {
+                    await project(target, [note('R1', 'a')]);
+                } catch (error) {
+                    failure = error;
+                }
+                assertEquals(String(failure), 'undefined', 'the apply resolves');
+                await pause();
+                assertEquals(all.getSnapshot().data.map((row) => row.title).join(','), 'a', 'and the monitor after the unbound one re-runs');
+                engine.close();
+            },
+        },
+        {
+            name: "[ADPTQ38] the engine reads a table's column types before its first query, again after a schema change that names the table and after a reconnect, and keeps no read such a change overtakes",
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const reads: string[] = [];
+                let hold: Promise<void> | undefined;
+                const original = target.queryShape.bind(target);
+                (target as unknown as { queryShape: (table: string) => unknown }).queryShape = async (name: string) => {
+                    reads.push(name);
+                    const shape = original(name);
+                    if (hold !== undefined) await hold;
+                    return shape;
+                };
+                const engine = new QueryEngine(target);
+                await live(engine.monitor(engine.selectFrom('notes').where("title != 'x'")));
+                assertEquals(reads.join(','), 'notes', 'one read, before the first query');
+                await project(target, [note('R1', 'a')]);
+                await pause();
+                assertEquals(reads.length, 1, 'a commit without a schema change reads nothing');
+                await addColumn(target, 'extra');
+                await pause();
+                assertEquals(reads.length, 2, 'a schema change that names the table makes the next run read them again');
+                target.notifyExternalCommit({ source: 'reconnect' });
+                await pause();
+                assertEquals(reads.length, 3, 'and so does a reconnect');
+
+                let release!: () => void;
+                hold = new Promise((resolve) => { release = resolve; });
+                await addColumn(target, 'more');
+                await pause();
+                assertEquals(reads.length, 4, 'the next schema change starts a read, held');
+                await addColumn(target, 'most');
+                hold = undefined;
+                release();
+                await pause();
+                assertEquals(reads.length, 5, 'one more schema change during it: the run after it reads again');
+                await project(target, [note('R2', 'b')]);
+                await pause();
+                assertEquals(reads.length, 5, 'and what that read gave is kept');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ39] a json value read again in another key order keeps its row and its snapshot, and .col() exports two equal objects as one key',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await docsTable(target);
+                await project(target, [doc('D1', 'one', { b: 1, a: 2 })]);
+                const engine = new QueryEngine(target);
+                const sub = engine.monitor(engine.selectFrom('docs'));
+                const seen = await live(sub);
+                const before = sub.getSnapshot();
+                await project(target, [doc('D1', 'one', { a: 2, b: 1 })]);
+                await pause();
+                assertEquals(seen.length, 0, 'no listener is called');
+                assertTrue(sub.getSnapshot() === before, 'the snapshot is the same object');
+                assertTrue(sub.getSnapshot().data[0] === before.data[0], 'and so is its row');
+
+                await project(target, [doc('D2', 'two', { b: 1, a: 2 })]);
+                const plans: SingleTableQueryPlan[] = [];
+                const execute = target.executeQuery.bind(target);
+                target.executeQuery = async (plan) => {
+                    plans.push(plan);
+                    return execute(plan);
+                };
+                const keys = engine.selectFrom('docs').col('data');
+                await live(engine.monitor(engine.selectFrom('docs').where('data IN :keys', { keys })));
+                const bound = plans.find((plan) => plan.where?.kind === 'in')?.where;
+                assertEquals(bound?.kind === 'in' ? JSON.stringify(bound.values) : 'none', '[{"a":2,"b":1}]',
+                    'the two rows hold equal objects, which are one key');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ40] a query refused again on a re-run keeps its snapshot, and calls no listener',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const sub = engine.monitor(engine.selectFrom('notes').where('title = :missing'));
+                const seen = await live(sub);
+                const before = sub.getSnapshot();
+                assertTrue(before.error !== undefined, 'the query is refused');
+                target.localInsert('notes', { title: 'a', folder_id: null });
+                await pause();
+                assertEquals(seen.length, 0, 'the re-run calls no listener');
+                assertTrue(sub.getSnapshot() === before, 'and keeps the snapshot');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ41] a refused insert calls onFailure once and onHash never; a stopped watch gets neither, and a row that gets its hash calls no onFailure',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const refused = target.localInsert('notes', { title: 'r', folder_id: null });
+                const stopped = target.localInsert('notes', { title: 's', folder_id: null });
+                const landed = target.localInsert('notes', { title: 'l', folder_id: null });
+                const got: string[] = [];
+                engine.watchRowHash('notes', refused, (hash) => { got.push(`hash ${hash}`); }, { onFailure: () => { got.push('failure r'); } });
+                const stop = engine.watchRowHash('notes', stopped, () => { got.push('hash s'); }, { onFailure: () => { got.push('failure s'); } });
+                engine.watchRowHash('notes', landed, (hash) => { got.push(`hash ${hash}`); }, { onFailure: () => { got.push('failure l'); } });
+                await pause();
+                stop();
+                await mapInsert(target, refused, 'RR', 'ingestion_failure');
+                await mapInsert(target, stopped, 'RS', 'ingestion_failure');
+                await mapInsert(target, landed, 'RL');
+                await pause();
+                assertEquals([...got].sort().join(','), 'failure r,hash RL',
+                    'the refused insert calls onFailure, the stopped watch nothing, and the landed row gives its hash');
+                target.notifyExternalCommit({ source: 'reconnect' });
+                await pause();
+                assertEquals(got.length, 2, 'and a later reconnect calls nothing again');
+                engine.close();
+            },
+        },
+        {
+            name: '[ADPTQ42] a listener that throws is reported, the other listeners of the query and of a query set are still called, the query shows its rows and no error, and no rejection is left unhandled',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const scope = globalThis as { reportError?: (error: unknown) => void };
+                const reportError = scope.reportError;
+                const reported: unknown[] = [];
+                scope.reportError = (error) => { reported.push(error); };
+                const unhandled: unknown[] = [];
+                const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+                process.on('unhandledRejection', onUnhandled);
+                const stops: Array<() => void> = [];
+                try {
+                    const sub = engine.monitor(engine.selectFrom('notes'));
+                    stops.push(sub.subscribe(() => { throw new Error('a query listener fails'); }));
+                    let calls = 0;
+                    stops.push(sub.subscribe(() => { calls++; }));
+                    const set = engine.monitor({ titled: engine.selectFrom('notes').where("title = 'a'") });
+                    stops.push(set.subscribe(() => { throw new Error('a set listener fails'); }));
+                    let setCalls = 0;
+                    stops.push(set.subscribe(() => { setCalls++; }));
+                    await pause();
+                    assertEquals(`${calls} ${setCalls}`, '1 1', 'the first results reach the other listeners');
+                    target.localInsert('notes', { title: 'a', folder_id: null });
+                    await pause();
+                    assertEquals(`${calls} ${setCalls}`, '2 2', 'and so does an insert');
+                    const shown = sub.getSnapshot();
+                    assertEquals(`${shown.data.length} ${String(shown.error)}`, '1 undefined', 'the query shows its row and no error');
+                    const setShown = set.getSnapshot();
+                    assertEquals(`${setShown.data['titled']?.length} ${String(setShown.error)}`, '1 undefined', 'and so does the set');
+                    const messages = [...new Set(reported.map((error) => (error instanceof Error ? error.message : String(error))))].sort();
+                    assertEquals(messages.join(','), 'a query listener fails,a set listener fails', 'each failure is reported');
+                    await pause();
+                    assertEquals(unhandled.length, 0, `no rejection is left unhandled: ${unhandled.map(String).join('; ')}`);
+                } finally {
+                    for (const stop of stops) stop();
+                    engine.close();
+                    process.off('unhandledRejection', onUnhandled);
+                    if (reportError === undefined) delete scope.reportError;
+                    else scope.reportError = reportError;
+                }
+            },
+        },
+        {
+            name: '[ADPTQ44] a closed engine waits for no row hash: watchRowHash calls nothing, also for a row that has its hash already, and leaves no wait',
+            invoke: async () => {
+                const target = new MemoryTarget({ captureChanges: true });
+                await table(target);
+                const engine = new QueryEngine(target);
+                const mapped = target.localInsert('notes', { title: 'm', folder_id: null });
+                await mapInsert(target, mapped, 'RM');
+                const unmapped = target.localInsert('notes', { title: 'u', folder_id: null });
+                engine.close();
+                const got: string[] = [];
+                const stopMapped = engine.watchRowHash('notes', mapped, (hash) => { got.push(`hash ${hash}`); }, { onFailure: () => { got.push('failure'); } });
+                const stopUnmapped = engine.watchRowHash('notes', unmapped, (hash) => { got.push(`hash ${hash}`); });
+                await pause();
+                assertEquals(`${got.join(',')}|${waiting(engine)}`, '|0', 'nothing is called, and nothing waits');
+                stopMapped();
+                stopUnmapped();
             },
         },
     ],

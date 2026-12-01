@@ -1,9 +1,7 @@
 // The client interface in process: straight calls on a Host. Key and event
 // calls go through the running projection, so they need the host started.
 
-import { keyIdFromPublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { deserializePublicKeyFromBase64, validateKey } from "@hyper-hyper-space/hhs3_mvt";
-import type { StoredOpEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { publicKeyHash, type StoredOpEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import type { RdbProjection } from "@hyper-hyper-space/hhs3_rdb_projection";
 import type { ClientEvent, ClientEvents, ClientKey, ClientStatus, RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
 
@@ -40,11 +38,7 @@ export function inProcessClient(host: Host): RhostClient {
 
     // A public key's hash under the replica's hash suite, once validateKey
     // accepts the key (HIP-20's Row identity).
-    const keyHashOf = (publicKey: string): string => {
-        const valid = validateKey(publicKey);
-        if (!valid.valid) throw new Error(`not a public key: ${valid.why.reason}`);
-        return keyIdFromPublicKey(deserializePublicKeyFromBase64(publicKey), host.runtime.workspace.replica.getHashSuite());
-    };
+    const keyHashOf = (publicKey: string): string => publicKeyHash(publicKey, host.runtime.workspace.replica.getHashSuite().name);
 
     const track = (unsubscribe: () => void): (() => void) => {
         const once = () => {
@@ -64,6 +58,7 @@ export function inProcessClient(host: Host): RhostClient {
             const projection = requireProjection();
             let cursor: number | undefined;
             let stopped = false;
+            let stopCommits: (() => void) | undefined;
             let chain = Promise.resolve();
             const drain = async () => {
                 if (cursor === undefined || stopped) return;
@@ -72,17 +67,24 @@ export function inProcessClient(host: Host): RhostClient {
                 cursor = batch[batch.length - 1]!.id;
                 listener(batch.map(toClientEvent));
             };
-            // The projection's push only says that events arrived; the batch
-            // is read back by id so this watch keeps its own cursor.
-            const trigger = () => { chain = chain.then(drain).catch(() => { /* retried on the next push */ }); };
+            // A commit that logs events wakes the watch, which reads the batch
+            // back by id, so it keeps its own cursor. It doesn't wait for the
+            // projection's op-event push: `eventAuthors` can leave a batch out
+            // of that, and the watch gives every event, as the log has it.
+            const trigger = () => { chain = chain.then(drain).catch(() => { /* retried on the next commit */ }); };
             void (async () => {
                 const tail = await projection.opEvents({ order: 'desc', limit: 1 });
                 cursor = tail[0]?.id ?? 0;
-                if (!stopped) await projection.subscribeOpEvents(trigger);
+                if (stopped) return;
+                stopCommits = projection.onCommit((commit) => {
+                    if ((commit.source === 'apply' || commit.source === 'settle') && commit.events.length > 0) trigger();
+                });
+                // What was logged between the read of the log's end and now.
+                trigger();
             })().catch(() => { /* the projection stopped */ });
             return track(() => {
                 stopped = true;
-                projection.unsubscribeOpEvents(trigger);
+                stopCommits?.();
             });
         },
     };
@@ -97,7 +99,7 @@ export function inProcessClient(host: Host): RhostClient {
             return requireProjection().registerKey(keyHashOf(publicKey), publicKey);
         },
         async lookupKey(publicKey: string): Promise<number | undefined> {
-            return requireProjection().idForKeyHash(keyHashOf(publicKey));
+            return requireProjection().lookupKey(publicKey);
         },
         events,
         async status(): Promise<ClientStatus> {

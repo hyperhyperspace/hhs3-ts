@@ -4,8 +4,9 @@
 // table and, for an update, the row. checkWrite then throws a
 // WriteRefusedError, writing nothing, or returns the write as the target's
 // native path is to make it: the row's own id and author set aside, the
-// unchanged columns dropped under `compare`, each key id checked, and each
-// `{ pk }` checked and given its key hash, for the target to intern last.
+// unchanged columns dropped for `update` (`compare`; `updateAlways` keeps
+// them), each key id checked, and each `{ pk }` checked and given its key
+// hash, for the target to intern last.
 //
 // What depends on the schema view or on history stays with ingestion: readonly
 // columns, FK validity, ALLOW rules and voiding (HIP-20's Checks).
@@ -119,7 +120,7 @@ export function checkWrite(shape: TableShape, ctx: WriteContext, write: WriteReq
         }
         const col = shape.columns[column];
         if (col === undefined) refuse('unknown-column', `'${shape.table}' has no column '${column}'`);
-        // With `compare`, an unchanged column is set aside before any other check.
+        // For update (`compare`), an unchanged column is set aside before any other check.
         if (write.kind === 'update' && write.compare && unchanged(shape, ctx, column, col, value, write.row.values[column])) continue;
         checkValue(shape, ctx, column, col, value, out);
     }
@@ -253,13 +254,25 @@ function readForm(type: ColumnType): string {
 // empty key. The key hash is computed with the hash suite the projection
 // recorded, the replica's (HIP-20's Key columns).
 function keyOf(where: string, value: KeyValue, ctx: WriteContext): { keyHash: string; publicKey: string } {
-    const hash = ctx.record === undefined ? undefined : getHashSuite(ctx.record.hashSuite);
-    if (hash === undefined) {
-        refuse('invalid-key', `${where}: no projection has recorded the hash suite a key is hashed with in this target`);
+    try {
+        return { keyHash: publicKeyHash(value.pk, ctx.record?.hashSuite), publicKey: value.pk };
+    } catch (error) {
+        refuse('invalid-key', `${where}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    const valid = validateKey(value.pk);
-    if (!valid.valid) refuse('invalid-key', `${where}: ${valid.why.reason}`);
-    return { keyHash: keyIdFromPublicKey(deserializePublicKeyFromBase64(value.pk), hash), publicKey: value.pk };
+}
+
+// A public key's hash in the key table, under the hash suite a writer record
+// names (HIP-20's Row identity). The writer, lookupKey and the clients'
+// registerKey all run it, so none of them stores or finds a key validateKey
+// refuses. Throws a plain Error for a refused key, and for a suite that is
+// unknown or not registered.
+export function publicKeyHash(publicKey: string, hashSuite: string | undefined): string {
+    const valid = validateKey(publicKey);
+    if (!valid.valid) throw new Error(`not a public key: ${valid.why.reason}`);
+    if (hashSuite === undefined) throw new Error('no writer record names the hash suite keys are hashed with in this target');
+    const hash = getHashSuite(hashSuite);
+    if (hash === undefined) throw new Error(`the writer record names the hash suite '${hashSuite}', which isn't registered`);
+    return keyIdFromPublicKey(deserializePublicKeyFromBase64(publicKey), hash);
 }
 
 // Whether an update's value for a column equals the row's, by value, json

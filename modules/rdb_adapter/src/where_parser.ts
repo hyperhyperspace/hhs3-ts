@@ -3,7 +3,12 @@
 
 import type { json } from "@hyper-hyper-space/hhs3_json";
 
-import type { BoundOperand, BoundWhereExpr } from "./types.js";
+import { QueryRefusedError, type BoundOperand, type BoundWhereExpr } from "./types.js";
+
+// Every fault of a predicate or its parameters is an invalid query.
+function invalid(message: string): QueryRefusedError {
+    return new QueryRefusedError('invalid-query', message);
+}
 
 export type ParamRef = { kind: 'param'; name: string };
 export type TemplateOperand = BoundOperand | ParamRef;
@@ -72,7 +77,9 @@ class Parser {
             return { kind: 'isNull', arg: left, not };
         }
         if (this.eatKeyword('NOT')) {
-            this.expectKeyword('IN');
+            // x NOT LIKE p is NOT (x LIKE p): the tree the prefix form gives.
+            if (this.eatKeyword('LIKE')) return { kind: 'not', arg: { kind: 'like', arg: left, pattern: this.parseOperand() } };
+            if (!this.eatKeyword('IN')) throw invalid('expected IN or LIKE after NOT');
             return { kind: 'in', arg: left, name: this.expectParam(), not: true };
         }
         if (this.eatKeyword('IN')) return { kind: 'in', arg: left, name: this.expectParam(), not: false };
@@ -124,7 +131,7 @@ class Parser {
             if (upper === 'NULL') return { kind: 'lit', value: null };
             return { kind: 'col', name: token.text };
         }
-        throw new Error(`expected a value, got ${JSON.stringify(token)}`);
+        throw invalid(`expected a value, got ${JSON.stringify(token)}`);
     }
 
     private expectCompare(): '=' | '!=' | '<' | '<=' | '>' | '>=' {
@@ -134,12 +141,12 @@ class Parser {
             this.at++;
             return token.text === '<>' ? '!=' : token.text;
         }
-        throw new Error(`expected a comparison at ${this.at}`);
+        throw invalid(`expected a comparison at ${this.at}`);
     }
 
     private expectParam(): string {
         const token = this.tokens[this.at++];
-        if (token?.kind !== 'param') throw new Error('IN expects a :name parameter');
+        if (token?.kind !== 'param') throw invalid('IN expects a :name parameter');
         return token.name;
     }
 
@@ -161,20 +168,20 @@ class Parser {
     }
 
     private expectOp(text: string): void {
-        if (!this.eatOp(text)) throw new Error(`expected '${text}'`);
+        if (!this.eatOp(text)) throw invalid(`expected '${text}'`);
     }
 
     private expectKeyword(word: string): void {
-        if (!this.eatKeyword(word)) throw new Error(`expected ${word}`);
+        if (!this.eatKeyword(word)) throw invalid(`expected ${word}`);
     }
 
     expectEnd(): void {
-        if ((this.tokens[this.at]?.kind ?? 'end') !== 'end') throw new Error('unexpected input after the predicate');
+        if ((this.tokens[this.at]?.kind ?? 'end') !== 'end') throw invalid('unexpected input after the predicate');
     }
 }
 
 function asBound(operand: TemplateOperand): BoundOperand {
-    if (operand.kind === 'param') throw new Error('a parameter cannot be an arithmetic operand');
+    if (operand.kind === 'param') throw invalid('a parameter cannot be an arithmetic operand');
     return operand;
 }
 
@@ -189,7 +196,7 @@ function tokenize(source: string): Token[] {
             i++;
             const start = i;
             while (i < source.length && /[A-Za-z0-9_]/.test(source[i]!)) i++;
-            if (start === i) throw new Error('expected a parameter name');
+            if (start === i) throw invalid('expected a parameter name');
             tokens.push({ kind: 'param', name: source.slice(start, i) });
             continue;
         }
@@ -201,7 +208,7 @@ function tokenize(source: string): Token[] {
                 if (source[i] === '\\') { text += source[i + 1] ?? ''; i += 2; continue; }
                 text += source[i++];
             }
-            if (source[i] !== quote) throw new Error('unterminated string');
+            if (source[i] !== quote) throw invalid('unterminated string');
             i++;
             tokens.push({ kind: 'string', text });
             continue;
@@ -210,7 +217,9 @@ function tokenize(source: string): Token[] {
             const start = i;
             if (source[i] === '-') i++;
             while (i < source.length && /[0-9.]/.test(source[i]!)) i++;
-            tokens.push({ kind: 'number', value: Number(source.slice(start, i)) });
+            const value = Number(source.slice(start, i));
+            if (!Number.isFinite(value)) throw invalid(`'${source.slice(start, i)}' is not a number`);
+            tokens.push({ kind: 'number', value });
             continue;
         }
         if (/[A-Za-z_]/.test(ch)) {
@@ -271,13 +280,13 @@ export function bindWhere(template: WhereTemplate, values: { [name: string]: Bou
     }
     function scalar(name: string): json.Literal | null {
         const value = values[name];
-        if (value === undefined) throw new Error(`missing parameter :${name}`);
-        if (Array.isArray(value)) throw new Error(`:${name} is a list`);
+        if (value === undefined) throw invalid(`missing parameter :${name}`);
+        if (Array.isArray(value)) throw invalid(`:${name} is a list`);
         return value;
     }
     function list(name: string): Array<json.Literal | null> {
         const value = values[name];
-        if (value === undefined) throw new Error(`missing parameter :${name}`);
+        if (value === undefined) throw invalid(`missing parameter :${name}`);
         if (Array.isArray(value)) return value;
         return [value];
     }

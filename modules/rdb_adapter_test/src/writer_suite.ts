@@ -9,16 +9,18 @@ import {
     type OwnIdentity, type PublicKey,
 } from "@hyper-hyper-space/hhs3_crypto";
 import { deriveRowId, type Row, type RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+import { serializePublicKeyToBase64, type Version } from "@hyper-hyper-space/hhs3_mvt";
 import {
-    DEFAULT_KEY_DOMAIN, ingestChanges, isWritableTarget, keyValue, projectGroup, QueryEngine, WriteRefusedError,
-    type AdapterConfig, type AuthorSetting, type BidirectionalTarget, type CapturedChange, type KeyIndex, type QueryableTarget,
-    type ReactiveChangeTarget, type RowValues, type RowWriter, type TargetCommitEvent, type WritableTarget,
+    DEFAULT_KEY_DOMAIN, ingestChanges, isWritableTarget, keyValue, projectGroup, QueryEngine, QueryRefusedError, WriteRefusedError,
+    type AdapterConfig, type AuthorSetting, type BidirectionalTarget, type CapturedChange, type KeyIndex, type ParamValue,
+    type OpEvent, type OpEventQuery, type ProjectedRow, type QueryableTarget, type ReactiveChangeTarget, type RowIdentityIndex, type RowValues, type RowWriter,
+    type TargetCommitEvent, type WritableTarget,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
-import { createAnonymousGroup, createGatedGroup, createTypedGroup, makeIdentity, type GroupFixture } from "./group_fixture.js";
+import { createAnonymousGroup, createFkGroup, createGatedGroup, createTypedGroup, makeIdentity, type GroupFixture } from "./group_fixture.js";
 import type { IngestionFactory, IngestionHarness } from "./ingestion_suite.js";
-import { CrashBeforeSettle, localRow, rdbRows, recordWriter, rowOps, until } from "./ingestion_helpers.js";
+import { CrashBeforeSettle, inTime, localRow, rdbRows, recordWriter, rowOps, unhandledRejections, until } from "./ingestion_helpers.js";
+import { gatedCommits, hooked } from "./target_hooks.js";
 
 type NamedTest = { name: string; invoke: () => Promise<void> };
 
@@ -96,6 +98,60 @@ async function refusal(write: Promise<unknown>): Promise<string> {
         return e instanceof WriteRefusedError ? e.reason : `another error: ${String(e)}`;
     }
 }
+
+// The message a call fails with, or 'no error'.
+async function failure(call: Promise<unknown>): Promise<string> {
+    try {
+        await call;
+        return 'no error';
+    } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+    }
+}
+
+// What a refused query gives: its reason, or what happened instead.
+function queryReason(e: unknown): string {
+    return e instanceof QueryRefusedError ? e.reason : `another error: ${String(e)}`;
+}
+
+async function queryRefusal(read: Promise<unknown>): Promise<string> {
+    try {
+        await read;
+        return 'no refusal';
+    } catch (e) {
+        return queryReason(e);
+    }
+}
+
+// The same, for a query that is refused as it is built.
+function builtRefusal(build: () => unknown): string {
+    try {
+        build();
+        return 'no refusal';
+    } catch (e) {
+        return queryReason(e);
+    }
+}
+
+// A concurrency flip of a made-up op, as a projection's apply logs it.
+const flip = (opHash: string): OpEvent => ({ origin: 'concurrency', direction: 'void', groupId: 'SYN' as OpEvent['groupId'], opHash, kind: 'update' });
+
+// Logs op events as a projection's apply does, for a made-up group at a
+// checkpoint of its own. The target's outbox must be empty.
+let syntheticCheckpoint = 0;
+async function logEvents(target: BidirectionalTarget, ...events: OpEvent[]): Promise<void> {
+    await target.apply('SYN' as OpEvent['groupId'], [], [], new Set([`syn-${++syntheticCheckpoint}`]) as unknown as Version, events);
+}
+
+// An op event, as the op-event tests compare them.
+const tagOf = (event: OpEvent): string => event.origin === 'ingestion' ? `failure ${event.table ?? ''}` : `${event.direction} ${event.opHash}`;
+
+// Whether a read of the op-event log is the mark's (its end) or a reconnect's.
+const markRead = (opts: unknown): boolean => (opts as OpEventQuery | undefined)?.order === 'desc';
+const catchUpRead = (opts: unknown): boolean => (opts as OpEventQuery | undefined)?.afterId !== undefined;
+
+// The labels of rows, in the order given.
+const labelsOf = (rows: ProjectedRow[]): string => rows.map((row) => String(row['label'])).join(',');
 
 // Lets a target deliver what a write announced.
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
@@ -208,7 +264,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
             },
         },
         {
-            name: `[${label}-WR04] an update to null clears a column, also on a second device; with compare, a null over NULL writes and captures nothing`,
+            name: `[${label}-WR04] an update to null clears a column, also on a second device; an update of a null over NULL writes and captures nothing`,
             invoke: async () => {
                 const fixture = await createTypedGroup();
                 const b = await bench(factory, fixture);
@@ -226,7 +282,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                     }
                     await b.project();
                     const before = b.commits();
-                    assertEquals(await b.writer.update('things', id, { note: null }, { compare: true }), true, 'with compare it resolves true');
+                    assertEquals(await b.writer.update('things', id, { note: null }), true, 'a null over NULL resolves true');
                     await settle();
                     assertEquals((await pending(b.target)).length, 0, 'and captures nothing');
                     assertEquals(b.commits(), before, 'and fires no commit event');
@@ -253,7 +309,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
             },
         },
         {
-            name: `[${label}-WR06] an update that repeats a row's value writes and captures it; with compare it writes nothing and fires no commit event`,
+            name: `[${label}-WR06] updateAlways writes and captures a value the row already has; update writes nothing and fires no commit event`,
             invoke: async () => {
                 const fixture = await createTypedGroup();
                 const b = await bench(factory, fixture);
@@ -261,13 +317,13 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                     const id = await b.writer.insert('things', { label: 'a', note: 'n' });
                     await b.ingest();
                     let before = b.commits();
-                    assertEquals(await b.writer.update('things', id, { note: 'n' }), true, 'the update resolves true');
+                    assertEquals(await b.writer.updateAlways('things', id, { note: 'n' }), true, 'updateAlways resolves true');
                     await settle();
                     assertEquals(json(valuesOf(await lastChange(b.target)).note), json('n'), 'and is captured, unchanged value and all');
                     assertEquals(b.commits(), before + 1, 'with a commit event');
                     assertEquals((await b.ingest()).accepted, 1, 'and lands');
                     before = b.commits();
-                    assertEquals(await b.writer.update('things', id, { note: 'n' }, { compare: true }), true, 'with compare it resolves true');
+                    assertEquals(await b.writer.update('things', id, { note: 'n' }), true, 'update resolves true');
                     await settle();
                     assertEquals((await pending(b.target)).length, 0, 'and captures nothing');
                     assertEquals(b.commits(), before, 'and fires no commit event');
@@ -277,7 +333,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
             },
         },
         {
-            name: `[${label}-WR07] a form saves every field with compare while another device clears a field the form didn't change: after both sync, the field is NULL on both`,
+            name: `[${label}-WR07] a form saves every field through update while another device clears a field the form didn't change: after both sync, the field is NULL on both`,
             invoke: async () => {
                 const fixture = await createTypedGroup();
                 const a = await bench(factory, fixture);
@@ -292,8 +348,8 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                         assertEquals((await b.ingest()).accepted, 1, 'and its clear lands');
 
                         const form = (await localRow(a.target, 'things', idA))!;
-                        assertEquals(await a.writer.update('things', idA, { ...form, ratio: 2 } as RowValues, { compare: true }), true,
-                            'the form saves every field it read, with compare');
+                        assertEquals(await a.writer.update('things', idA, { ...form, ratio: 2 } as RowValues), true,
+                            'the form saves every field it read');
                         assertEquals(Object.keys(valuesOf(await lastChange(a.target))).join(','), 'ratio', 'which writes only the field that changed');
                         assertEquals((await a.ingest()).accepted, 1, 'and lands');
                         await a.project();
@@ -312,7 +368,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
             },
         },
         {
-            name: `[${label}-WR08] a row spread into an update lands, and with compare writes only the changed column; a different id or author is refused`,
+            name: `[${label}-WR08] a row spread into updateAlways lands, its own id and author set aside; spread into update it writes only the changed column; a different id or author is refused`,
             invoke: async () => {
                 const fixture = await createTypedGroup();
                 const b = await bench(factory, fixture);
@@ -321,15 +377,15 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                     await b.ingest();
                     await b.project();
                     const row = (await localRow(b.target, 'things', id))!;
-                    assertEquals(await b.writer.update('things', id, { ...row, note: 'one' } as RowValues), true, 'the spread update resolves true');
+                    assertEquals(await b.writer.updateAlways('things', id, { ...row, note: 'one' } as RowValues), true, 'the spread updateAlways resolves true');
                     const whole = valuesOf(await lastChange(b.target));
                     assertTrue(!('id' in whole) && !('author_key_id' in whole), `the row's own id and author are set aside: ${JSON.stringify(whole)}`);
                     const result = await b.ingest();
                     assertTrue(result.accepted === 1 && result.rejected.length === 0, `and it lands, readonly columns at their values: ${JSON.stringify(result.rejected)}`);
                     await b.project();
                     const again = (await localRow(b.target, 'things', id))!;
-                    await b.writer.update('things', id, { ...again, note: 'two' } as RowValues, { compare: true });
-                    assertEquals(Object.keys(valuesOf(await lastChange(b.target))).join(','), 'note', 'with compare only the changed column is written');
+                    await b.writer.update('things', id, { ...again, note: 'two' } as RowValues);
+                    assertEquals(Object.keys(valuesOf(await lastChange(b.target))).join(','), 'note', 'update writes only the changed column');
                     await b.ingest();
                     assertEquals(await refusal(b.writer.update('things', id, { ...again, id: id + 1 } as RowValues)), 'id-column', 'a different id is refused');
                     assertEquals(await refusal(b.writer.update('things', id, { ...again, author_key_id: null } as RowValues)), 'author', 'and so is a different author');
@@ -361,7 +417,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
             },
         },
         {
-            name: `[${label}-WR10] an update or delete of a missing id writes and captures nothing, fires no commit event and resolves false; of a row the table has it resolves true, also with nothing to write`,
+            name: `[${label}-WR10] an update, updateAlways or delete of a missing id writes and captures nothing, fires no commit event and resolves false; of a row the table has it resolves true, also with nothing to write`,
             invoke: async () => {
                 const fixture = await createTypedGroup();
                 const b = await bench(factory, fixture);
@@ -370,9 +426,10 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                     await b.ingest();
                     const before = b.commits();
                     assertEquals(await b.writer.update('things', id + 100, { note: 'x' }), false, 'an update of a missing id resolves false');
-                    assertEquals(await b.writer.delete('things', id + 100), false, 'and so does a delete');
+                    assertEquals(await b.writer.updateAlways('things', id + 100, { note: 'x' }), false, 'and so does updateAlways');
+                    assertEquals(await b.writer.delete('things', id + 100), false, 'and a delete');
                     assertEquals(await b.writer.update('things', id, {}), true, 'an update given no columns resolves true');
-                    assertEquals(await b.writer.update('things', id, { note: 'n' }, { compare: true }), true, 'and so does one that changes no column');
+                    assertEquals(await b.writer.update('things', id, { note: 'n' }), true, 'and so does one that changes no column');
                     await settle();
                     assertEquals((await pending(b.target)).length, 0, 'none of them captures anything');
                     assertEquals(b.commits(), before, 'or fires a commit event');
@@ -615,18 +672,18 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                 const b = await bench(factory, fixture);
                 try {
                     const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
-                    assertTrue(isWritableTarget(engine.source), "a source over a target that can write has openWriter");
+                    assertTrue(isWritableTarget(engine), "an engine over a target that can write has openWriter");
                     const readOnly = new QueryEngine({
                         executeQuery: (q: Parameters<QueryableTarget['executeQuery']>[0]) => (b.target as unknown as QueryableTarget).executeQuery(q),
                         addCommitListener: () => {}, removeCommitListener: () => {},
                     } as unknown as ConstructorParameters<typeof QueryEngine>[0]);
-                    assertTrue(!isWritableTarget(readOnly.source), "one over a target that can't write has none");
-                    const id = await engine.source.openWriter!().insert('things', { label: 'a' });
-                    assertEquals(await engine.source.rowHash('things', id), undefined, 'a new row has no row hash before ingestion');
+                    assertTrue(!isWritableTarget(readOnly), "one over a target that can't write has none");
+                    const id = await engine.openWriter!().insert('things', { label: 'a' });
+                    assertEquals(await engine.rowHash('things', id), undefined, 'a new row has no row hash before ingestion');
                     await b.ingest();
-                    const rowHash = await engine.source.rowHash('things', id);
+                    const rowHash = await engine.rowHash('things', id);
                     assertTrue(rowHash !== undefined && rowHash === (await rdbRow(fixture, 'things'))?.rowId, "after it, rdb's row hash");
-                    assertEquals(await engine.source.localId('things', rowHash!), id, 'which localId maps back to the row');
+                    assertEquals(await engine.localId('things', rowHash!), id, 'which localId maps back to the row');
                 } finally {
                     await b.cleanup();
                 }
@@ -639,7 +696,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                 const b = await bench(factory, fixture, 'auto', { config: { tablePrefix: 'my_chat' } });
                 try {
                     const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
-                    const names = async (member: string) => JSON.stringify(Object.entries(await engine.source.tableNames(member)).sort());
+                    const names = async (member: string) => JSON.stringify(Object.entries(await engine.tableNames(member)).sort());
                     assertEquals(await names('my-chat'), JSON.stringify([['identities', 'my_chat_identities'], ['things', 'my_chat_things']]),
                         "a member name made safe as an SQL identifier, then '_' and the name in the schema");
                     assertEquals(await names('nobody'), '[]', 'an unknown member gives an empty map');
@@ -650,7 +707,7 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                     await b.project();
                     assertEquals(JSON.parse(await names('my-chat')).find(([s]: [string]) => s === 'later')?.[1], 'my_chat_later',
                         'a table a schema change adds is named the same way');
-                    const id = await b.writer.insert((await engine.source.tableNames('my-chat')).later!, { note: 'x' });
+                    const id = await b.writer.insert((await engine.tableNames('my-chat')).later!, { note: 'x' });
                     assertTrue(id > 0, 'and takes writes');
                 } finally {
                     await b.cleanup();
@@ -797,14 +854,1080 @@ export function createWriterSuite(label: string, factory: IngestionFactory, bare
                 const b = await bench(factory, fixture);
                 const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
                 try {
-                    const id = await engine.source.openWriter!().insert('things', { label: 'a' });
+                    const id = await engine.openWriter!().insert('things', { label: 'a' });
                     const got: string[] = [];
-                    engine.source.watchRowHash('things', id, (hash) => { got.push(hash); });
+                    engine.watchRowHash('things', id, (hash) => { got.push(hash); });
                     await b.ingest();
                     await until(() => got.length > 0);
                     assertEquals(JSON.stringify(got), JSON.stringify([(await rdbRow(fixture, 'things'))?.rowId]),
                         "it is called once, with rdb's row hash");
                 } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR26] a json column compares by value: = and IN with a string, a number and a boolean`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    await b.writer.insert('things', { label: 'a', data: 'a' });
+                    await b.writer.insert('things', { label: 'b', data: 'b' });
+                    await b.writer.insert('things', { label: 'c', data: 'c' });
+                    await b.writer.insert('things', { label: 'n', data: 7 });
+                    await b.writer.insert('things', { label: 't', data: true });
+                    const labels = async (rows: Promise<ProjectedRow[]>): Promise<string> => (await rows).map((row) => String(row['label'])).join(',');
+                    const matching = (expr: string, params: { [name: string]: ParamValue }): Promise<string> =>
+                        labels(engine.selectFrom('things').where(expr, params).orderBy('label').results());
+                    assertEquals(await matching('data = :v', { v: 'b' }), 'b', 'a string');
+                    assertEquals(await matching('data = :v', { v: 7 }), 'n', 'a number');
+                    assertEquals(await matching('data = :v', { v: true }), 't', 'a boolean');
+                    assertEquals(await matching('data IN :vs', { vs: ['a', 7, true] }), 'a,n,t', 'a list of each');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR27] rowHash, localId and a row's identity give undefined for a table the target doesn't have`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    const id = await b.writer.insert('things', { label: 'a' });
+                    assertEquals(await engine.rowHash('no_such_table', id), undefined, 'rowHash');
+                    assertEquals(await engine.localId('no_such_table', 'not-a-row-hash'), undefined, 'localId');
+                    assertEquals(await (b.target as unknown as RowIdentityIndex).rowIdentityForLocalId('no_such_table', id), undefined,
+                        "the target's rowIdentityForLocalId");
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR28] a row read through the query engine, spread into an update, is written, and only its changed column is captured`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    const id = await b.writer.insert('things', { label: 'a', note: 'n' });
+                    await b.ingest();
+                    await b.project();
+                    const [whole] = await engine.selectFrom('things').results();
+                    assertEquals(whole?.id, id, 'the query reads the row');
+                    assertEquals(await b.writer.update('things', id, { ...whole!, label: 'next' } as RowValues), true,
+                        'the whole row, spread, is written');
+                    assertEquals(Object.keys(valuesOf(await lastChange(b.target))).join(','), 'label', 'and only its changed column is captured');
+                    const [picked] = await engine.selectFrom('things').select('label', 'note').results();
+                    assertEquals(Object.keys(picked!).sort().join(','), 'id,label,note', 'a query with a selection reads the id and the selection');
+                    assertEquals(await b.writer.update('things', id, { ...picked!, note: 'm' } as RowValues), true,
+                        'and that row, spread, is written too');
+                    assertEquals(Object.keys(valuesOf(await lastChange(b.target))).join(','), 'note', 'with only its changed column');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR29] a query of a table the target doesn't have is refused with unknown-table, and a monitor of it shows the rows once a schema change adds the table`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    assertEquals(await queryRefusal(engine.selectFrom('later').results()), 'unknown-table', 'a read through the engine');
+                    assertEquals(await queryRefusal((b.target as unknown as QueryableTarget).executeQuery({ table: 'later' })), 'unknown-table',
+                        "and the target's own read");
+                    const sub = engine.monitor(engine.selectFrom('later'));
+                    const stop = sub.subscribe(() => {});
+                    try {
+                        await sub.whenReady();
+                        assertEquals(queryReason(sub.getSnapshot().error), 'unknown-table', 'a monitor shows the refusal');
+                        await fixture.schema.updateSchema([{ rule: 'add-table', def: {
+                            name: 'later', columns: { note: { type: 'string', nullable: true } }, restrictions: [{ on: 'all', rule: { p: 'true' } }],
+                        } }], fixture.admin, 'add later');
+                        await fixture.group.deploy(await (await fixture.schema.getScopedDag()).getFrontier());
+                        await b.project();
+                        await until(() => sub.getSnapshot().error === undefined);
+                        assertEquals(`${String(sub.getSnapshot().error)} ${sub.getSnapshot().data.length}`, 'undefined 0',
+                            'once a schema change adds the table, the monitor shows its rows: none yet');
+                        await b.writer.insert('later', { note: 'x' });
+                        await until(() => sub.getSnapshot().data.length > 0);
+                        assertEquals(sub.getSnapshot().data.map((row) => row['note']).join(','), 'x', 'then the row a write adds');
+                    } finally {
+                        stop();
+                    }
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR30] a column the table doesn't have is refused with unknown-column, in select, where and orderBy; the id and author columns are known`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    await b.writer.insert('things', { label: 'a' });
+                    const things = () => engine.selectFrom('things');
+                    assertEquals(await queryRefusal(things().select('label', 'nope').results()), 'unknown-column', 'in select');
+                    assertEquals(await queryRefusal(things().where('nope = 1').results()), 'unknown-column', 'in where');
+                    assertEquals(await queryRefusal(things().where('length(nope) + 1 > 2').results()), 'unknown-column', 'inside an expression');
+                    assertEquals(await queryRefusal(things().orderBy('nope').results()), 'unknown-column', 'in orderBy');
+                    assertEquals(await queryRefusal((b.target as unknown as QueryableTarget).executeQuery({
+                        table: 'things', where: { kind: 'isNull', arg: { kind: 'col', name: 'nope' }, not: false },
+                    })), 'unknown-column', "and through the target's own read");
+                    const rows = await things().select('label', 'author_key_id').where('id > 0 AND author_key_id IS NOT NULL').orderBy('label').results();
+                    assertEquals(labelsOf(rows), 'a', 'the id, the author column and the columns of the table are known');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR31] a malformed query is refused with invalid-query: a bad predicate, a missing parameter, a list for one value, before with after, and a limit that isn't a whole number of rows`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    await b.writer.insert('things', { label: 'a' });
+                    const things = () => engine.selectFrom('things');
+                    assertEquals(await queryRefusal(things().where('label = = 1').results()), 'invalid-query', 'a bad predicate');
+                    assertEquals(await queryRefusal(things().where('label = :v').results()), 'invalid-query', 'a missing parameter');
+                    assertEquals(await queryRefusal(things().where('label = :v', { v: ['a', 'b'] }).results()), 'invalid-query', 'a list for one value');
+                    assertEquals(await queryRefusal(things().where('level = 1.2.3').results()), 'invalid-query', 'a number that is not one');
+                    assertEquals(builtRefusal(() => things().after(1).before(2)), 'invalid-query', 'before with after, as the query is built');
+                    assertEquals(builtRefusal(() => things().limit(-1)), 'invalid-query', 'a negative limit');
+                    assertEquals(builtRefusal(() => things().limit(1.5)), 'invalid-query', 'a limit that is not whole');
+                    assertEquals(await queryRefusal((b.target as unknown as QueryableTarget).executeQuery({ table: 'things', limit: -1 })), 'invalid-query',
+                        "a plan with a negative limit, at the target's own read");
+                    assertEquals(labelsOf(await things().limit(0).results()), '', 'a limit of 0 is a limit');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR32] a json column compares as SQLite compares it: equal objects in other key orders match, an inline value matches as a parameter does, true is not 1 and "hi" is not 7`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    await b.writer.insert('things', { label: 'o', data: { b: 1, a: 2 } });
+                    await b.writer.insert('things', { label: 't', data: true });
+                    await b.writer.insert('things', { label: 'n', data: 1 });
+                    await b.writer.insert('things', { label: 'h', data: 'hi' });
+                    await b.writer.insert('things', { label: 'b', data: 'b' });
+                    const matching = async (expr: string, params: { [name: string]: ParamValue } = {}): Promise<string> =>
+                        labelsOf(await engine.selectFrom('things').where(expr, params).orderBy('label').results());
+                    assertEquals(await matching('data = :v', { v: { a: 2, b: 1 } }), 'o', 'an object, in another key order');
+                    assertEquals(await matching('data IN :vs', { vs: [{ a: 2, b: 1 }, 'b'] }), 'b,o', 'and in a list');
+                    assertEquals(await matching('data != :v', { v: { a: 2, b: 1 } }), 'b,h,n,t', 'and != leaves it out');
+                    assertEquals(await matching('data = true'), 't', 'an inline boolean');
+                    assertEquals(await matching("data = 'b'"), 'b', 'an inline string');
+                    assertEquals(await matching('data != 1'), 'b,h,o,t', 'true is not 1');
+                    assertEquals(await matching('data = 1'), 'n', 'and 1 is not true');
+                    assertEquals(await matching("data != 7 AND data = 'hi'"), 'h', '"hi" is not 7');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR33] the engine's check of which commits concern a query gives the target's answer for a json column, also after a schema change and a reconnect`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const a = await bench(factory, fixture);
+                const second = await secondDevice(factory, fixture);
+                const engine = new QueryEngine(second.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const notOne = engine.monitor(engine.selectFrom('things').where('data != 1'));
+                const isObject = engine.monitor(engine.selectFrom('things').where('data = :v', { v: { a: 1 } }));
+                const stops = [notOne.subscribe(() => {}), isObject.subscribe(() => {})];
+                // A write on the first device, ingested and projected into the second.
+                const remotely = async (write: () => Promise<unknown>): Promise<void> => {
+                    await write();
+                    await a.ingest();
+                    await projectGroup(fixture.group, second.target, {});
+                };
+                try {
+                    await notOne.whenReady();
+                    await isObject.whenReady();
+                    await remotely(() => a.writer.insert('things', { label: 't1', data: true }));
+                    await until(() => notOne.getSnapshot().data.length === 1);
+                    assertEquals(labelsOf(notOne.getSnapshot().data), 't1', 'a remote insert whose data is true reaches data != 1');
+                    let id = 0;
+                    await remotely(async () => { id = await a.writer.insert('things', { label: 'o', data: { a: 2 } }); });
+                    await remotely(() => a.writer.update('things', id, { data: { a: 1 } }));
+                    await until(() => isObject.getSnapshot().data.length === 1);
+                    assertEquals(labelsOf(isObject.getSnapshot().data), 'o', 'a remote update to an object reaches a query on that object');
+
+                    await fixture.schema.updateSchema([{ rule: 'add-column', table: 'things', column: 'extra', def: { type: 'string', nullable: true } }],
+                        fixture.admin, 'add extra');
+                    await fixture.group.deploy(await (await fixture.schema.getScopedDag()).getFrontier());
+                    await projectGroup(fixture.group, second.target, {});
+                    await a.project();
+                    await remotely(() => a.writer.insert('things', { label: 't2', data: true }));
+                    await until(() => notOne.getSnapshot().data.length === 3);
+                    assertEquals(labelsOf(notOne.getSnapshot().data), 't1,o,t2', 'after a schema change that names the table');
+
+                    (second.target as unknown as ReactiveChangeTarget).notifyExternalCommit({ source: 'reconnect' });
+                    await settle();
+                    await remotely(() => a.writer.insert('things', { label: 't3', data: true }));
+                    await until(() => notOne.getSnapshot().data.length === 4);
+                    assertEquals(labelsOf(notOne.getSnapshot().data), 't1,o,t2,t3', 'and after a reconnect');
+                } finally {
+                    for (const stop of stops) stop();
+                    engine.close();
+                    await second.cleanup?.();
+                    await a.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR34] a json column can't be ordered by, ranged, matched with LIKE, measured, computed with, or compared with another column: each is refused with invalid-query`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    const id = await b.writer.insert('things', { label: 'a', data: 'x' });
+                    await b.writer.insert('things', { label: 'b', data: 2 });
+                    const things = () => engine.selectFrom('things');
+                    for (const [query, what] of [
+                        [things().orderBy('data'), 'ordering by it'],
+                        [things().orderBy('data').after(id), 'a page in its order'],
+                        [things().where('data < 1'), 'a range'],
+                        [things().where('data LIKE :p', { p: '%x%' }), 'LIKE'],
+                        [things().where('label LIKE data'), 'LIKE with it as the pattern'],
+                        [things().where('length(data) = 2'), 'length()'],
+                        [things().where('data + 1 = 3'), 'arithmetic'],
+                        [things().where('data = label'), 'a comparison with another column'],
+                        [things().where('data = spec'), 'and with another json column'],
+                    ] as const) {
+                        assertEquals(await queryRefusal(query.results()), 'invalid-query', what);
+                    }
+                    const allowed = await things().select('data')
+                        .where('NOT (data = :v) OR data IN :vs AND data IS NOT NULL', { v: 'x', vs: [2, 3] }).orderBy('label').results();
+                    assertEquals(allowed.map((row) => JSON.stringify(row['data'])).join(','), '2',
+                        'selecting it, IS NOT NULL, = under NOT, and IN under AND and OR all run');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR35] a json value written again in another key order keeps the row and the snapshot, and calls no listener`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const sub = engine.monitor(engine.selectFrom('things'));
+                let calls = 0;
+                const stop = sub.subscribe(() => { calls++; });
+                try {
+                    const id = await b.writer.insert('things', { label: 'a', data: { b: 1, a: 2 } });
+                    await until(() => sub.getSnapshot().data.length === 1);
+                    await settle();
+                    const before = sub.getSnapshot();
+                    const seen = calls;
+                    await b.harness.local.update('things', id, { data: { a: 2, b: 1 } });
+                    await settle();
+                    assertEquals(calls - seen, 0, 'no listener is called');
+                    assertTrue(sub.getSnapshot() === before, 'the snapshot is the same object');
+                    assertTrue(sub.getSnapshot().data[0] === before.data[0], 'and so is its row');
+                } finally {
+                    stop();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR36] lookupKey gives undefined for a key no write named and the id a write interned it under, hashed with the recorded suite, BLAKE3 too; it stores nothing, and throws on a malformed key and on a target with no writer record`,
+            invoke: async () => {
+                for (const suite of ['sha-256', HASH_BLAKE3]) {
+                    const hash = suite === HASH_BLAKE3 ? createBasicCrypto().hash(HASH_BLAKE3) : sha256;
+                    const fixture = await createTypedGroup({ hashSuite: hash });
+                    const b = await bench(factory, fixture, 'auto', { hashSuite: suite });
+                    const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    const second = await secondDevice(factory, fixture);
+                    const unrecorded = new QueryEngine(second.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    try {
+                        const other = await makeIdentity(hash);
+                        const pk = serializePublicKeyToBase64(other.publicKey);
+                        const keys = b.target as unknown as KeyIndex;
+                        assertEquals(await engine.lookupKey(pk), undefined, `${suite}: undefined for a key no write named`);
+                        assertEquals(await keys.idForKeyHash(DEFAULT_KEY_DOMAIN, keyIdFromPublicKey(other.publicKey, hash)), undefined,
+                            `${suite}: and the lookup stored nothing`);
+                        const id = await b.writer.insert('things', { label: 'a', owner_key_id: keyValue(other.publicKey) });
+                        const interned = (await localRow(b.target, 'things', id))?.owner_key_id;
+                        assertTrue(typeof interned === 'number', `${suite}: the write interned the key`);
+                        assertEquals(await engine.lookupKey(pk), interned, `${suite}: then lookupKey gives the id it is interned under`);
+                        const smallOrder = serializePublicKeyToBase64({ suite: SIGNING_ED25519, key: fromHex('01' + '00'.repeat(31)) });
+                        for (const [bad, what] of [['not a key', 'text that is no key'], [smallOrder, 'a key of small order']] as const) {
+                            assertTrue((await failure(engine.lookupKey(bad))).includes('not a public key'), `${suite}: it throws on ${what}`);
+                        }
+                        assertTrue((await failure(unrecorded.lookupKey(pk))).includes('writer record'),
+                            `${suite}: and on a target with no writer record`);
+                    } finally {
+                        unrecorded.close();
+                        engine.close();
+                        await second.cleanup?.();
+                        await b.cleanup();
+                    }
+                }
+            },
+        },
+        {
+            name: `[${label}-WR37] ownKeyId gives the writer key's id from the writer record, without a writer and without capture, and undefined with no writer key or no record`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const keyless = await bench(factory, fixture, 'auto', { key: false });
+                const second = await secondDevice(factory, fixture);
+                const engines = [b, keyless].map((each) => new QueryEngine(each.target as unknown as ConstructorParameters<typeof QueryEngine>[0]));
+                const unrecorded = new QueryEngine(second.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    assertTrue(b.keyId !== undefined, 'the bench records a writer key');
+                    assertEquals(await engines[0]!.ownKeyId(), b.keyId, "the writer key's id");
+                    assertEquals(await engines[1]!.ownKeyId(), undefined, 'undefined when the record names no writer key');
+                    assertEquals(await unrecorded.ownKeyId(), undefined, 'and when there is no record');
+                    if (bare !== undefined) {
+                        const { target, cleanup } = await bare();
+                        const engine = new QueryEngine(target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                        try {
+                            assertEquals(await engine.ownKeyId(), undefined, 'a target without capture and without a record');
+                            await projectGroup(fixture.group, target, {});
+                            const keyId = await recordWriter(target, 'auto', fixture.admin);
+                            assertEquals(await engine.ownKeyId(), keyId, 'the same target, once a record names the key: no capture needed');
+                        } finally {
+                            engine.close();
+                            await cleanup?.();
+                        }
+                    }
+                } finally {
+                    unrecorded.close();
+                    for (const engine of engines) engine.close();
+                    await second.cleanup?.();
+                    await keyless.cleanup();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR38] canWrite says whether capture is set up: true on the target and through an engine, also while capture is switched off, false without capture or without openWriter`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const reads = b.target as unknown as QueryableTarget & ReactiveChangeTarget;
+                const engine = new QueryEngine(reads);
+                const stub = {
+                    executeQuery: reads.executeQuery.bind(reads),
+                    addCommitListener: reads.addCommitListener.bind(reads),
+                    removeCommitListener: reads.removeCommitListener.bind(reads),
+                    notifyExternalCommit: reads.notifyExternalCommit.bind(reads),
+                };
+                const readOnly = new QueryEngine(stub);
+                const unasked = new QueryEngine({ ...stub, openWriter: () => b.writer });
+                try {
+                    assertEquals((b.target as unknown as WritableTarget).canWrite?.(), true, 'a target set up for capture can write');
+                    assertEquals(engine.canWrite(), true, 'and so can an engine over it');
+                    await b.harness.local.setCaptureEnabled(false);
+                    assertEquals(engine.canWrite(), true, 'also while capture is switched off');
+                    assertEquals(await refusal(b.writer.insert('things', { label: 'a' })), 'no-capture', 'though a write made then is refused');
+                    await b.harness.local.setCaptureEnabled(true);
+                    assertEquals(readOnly.canWrite(), false, 'an engine over a target without openWriter');
+                    assertEquals(unasked.canWrite(), true, 'one with openWriter and no canWrite can write, as isWritableTarget says');
+                    if (bare !== undefined) {
+                        const { target, cleanup } = await bare();
+                        const over = new QueryEngine(target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                        try {
+                            assertEquals((target as unknown as WritableTarget).canWrite?.(), false, 'a target without capture');
+                            assertEquals(over.canWrite(), false, 'and an engine over it');
+                        } finally {
+                            over.close();
+                            await cleanup?.();
+                        }
+                    }
+                } finally {
+                    unasked.close();
+                    readOnly.close();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR39] watchRowHash calls onFailure once, and onHash never, for a writer insert that ingestion refuses`,
+            invoke: async () => {
+                const fixture = await createFkGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    const id = await b.writer.insert('comments', { body: 'orphan', post_id: 9999 });
+                    const got: string[] = [];
+                    engine.watchRowHash('comments', id, (hash) => { got.push(`hash ${hash}`); }, { onFailure: () => { got.push('failure'); } });
+                    const result = await b.ingest();
+                    assertEquals(`${result.accepted} ${result.rejected.length}`, '0 1', 'ingestion refuses the insert');
+                    await until(() => got.length > 0);
+                    await settle();
+                    assertEquals(got.join(','), 'failure', 'onFailure is called once, and onHash never');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR40] onOpEvents delivers the refusal of a write and the flip of an op that no query shows, each once and in log order, one call per commit, and opEvents reads them from the log`,
+            invoke: async () => {
+                const fixture = await createFkGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const got: string[][] = [];
+                const stop = engine.onOpEvents((events) => { got.push(events.map(tagOf)); });
+                try {
+                    await engine.whenOpEventsReady();
+                    await b.writer.insert('comments', { body: 'orphan', post_id: 9999 });
+                    await b.ingest();
+                    await until(() => got.length > 0);
+                    await logEvents(b.target, flip('OP1'));
+                    await until(() => got.length > 1);
+                    await settle();
+                    assertEquals(JSON.stringify(got), JSON.stringify([['failure comments'], ['void OP1']]), 'one call per commit, each event once, in log order');
+                    assertEquals((await engine.opEvents()).map((stored) => tagOf(stored.event)).join(','), 'failure comments,void OP1',
+                        'and opEvents reads both from the log');
+                } finally {
+                    stop();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR41] while the mark is read, an event logged reaches each listener once, one added meanwhile too, and whenOpEventsReady waits for the read; an event logged before the read runs comes before the mark`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                try {
+                    // The read runs at once, and its answer is held back: what is
+                    // logged meanwhile comes after the mark.
+                    let open!: () => void;
+                    const gate = new Promise<void>((resolve) => { open = resolve; });
+                    const slow = new QueryEngine(hooked(b.target, {
+                        'after:drainOpEvents': async (opts) => { if (markRead(opts)) await gate; },
+                    }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    const first: string[] = [];
+                    const second: string[] = [];
+                    let ready = false;
+                    const stops = [slow.onOpEvents((events) => { first.push(...events.map(tagOf)); })];
+                    void slow.whenOpEventsReady().then(() => { ready = true; });
+                    stops.push(slow.onOpEvents((events) => { second.push(...events.map(tagOf)); }));
+                    await logEvents(b.target, flip('OP1'));
+                    await settle();
+                    assertEquals(`${ready} ${first.length + second.length}`, 'false 0', 'until the mark is read, nothing is delivered and whenOpEventsReady waits');
+                    open();
+                    await slow.whenOpEventsReady();
+                    await until(() => first.length > 0 && second.length > 0);
+                    assertEquals(`${first.join(',')} / ${second.join(',')}`, 'void OP1 / void OP1',
+                        'then the event logged meanwhile reaches both listeners, once');
+                    await logEvents(b.target, flip('OP2'));
+                    await until(() => first.length > 1);
+                    assertEquals(first.join(','), 'void OP1,void OP2', 'and one logged after it resolves is delivered');
+                    for (const stop of stops) stop();
+                    slow.close();
+
+                    // The read runs only later: what is logged before it runs is
+                    // at or before the mark.
+                    let start!: () => void;
+                    const late = new Promise<void>((resolve) => { start = resolve; });
+                    const later = new QueryEngine(hooked(b.target, {
+                        drainOpEvents: async (opts) => { if (markRead(opts)) await late; },
+                    }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    const third: string[] = [];
+                    const stop = later.onOpEvents((events) => { third.push(...events.map(tagOf)); });
+                    await logEvents(b.target, flip('OP3'));
+                    start();
+                    await later.whenOpEventsReady();
+                    await settle();
+                    assertEquals(third.join(','), '', 'an event logged before the read runs is not delivered');
+                    await logEvents(b.target, flip('OP4'));
+                    await until(() => third.length > 0);
+                    assertEquals(third.join(','), 'void OP4', 'and one logged after it is');
+                    stop();
+                    later.close();
+                } finally {
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR42] events logged while no listener is attached reach no later listener, also after a reconnect`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    const stopFirst = engine.onOpEvents(() => {});
+                    await engine.whenOpEventsReady();
+                    stopFirst();
+                    await logEvents(b.target, flip('OP1'));
+                    const got: string[] = [];
+                    const stop = engine.onOpEvents((events) => { got.push(...events.map(tagOf)); });
+                    await engine.whenOpEventsReady();
+                    (b.target as unknown as ReactiveChangeTarget).notifyExternalCommit({ source: 'reconnect' });
+                    await settle();
+                    assertEquals(got.join(','), '', 'an event logged while nobody listened is never delivered, also after a reconnect');
+                    await logEvents(b.target, flip('OP2'));
+                    await until(() => got.length > 0);
+                    assertEquals(got.join(','), 'void OP2', 'one logged after the listener came is');
+                    stop();
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR43] after a reconnect, the events missed while disconnected are delivered once and in order, and a commit that arrives during that read comes after them, once, also when the read saw it`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const link = gatedCommits(b.target as unknown as BidirectionalTarget & ReactiveChangeTarget);
+                let beforeRead: (() => Promise<void>) | undefined;
+                let afterRead: (() => Promise<void>) | undefined;
+                const take = (which: 'before' | 'after'): (() => Promise<void>) | undefined => {
+                    const hook = which === 'before' ? beforeRead : afterRead;
+                    if (which === 'before') beforeRead = undefined;
+                    else afterRead = undefined;
+                    return hook;
+                };
+                const engine = new QueryEngine(hooked(link.target, {
+                    drainOpEvents: async (opts) => { if (catchUpRead(opts)) await take('before')?.(); },
+                    'after:drainOpEvents': async (opts) => { if (catchUpRead(opts)) await take('after')?.(); },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const got: string[] = [];
+                const stop = engine.onOpEvents((events) => { got.push(...events.map(tagOf)); });
+                try {
+                    await engine.whenOpEventsReady();
+                    await logEvents(b.target, flip('OP1'));
+                    await until(() => got.length === 1);
+                    link.disconnect();
+                    await logEvents(b.target, flip('OP2'));
+                    await logEvents(b.target, flip('OP3'));
+                    await settle();
+                    assertEquals(got.join(','), 'void OP1', 'nothing is heard while disconnected');
+                    // Logged after the read ran: the read misses it, and its commit is held.
+                    afterRead = () => logEvents(b.target, flip('OP4'));
+                    link.reconnect();
+                    await until(() => got.length >= 4);
+                    await settle();
+                    assertEquals(got.join(','), 'void OP1,void OP2,void OP3,void OP4', 'the missed events, then the one logged during the read, each once');
+                    link.disconnect();
+                    await logEvents(b.target, flip('OP5'));
+                    // Logged before the read runs: the read gives it, and its commit is held too.
+                    beforeRead = () => logEvents(b.target, flip('OP6'));
+                    link.reconnect();
+                    await until(() => got.length >= 6);
+                    await settle();
+                    assertEquals(got.slice(4).join(','), 'void OP5,void OP6', 'an event both read and held is delivered once');
+                } finally {
+                    stop();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR44] close() during the mark's read or a reconnect's read delivers nothing, and a listener that throws is reported while the others still get the batch`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const scope = globalThis as { reportError?: (error: unknown) => void };
+                const reportError = scope.reportError;
+                try {
+                    let open!: () => void;
+                    const gate = new Promise<void>((resolve) => { open = resolve; });
+                    const arming = new QueryEngine(hooked(b.target, {
+                        'after:drainOpEvents': async (opts) => { if (markRead(opts)) await gate; },
+                    }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    const first: string[] = [];
+                    arming.onOpEvents((events) => { first.push(...events.map(tagOf)); });
+                    arming.close();
+                    open();
+                    await logEvents(b.target, flip('OP1'));
+                    await settle();
+                    assertEquals(first.join(','), '', 'closed while the mark is read: nothing is delivered');
+
+                    const link = gatedCommits(b.target as unknown as BidirectionalTarget & ReactiveChangeTarget);
+                    let release!: () => void;
+                    const hold = new Promise<void>((resolve) => { release = resolve; });
+                    let holding = false;
+                    let reading = false;
+                    const catching = new QueryEngine(hooked(link.target, {
+                        'after:drainOpEvents': async (opts) => {
+                            if (!holding || !catchUpRead(opts)) return;
+                            reading = true;
+                            await hold;
+                        },
+                    }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    const second: string[] = [];
+                    catching.onOpEvents((events) => { second.push(...events.map(tagOf)); });
+                    await catching.whenOpEventsReady();
+                    link.disconnect();
+                    await logEvents(b.target, flip('OP2'));
+                    holding = true;
+                    link.reconnect();
+                    await until(() => reading);
+                    catching.close();
+                    release();
+                    await settle();
+                    assertEquals(`${reading} ${second.join(',')}`, 'true ', 'closed while a reconnect reads the log: nothing is delivered');
+
+                    const reported: unknown[] = [];
+                    scope.reportError = (error) => { reported.push(error); };
+                    const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                    const third: string[] = [];
+                    engine.onOpEvents(() => { throw new Error('a listener fails'); });
+                    engine.onOpEvents((events) => { third.push(...events.map(tagOf)); });
+                    await engine.whenOpEventsReady();
+                    await logEvents(b.target, flip('OP3'));
+                    await until(() => third.length > 0);
+                    assertEquals(third.join(','), 'void OP3', 'the other listener still gets the batch');
+                    assertTrue(reported.some((error) => error instanceof Error && error.message === 'a listener fails'), 'and the failure is reported');
+                    engine.close();
+                } finally {
+                    if (reportError === undefined) delete scope.reportError;
+                    else scope.reportError = reportError;
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR45] a closed engine starts no query: a one-shot read, a set's too, is refused with "QueryEngine is closed", a new subscription is never called and shows the error, and one made before close keeps its last result`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const things = () => engine.selectFrom('things');
+                const kept = engine.monitor(things());
+                const stopKept = kept.subscribe(() => {});
+                try {
+                    await b.writer.insert('things', { label: 'a' });
+                    await until(() => kept.getSnapshot().data.length === 1);
+                    const before = kept.getSnapshot();
+                    engine.close();
+                    assertEquals(await failure(inTime(things().where("label = 'a'").results())), 'QueryEngine is closed', 'a one-shot read is refused');
+                    assertEquals(await failure(inTime(things().results())), 'QueryEngine is closed',
+                        'also of a query that a subscription made before close still runs');
+                    const fresh = engine.monitor(things().where("label = 'b'"));
+                    const shown = fresh.getSnapshot();
+                    assertTrue(shown === fresh.getSnapshot(), 'a query no monitor runs shows one snapshot');
+                    assertEquals(`${shown.loading} ${shown.error instanceof Error ? shown.error.message : String(shown.error)}`, 'false QueryEngine is closed',
+                        'which carries the error');
+                    let called = 0;
+                    const stopFresh = fresh.subscribe(() => { called++; });
+                    const set = engine.monitor({ a: things().where("label = 'a'"), c: things().where("label = 'c'") });
+                    const setReady = await inTime(set.whenReady());
+                    assertEquals(setReady.error instanceof Error ? setReady.error.message : String(setReady.error), 'QueryEngine is closed',
+                        "a set's one-shot read is refused");
+                    const stopSet = set.subscribe(() => { called++; });
+                    const setShown = set.getSnapshot();
+                    assertEquals(setShown.error instanceof Error ? setShown.error.message : String(setShown.error), 'QueryEngine is closed',
+                        'and the set shows the error');
+                    await b.writer.insert('things', { label: 'b' });
+                    await settle();
+                    assertEquals(called, 0, 'a subscription made after close is never called');
+                    assertTrue(kept.getSnapshot() === before, 'one made before close keeps its last result');
+                    stopFresh();
+                    stopSet();
+                } finally {
+                    stopKept();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR46] a query whose read of the op-event log fails still runs and stays live, one whose target can't be read shows the target's error, and neither leaves a rejection unhandled`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const unhandled = unhandledRejections();
+                const blind = new QueryEngine(hooked(b.target, {
+                    drainOpEvents: async (opts) => { if (markRead(opts)) throw new Error('the log is unreadable'); },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const broken = new QueryEngine(hooked(b.target, {
+                    drainOpEvents: async () => { throw new Error('the target is closed'); },
+                    executeQuery: async () => { throw new Error('the target is closed'); },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                let stop = (): void => {};
+                try {
+                    await b.writer.insert('things', { label: 'a' });
+                    const rows = await inTime(blind.selectFrom('things').results());
+                    assertEquals(labelsOf(rows), 'a', 'a failed read of the log leaves the query running');
+                    const sub = blind.monitor(blind.selectFrom('things').orderBy('label'));
+                    stop = sub.subscribe(() => {});
+                    await until(() => sub.getSnapshot().data.length === 1);
+                    await b.writer.insert('things', { label: 'b' });
+                    await until(() => sub.getSnapshot().data.length === 2);
+                    assertEquals(labelsOf(sub.getSnapshot().data), 'a,b', 'and live: a subscription gets a later insert');
+                    assertEquals(await failure(inTime(broken.selectFrom('things').results())), 'the target is closed',
+                        "a query whose target can't be read shows the target's error");
+                    await settle();
+                    assertEquals(unhandled.seen.length, 0, `no rejection is left unhandled: ${unhandled.seen.map(String).join('; ')}`);
+                } finally {
+                    stop();
+                    unhandled.stop();
+                    blind.close();
+                    broken.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR47] x NOT LIKE p runs as NOT (x LIKE p): case-sensitive, a NULL dropped, and LIKE on a value or pattern that isn't text is false, so NOT LIKE keeps its row`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    await b.writer.insert('things', { label: 'apple', level: 1, flag: true });
+                    await b.writer.insert('things', { label: 'Avocado', level: 12, note: 'x' });
+                    await b.writer.insert('things', { label: 'banana', level: 3, note: 'yes', flag: false });
+                    const labels = async (where: string, params: { [name: string]: ParamValue } = {}): Promise<string> =>
+                        labelsOf(await engine.selectFrom('things').where(where, params).orderBy('label').results());
+                    assertEquals(await labels("label NOT LIKE 'a%'"), 'Avocado,banana', 'case-sensitive');
+                    assertEquals(await labels("NOT label LIKE 'a%'"), 'Avocado,banana', 'as the prefix form');
+                    assertEquals(await labels("note NOT LIKE 'y%'"), 'Avocado', 'a NULL note is dropped');
+                    assertEquals(await labels("level NOT LIKE '1%'"), 'Avocado,apple,banana', 'an integer is not text: LIKE is false');
+                    assertEquals(await labels("flag NOT LIKE 't%'"), 'apple,banana', 'nor a boolean, and a NULL flag is dropped');
+                    assertEquals(await labels('label NOT LIKE :p', { p: 5 }), 'Avocado,apple,banana', 'nor a number given as the pattern');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR48] whenTableGroupReady waits while the target has none of a group's tables, resolves with all of their names when the apply that creates them commits, and once they exist resolves at once`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const harness = await factory();
+                let reads = 0;
+                const engine = new QueryEngine(hooked(harness.target, {
+                    'after:tableNames': async () => { reads++; },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    let settled = false;
+                    const ready = engine.whenTableGroupReady('my-chat');
+                    ready.then(() => { settled = true; }, () => { settled = true; });
+                    await until(() => reads >= 1);
+                    await settle();
+                    assertEquals(settled, false, 'it waits after a read that finds no tables');
+                    await projectGroup(fixture.group, harness.target, { tablePrefix: 'my_chat' });
+                    const names = await inTime(ready);
+                    assertEquals(JSON.stringify(Object.entries(names).sort()), JSON.stringify([['identities', 'my_chat_identities'], ['things', 'my_chat_things']]),
+                        "the apply that creates the group's tables resolves it, with all of their names");
+                    assertEquals((await engine.selectFrom(names.things!).results()).length, 0, 'a query of them then runs');
+                    assertEquals(JSON.stringify(await inTime(engine.whenTableGroupReady('my-chat'), 200)), JSON.stringify(names),
+                        'once they exist, a wait resolves at once');
+                } finally {
+                    engine.close();
+                    await harness.cleanup?.();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR49] a wait for a group's tables whose engine missed the apply that created them, as a client's engine does while its connection is down, resolves at the reconnect`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const harness = await factory();
+                const link = gatedCommits(harness.target as unknown as BidirectionalTarget & ReactiveChangeTarget);
+                let reads = 0;
+                const engine = new QueryEngine(hooked(link.target, {
+                    'after:tableNames': async () => { reads++; },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    link.disconnect();
+                    let settled = false;
+                    const ready = engine.whenTableGroupReady('my-chat');
+                    ready.then(() => { settled = true; }, () => { settled = true; });
+                    await until(() => reads >= 1);
+                    await projectGroup(fixture.group, harness.target, { tablePrefix: 'my_chat' });
+                    await settle();
+                    assertEquals(`${settled} ${reads}`, 'false 1', "an apply the engine didn't hear leaves it waiting, with no second read");
+                    link.reconnect();
+                    const names = await inTime(ready);
+                    assertEquals(names.things, 'my_chat_things', 'the reconnect makes it read again, and resolves it');
+                } finally {
+                    engine.close();
+                    await harness.cleanup?.();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR50] whenTableGroupReady rejects after its timeout, naming the member; with the read's error when reading the names fails; and with "QueryEngine is closed" once the engine is closed, also a wait made before close; none of it left unhandled`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture, 'auto', { config: { tablePrefix: 'my_chat' } });
+                const unhandled = unhandledRejections();
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const unreadable = new QueryEngine(hooked(b.target, {
+                    tableNames: async () => { throw new Error('the meta is unreadable'); },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    assertEquals(await failure(inTime(engine.whenTableGroupReady('nobody', { timeoutMs: 50 }))),
+                        "table group 'nobody' has no tables after 50 ms: not projected yet, or no such member", 'a member that never comes times out');
+                    assertEquals(await failure(inTime(unreadable.whenTableGroupReady('my-chat'))), 'the meta is unreadable',
+                        "a read that fails rejects with the read's error");
+                    const waited = failure(engine.whenTableGroupReady('nobody', { timeoutMs: 60_000 }));
+                    engine.close();
+                    assertEquals(await inTime(waited), 'QueryEngine is closed', 'a wait made before close rejects when the engine closes');
+                    assertEquals(await failure(inTime(engine.whenTableGroupReady('my-chat'))), 'QueryEngine is closed',
+                        'and a wait made after, also for a group that has tables');
+                    await settle();
+                    assertEquals(unhandled.seen.length, 0, `no rejection is left unhandled: ${unhandled.seen.map(String).join('; ')}`);
+                } finally {
+                    unhandled.stop();
+                    engine.close();
+                    unreadable.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR51] update compares a key column's { pk } by the key id it names: given the key the row names, it writes and captures nothing, and given another it writes it; updateAlways writes the row's own key`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                try {
+                    const mine = keyValue((await makeIdentity()).publicKey);
+                    const other = keyValue((await makeIdentity()).publicKey);
+                    const id = await b.writer.insert('things', { label: 'a', owner_key_id: mine });
+                    await b.ingest();
+                    const keyId = (await localRow(b.target, 'things', id))?.owner_key_id;
+                    const before = b.commits();
+                    assertEquals(await b.writer.update('things', id, { owner_key_id: mine }), true, 'update given the key the row names resolves true');
+                    await settle();
+                    assertEquals((await pending(b.target)).length, 0, 'and captures nothing');
+                    assertEquals(b.commits(), before, 'and fires no commit event');
+                    assertEquals(await b.writer.updateAlways('things', id, { owner_key_id: mine }), true, 'updateAlways resolves true');
+                    assertEquals(valuesOf(await lastChange(b.target)).owner_key_id, keyId, "and writes the row's own key, as its id");
+                    assertEquals(await b.writer.update('things', id, { owner_key_id: other }), true, 'update given another key resolves true');
+                    const otherId = (await localRow(b.target, 'things', id))?.owner_key_id;
+                    assertTrue(typeof otherId === 'number' && otherId !== keyId, `and writes it: ${String(otherId)} after ${String(keyId)}`);
+                    assertEquals(Object.keys(valuesOf(await lastChange(b.target))).join(','), 'owner_key_id', 'and only it');
+                } finally {
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR52] a page after or before a row the WHERE drops starts at that row, read by its id, as on every target`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                try {
+                    await b.writer.insert('things', { label: 'a' });
+                    const idB = await b.writer.insert('things', { label: 'b' });
+                    await b.writer.insert('things', { label: 'c' });
+                    const notB = () => engine.selectFrom('things').where("label != 'b'").orderBy('label');
+                    assertEquals(labelsOf(await inTime(notB().after(idB).results())), 'c', 'a page after the row the WHERE drops');
+                    assertEquals(labelsOf(await inTime(notB().before(idB).results())), 'a', 'and one before it');
+                } finally {
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR53] a .col() column the upstream table doesn't have is refused with unknown-column on the query that reads it, with a select on the upstream query or without; the upstream query, which another subscription also runs, is left as it is; .col() of the author and id columns reads them`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const stops: (() => void)[] = [];
+                const shown = (snapshot: { error?: unknown }): string => snapshot.error === undefined ? 'no error'
+                    : snapshot.error instanceof QueryRefusedError ? `${snapshot.error.reason}: ${snapshot.error.message}` : String(snapshot.error);
+                try {
+                    await b.writer.insert('things', { label: 'a', level: 1 });
+                    const labels = () => engine.selectFrom('things').select('label');
+                    // Another component runs the upstream query on its own.
+                    const alone = engine.monitor(labels());
+                    stops.push(alone.subscribe(() => {}));
+                    const typo = engine.monitor(engine.selectFrom('things').where('level IN :v', { v: labels().col('levle') }));
+                    stops.push(typo.subscribe(() => {}));
+                    await until(() => !alone.getSnapshot().loading && !typo.getSnapshot().loading);
+                    // The upstream query runs again, with what .col() reads.
+                    await b.writer.insert('things', { label: 'b', level: 2 });
+                    await until(() => alone.getSnapshot().data.length === 2 || alone.getSnapshot().error !== undefined);
+                    await settle();
+                    assertEquals(shown(typo.getSnapshot()), "unknown-column: 'things' has no column 'levle', which .col() reads",
+                        'the query that reads the column is refused');
+                    assertEquals(`${shown(alone.getSnapshot())}, ${alone.getSnapshot().data.length}`, 'no error, 2',
+                        'and the upstream query, which another subscription runs too, is left as it is');
+                    assertEquals(await failure(inTime(engine.selectFrom('things').where('level IN :v', { v: engine.selectFrom('things').col('levle') }).results())),
+                        "'things' has no column 'levle', which .col() reads", 'also without a select on the upstream query');
+                    const byAuthor = engine.selectFrom('things').where('author_key_id IN :a', { a: labels().col('author_key_id') });
+                    assertEquals((await inTime(byAuthor.results())).length, 2, '.col() of the author column reads it');
+                    const byId = engine.selectFrom('things').where('id IN :ids', { ids: labels().where("label = 'b'").col('id') });
+                    assertEquals(labelsOf(await inTime(byId.results())), 'b', 'and of the id column');
+                } finally {
+                    for (const stop of stops) stop();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR54] a .col() reader of a query another subscription already runs, whose select lacks the column, gets the column's keys: a one-shot read and a new subscription get their rows, and the running query's snapshot stays the same object`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                const engine = new QueryEngine(b.target as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const stops: (() => void)[] = [];
+                try {
+                    await b.writer.insert('things', { label: 'a', level: 1 });
+                    await b.writer.insert('things', { label: 'b', level: 2 });
+                    await b.writer.insert('things', { label: 'c', level: 9 });
+                    const labels = () => engine.selectFrom('things').select('label').where('level < 5');
+                    const running = engine.monitor(labels());
+                    stops.push(running.subscribe(() => {}));
+                    await until(() => !running.getSnapshot().loading);
+                    const before = running.getSnapshot();
+                    const byLevel = () => engine.selectFrom('things').where('level IN :v', { v: labels().col('level') }).orderBy('label');
+                    assertEquals(labelsOf(await inTime(byLevel().results())), 'a,b', 'a one-shot read gets the rows its keys name');
+                    const reader = engine.monitor(byLevel());
+                    stops.push(reader.subscribe(() => {}));
+                    await until(() => !reader.getSnapshot().loading);
+                    assertEquals(labelsOf(reader.getSnapshot().data), 'a,b', 'and so does a new subscription, in its first delivery');
+                    await settle();
+                    assertTrue(running.getSnapshot() === before, "the running query's snapshot is the same object");
+                } finally {
+                    for (const stop of stops) stop();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR55] two .col() readers that attach while a run of their upstream query is under way, planned with neither of their columns, get their rows once that run ends, from one more run of it that fetches both columns`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                let hold: Promise<void> | undefined;
+                let release = (): void => {};
+                let held = 0;
+                // The columns .col() reads, in each run of the upstream query.
+                const upstreamRuns: string[] = [];
+                const engine = new QueryEngine(hooked(b.target, {
+                    executeQuery: async (plan) => {
+                        const select = (plan as { select?: string[] }).select;
+                        if (select === undefined || !select.includes('label')) return;
+                        upstreamRuns.push(select.filter((column) => column === 'level' || column === 'note').sort().join('+') || 'none');
+                        if (hold !== undefined && held === 0) {
+                            held++;
+                            await hold;
+                        }
+                    },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                const stops: (() => void)[] = [];
+                try {
+                    await b.writer.insert('things', { label: 'a', level: 1, note: 'x' });
+                    await b.writer.insert('things', { label: 'b', level: 2, note: 'y' });
+                    const labels = () => engine.selectFrom('things').select('label');
+                    const running = engine.monitor(labels());
+                    stops.push(running.subscribe(() => {}));
+                    await until(() => !running.getSnapshot().loading);
+                    hold = new Promise((resolve) => { release = resolve; });
+                    await b.writer.insert('things', { label: 'c', level: 3, note: 'z' });
+                    await until(() => held === 1);
+                    const oneShot = engine.selectFrom('things').where('level IN :v', { v: labels().col('level') }).orderBy('label').results();
+                    let done = false;
+                    oneShot.then(() => { done = true; }, () => { done = true; });
+                    const byNote = engine.monitor(engine.selectFrom('things').where('note IN :n', { n: labels().col('note') }).orderBy('label'));
+                    stops.push(byNote.subscribe(() => {}));
+                    await settle();
+                    assertEquals(done, false, 'the one-shot read waits for the held run to end');
+                    hold = undefined;
+                    release();
+                    assertEquals(labelsOf(await inTime(oneShot)), 'a,b,c', 'then the one-shot read gets its rows');
+                    await until(() => !byNote.getSnapshot().loading);
+                    assertEquals(labelsOf(byNote.getSnapshot().data), 'a,b,c', 'and so does the subscription');
+                    await settle();
+                    assertEquals(upstreamRuns.join(', '), 'none, none, level+note', 'the upstream query ran once more, with both columns');
+                } finally {
+                    hold = undefined;
+                    release();
+                    for (const stop of stops) stop();
+                    engine.close();
+                    await b.cleanup();
+                }
+            },
+        },
+        {
+            name: `[${label}-WR56] a monitor runs one run at a time: a commit during a run makes it run once more when that run ends, so a run that read older rows never ends last`,
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const b = await bench(factory, fixture);
+                let hold: Promise<void> | undefined;
+                let release = (): void => {};
+                let held = 0;
+                let underWay = 0;
+                let mostUnderWay = 0;
+                const engine = new QueryEngine(hooked(b.target, {
+                    executeQuery: async () => {
+                        underWay++;
+                        mostUnderWay = Math.max(mostUnderWay, underWay);
+                    },
+                    // Holds the first read once it has read, with the rows it read.
+                    'after:executeQuery': async () => {
+                        if (hold !== undefined && held === 0) {
+                            held++;
+                            await hold;
+                        }
+                        underWay--;
+                    },
+                }) as unknown as ConstructorParameters<typeof QueryEngine>[0]);
+                let stop = (): void => {};
+                try {
+                    await b.writer.insert('things', { label: 'a' });
+                    const all = engine.monitor(engine.selectFrom('things').orderBy('label'));
+                    stop = all.subscribe(() => {});
+                    await until(() => !all.getSnapshot().loading);
+                    hold = new Promise((resolve) => { release = resolve; });
+                    await b.writer.insert('things', { label: 'b' });
+                    await until(() => held === 1);
+                    await b.writer.insert('things', { label: 'c' });
+                    await settle();
+                    hold = undefined;
+                    release();
+                    await until(() => labelsOf(all.getSnapshot().data) === 'a,b,c');
+                    await settle();
+                    assertEquals(labelsOf(all.getSnapshot().data), 'a,b,c', 'the last run read the latest rows');
+                    assertEquals(mostUnderWay, 1, 'one run of the query at a time');
+                } finally {
+                    hold = undefined;
+                    release();
+                    stop();
                     engine.close();
                     await b.cleanup();
                 }

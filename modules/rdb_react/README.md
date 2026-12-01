@@ -31,10 +31,12 @@ function RoomMessages({ roomId, beforeId }: { roomId: number; beforeId?: number 
 }
 ```
 
+The example throws `error` to an error boundary. A query of a table the target doesn't have is refused with `unknown-table` ([rdb_adapter's Refused queries](../rdb_adapter#refused-queries)), which is what a component that queries a member group's tables before the group's first sync would show. A binding that takes its table names from `source.tableNames(member)`, which gives `{}` until the tables exist, never queries them before. An app waits for its groups once, on its startup screen, before it renders such components: `await source.whenTableGroupReady(member)` gives a group's table names once it has them, and rejects after a timeout, 30 s by default ([rdb_adapter's Row identity and table names](../rdb_adapter#row-identity-and-table-names)).
+
 ## API
 
-- **`<ProjectionProvider source={source}>`** puts any `QuerySource` in React context — an in-process `RdbProjection`, or `engine.source` from a `QueryEngine` opened over a local target.
-- **`useProjection(): QuerySource`** returns that `QuerySource` (throws if rendered outside `ProjectionProvider`).
+- **`<ProjectionProvider source={source}>`** puts any `QuerySource` in React context — an in-process `RdbProjection`, or a `QueryEngine` opened over a local target.
+- **`useProjection(): QuerySource`** returns that `QuerySource` (throws if rendered outside `ProjectionProvider`). Besides queries, a source answers `canWrite()`, at once, so a component can show or hide its edit controls as it renders; `lookupKey(publicKey)` and `ownKeyId()`; and the op events of rows no query shows, through `onOpEvents` ([rdb_adapter's Event monitoring](../rdb_adapter#event-monitoring)).
 - **`useQuery(query)`** takes either a single `TableQuery` or a `{ [name: string]: TableQuery }` query set and returns its `QuerySnapshot`:
   - `data`: `ProjectedRow[]` for a single query, or `{ [name: string]: ProjectedRow[] }` for a query set;
   - `events`: the ingestion failures and concurrency void/reinstate flips about rows the query shows, in the delivery that follows their commit. A query set carries the events of its members. The rules are in [rdb_adapter's Events in a snapshot](../rdb_adapter#events-in-a-snapshot);

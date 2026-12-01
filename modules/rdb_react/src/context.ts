@@ -10,6 +10,6 @@ export function ProjectionProvider(props: { source: QuerySource; children?: Reac
 
 export function useProjection(): QuerySource {
     const source = useContext(ProjectionContext);
-    if (source === undefined) throw new Error("useQuery must be used inside ProjectionProvider");
+    if (source === undefined) throw new Error("rdb_react's hooks must be used inside ProjectionProvider");
     return source;
 }

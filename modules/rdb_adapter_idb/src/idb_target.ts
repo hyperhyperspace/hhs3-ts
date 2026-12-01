@@ -31,7 +31,10 @@ import {
     type CheckedWrite, type RowValues as WriteValues, type RowWriter, type TableNameIndex, type TableShape,
     type WritableTarget, type WriteContext,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { compareSortTuples, evalWhere, normalizeOrder, projectColumns, rowOnSide } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import {
+    checkQuery, compareSortTuples, evalWhere, normalizeOrder, projectColumns, queryColumnType, rowOnSide,
+    type QueryShapeIndex, type QueryShape,
+} from "@hyper-hyper-space/hhs3_rdb_adapter";
 
 import {
     deleteRecordStep, FacadeDatabase, FacadeRequest, patchRecordStep, writeRecordStep,
@@ -86,7 +89,6 @@ const NO_INDEX_OPTIONS = 'the indexeddb target takes no index options';
 
 function logicalRow(meta: TableMetaRecord, rec: RowRecord): import("@hyper-hyper-space/hhs3_rdb_adapter").ProjectedRow {
     const values: import("@hyper-hyper-space/hhs3_rdb_adapter").ProjectedRow = { id: rec.id };
-    if (meta.idColumn !== 'id') values[meta.idColumn] = rec.id;
     for (const column of Object.keys(meta.columnTypes)) {
         const value = rec[column];
         values[column] = value === undefined ? null : value as json.Literal;
@@ -100,7 +102,7 @@ function logicalRow(meta: TableMetaRecord, rec: RowRecord): import("@hyper-hyper
 
 export class IdbTarget implements MaterializationTarget, MaterializedChangeSource,
     ReactiveChangeTarget, QueryableTarget, RowIdentityIndex, KeyIndex, IndexTarget, FacadeHost, WriterRecordStore,
-    WritableTarget, TableNameIndex {
+    WritableTarget, TableNameIndex, QueryShapeIndex {
 
     readonly name: string;
     readonly env: IdbEnv;
@@ -615,19 +617,27 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
 
     async executeQuery(plan: SingleTableQueryPlan): Promise<import("@hyper-hyper-space/hhs3_rdb_adapter").ProjectedRow[]> {
         this.ensureOpen();
-        const meta = await this.env.withRead(TABLE_META, (tx) => storeGet<TableMetaRecord>(tx, TABLE_META, plan.table));
-        if (meta === undefined) return [];
-        const records = await this.env.withRead(ROWS, (tx) => storeGetAllPrefix<RowRecord>(tx, ROWS, [plan.table]));
+        // One read, so the meta the rows are read with belongs to the schema
+        // they are read under. The plan is checked before any row is read.
+        const { meta, records } = await this.env.withRead([TABLE_META, ROWS], async (tx) => {
+            const found = await storeGet<TableMetaRecord>(tx, TABLE_META, plan.table);
+            checkQuery(found === undefined ? undefined : shapeOf(found), plan);
+            return { meta: found!, records: await storeGetAllPrefix<RowRecord>(tx, ROWS, [plan.table]) };
+        });
+        const shape = shapeOf(meta);
+        const typeOf = (column: string): ColumnType | undefined => queryColumnType(shape, column);
         const needsOrder = plan.limit !== undefined || plan.cursor !== undefined;
         const order = normalizeOrder(plan.orderBy, meta.idColumn, needsOrder);
-        let rows = records.map((rec) => logicalRow(meta, rec));
-        rows = rows.filter((row) => evalWhere(plan.where, row, Number(row.id)));
+        const all = records.map((rec) => logicalRow(meta, rec));
+        let rows = all.filter((row) => evalWhere(plan.where, row, Number(row.id), typeOf));
         if (plan.cursor !== undefined && order.length > 0) {
-            const anchor = rows.find((row) => row.id === plan.cursor!.id) ?? plan.cursor.cachedValues;
+            // The anchor by its id, also when the WHERE drops it, as memory
+            // and SQLite read it; once it is gone, the tuple the monitor cached.
+            const anchor = all.find((row) => row.id === plan.cursor!.id) ?? plan.cursor.cachedValues;
             if (anchor === undefined) return [];
-            rows = rows.filter((row) => rowOnSide(row, anchor, order, plan.cursor!.side));
+            rows = rows.filter((row) => rowOnSide(row, anchor, order, plan.cursor!.side, typeOf));
         }
-        if (order.length > 0) rows.sort((a, b) => compareSortTuples(a, b, order));
+        if (order.length > 0) rows.sort((a, b) => compareSortTuples(a, b, order, typeOf));
         if (plan.limit !== undefined) rows = rows.slice(0, plan.limit);
         return rows.map((row) => projectColumns(row, plan.select, meta.idColumn));
     }
@@ -661,6 +671,11 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
     // keys interned last, and the facade's own write steps, so the facade's
     // rules hold. A call resolves when its transaction completes, and announces
     // its local commit as the facade does.
+    // Whether capture is set up (WritableTarget), as open() found it.
+    canWrite(): boolean {
+        return this.capture;
+    }
+
     openWriter(): RowWriter {
         this.ensureOpen();
         if (!this.capture) {
@@ -668,8 +683,8 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
         }
         return {
             insert: (table, values) => this.writerCall((steps) => this.writerInsert(steps, table, values)),
-            update: (table, id, values, options) =>
-                this.writerCall((steps) => this.writerUpdate(steps, table, id, values, options?.compare === true)),
+            update: (table, id, values) => this.writerCall((steps) => this.writerUpdate(steps, table, id, values, true)),
+            updateAlways: (table, id, values) => this.writerCall((steps) => this.writerUpdate(steps, table, id, values, false)),
             delete: (table, id) => this.writerCall((steps) => this.writerDelete(steps, table, id)),
             writerKeyId: async () => recordedWriterKeyId(await this.readWriterRecord()),
         };
@@ -1235,4 +1250,17 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
             storeGet<TableMetaRecord>(tx, TABLE_META, table));
         return meta?.columnTypes[column];
     }
+
+    // The columns a query can name in a table (QueryShapeIndex), read anew.
+    async queryShape(table: string): Promise<QueryShape | undefined> {
+        this.ensureOpen();
+        const meta = await this.env.withRead(TABLE_META, (tx) =>
+            storeGet<TableMetaRecord>(tx, TABLE_META, table));
+        return meta === undefined ? undefined : shapeOf(meta);
+    }
+}
+
+// What checkQuery checks a plan against: the table's columns, as its meta has them.
+function shapeOf(meta: TableMetaRecord): QueryShape {
+    return { table: meta.table, columns: meta.columnTypes, ...(meta.authorColumn !== undefined ? { authorColumn: meta.authorColumn } : {}) };
 }

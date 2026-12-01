@@ -7,8 +7,8 @@ import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import Database from "better-sqlite3";
-import { projectGroup, QueryEngine, syncGroup, WriteRefusedError, type TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { createTypedGroup, rdbRows, recordWriter, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+import { ingestChanges, projectGroup, QueryEngine, syncGroup, WriteRefusedError, type TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
 
 import { SqliteTarget } from "../src/sqlite_target.js";
 
@@ -167,7 +167,7 @@ export const sqliteWriterTests = {
                         // growing: the host's settle reaches it only through
                         // the host's commits.
                         const first = await writer.insert('things', { label: 'first' });
-                        engine.source.watchRowHash('things', first, (hash) => { got.push(`first ${hash}`); });
+                        engine.watchRowHash('things', first, (hash) => { got.push(`first ${hash}`); });
                         await syncGroup(group, host, { writer: admin });
                         await new Promise((resolve) => setTimeout(resolve, 200));
                         assertEquals(got.length, 0, "without the host's commits, the client never hears of the settle");
@@ -180,7 +180,7 @@ export const sqliteWriterTests = {
                         host.addCommitListener(forward);
                         try {
                             const second = await writer.insert('things', { label: 'second' });
-                            engine.source.watchRowHash('things', second, (hash) => { got.push(`second ${hash}`); });
+                            engine.watchRowHash('things', second, (hash) => { got.push(`second ${hash}`); });
                             await syncGroup(group, host, { writer: admin });
                             await until(() => got.length > 1);
                             assertEquals(got[1], `second ${await hashOf('second')}`, "with the host's commits forwarded, its settle delivers it");
@@ -196,6 +196,140 @@ export const sqliteWriterTests = {
                     host.close();
                     hostDb.close();
                     remove();
+                }
+            },
+        },
+        {
+            name: "[ADPTS-SQL32] a native write of json text in another key order, which its settle rewrites in canonical form, keeps the query's snapshot and its row, and calls no listener",
+            invoke: async () => {
+                const fixture = await createTypedGroup();
+                const db = new Database(':memory:');
+                const target = new SqliteTarget(db, { captureChanges: true });
+                const config = { author: 'auto' as const };
+                await projectGroup(fixture.group, target, config);
+                await recordWriter(target, 'auto', fixture.admin);
+                // The app's own SQL, with the keys of the json text out of order.
+                db.prepare('INSERT INTO "things" ("label", "data") VALUES (?, ?)').run('x', '{"b":1,"a":2}');
+                const engine = new QueryEngine(target);
+                const sub = engine.monitor(engine.selectFrom('things'));
+                let calls = 0;
+                const stop = sub.subscribe(() => { calls++; });
+                try {
+                    await sub.whenReady();
+                    await until(() => sub.getSnapshot().data.length === 1);
+                    const before = sub.getSnapshot();
+                    const seen = calls;
+                    const result = await ingestChanges(fixture.group, target, { ...config, writer: fixture.admin });
+                    assertEquals(`${result.accepted} ${result.rejected.length}`, '1 0', 'the native insert lands');
+                    const stored = (db.prepare('SELECT "data" FROM "things"').get() as { data: string }).data;
+                    assertEquals(stored, '{"a":2,"b":1}', 'and its settle stores the text in canonical form');
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                    assertEquals(calls - seen, 0, 'no listener is called');
+                    assertTrue(sub.getSnapshot() === before, 'the snapshot is the same object');
+                    assertTrue(sub.getSnapshot().data[0] === before.data[0], 'and so is its row');
+                } finally {
+                    stop();
+                    engine.close();
+                    target.close();
+                }
+            },
+        },
+        {
+            name: '[ADPTS-SQL33] canWrite is true on a handle opened without the flag over a database set up for capture, and false on one never set up, also once closed',
+            invoke: async () => {
+                const { file, remove } = tempFile();
+                try {
+                    const host = new SqliteTarget(new Database(file), { captureChanges: true, dbPath: file });
+                    assertEquals(host.canWrite(), true, 'the handle that set capture up');
+                    host.close();
+                    const client = new SqliteTarget(new Database(file), { dbPath: file });
+                    assertEquals(client.canWrite(), true, 'a handle opened without the flag, over the same database');
+                    client.close();
+                    assertEquals(client.canWrite(), true, 'and once closed, it answers what it knew');
+                    const plain = new SqliteTarget(new Database(':memory:'));
+                    assertEquals(plain.canWrite(), false, 'a database never set up for capture');
+                    plain.close();
+                } finally {
+                    remove();
+                }
+            },
+        },
+        {
+            name: "[ADPTS-SQL34] a client handle's onOpEvents gets the refusals of the host's settles while the host's commits are forwarded, and those it missed, once, after a reconnect",
+            invoke: async () => {
+                const { file, remove } = tempFile();
+                const hostDb = new Database(file);
+                const host = new SqliteTarget(hostDb, { captureChanges: true, dbPath: file });
+                const { group, admin } = await createFkGroup();
+                try {
+                    await projectGroup(group, host);
+                    await recordWriter(host, 'auto', admin);
+                    const clientDb = new Database(file);
+                    const client = new SqliteTarget(clientDb, { dbPath: file });
+                    const engine = new QueryEngine(client);
+                    const forward = (commit: TargetCommitEvent): void => { client.notifyExternalCommit(commit); };
+                    try {
+                        const writer = client.openWriter();
+                        const got: string[] = [];
+                        engine.onOpEvents((events) => { got.push(...events.map((event) => `${event.origin} ${event.direction}`)); });
+                        await engine.whenOpEventsReady();
+
+                        host.addCommitListener(forward);
+                        await writer.insert('comments', { body: 'orphan', post_id: 9999 });
+                        await syncGroup(group, host, { writer: admin });
+                        await until(() => got.length > 0);
+                        assertEquals(got.join(','), 'ingestion failure', "the host's settle, forwarded, delivers its refusal");
+
+                        host.removeCommitListener(forward);
+                        await writer.insert('comments', { body: 'orphan', post_id: 9998 });
+                        await writer.insert('comments', { body: 'orphan', post_id: 9997 });
+                        await syncGroup(group, host, { writer: admin });
+                        await new Promise((resolve) => setTimeout(resolve, 100));
+                        assertEquals(got.length, 1, "without the host's commits, the client hears nothing");
+                        // A client's watch of the host's commits starts with a reconnect.
+                        client.notifyExternalCommit({ source: 'reconnect' });
+                        await until(() => got.length >= 3);
+                        await new Promise((resolve) => setTimeout(resolve, 50));
+                        assertEquals(got.join(','), 'ingestion failure,ingestion failure,ingestion failure',
+                            'a reconnect delivers the two it missed, once each');
+                    } finally {
+                        host.removeCommitListener(forward);
+                        engine.close();
+                        client.close();
+                        clientDb.close();
+                    }
+                } finally {
+                    host.close();
+                    hostDb.close();
+                    remove();
+                }
+            },
+        },
+        {
+            name: "[ADPTS-SQL35] a query on an open engine whose target is closed rejects with the target's error, in time, and leaves no rejection unhandled",
+            invoke: async () => {
+                const db = new Database(':memory:');
+                const target = new SqliteTarget(db, { captureChanges: true });
+                const { group, admin } = await createFkGroup();
+                await projectGroup(group, target);
+                await recordWriter(target, 'auto', admin);
+                const engine = new QueryEngine(target);
+                const unhandled = unhandledRejections();
+                try {
+                    target.close();
+                    let error = 'no error';
+                    try {
+                        await inTime(engine.selectFrom('comments').results());
+                    } catch (e) {
+                        error = e instanceof Error ? e.message : String(e);
+                    }
+                    assertEquals(error, 'SqliteTarget is closed', "the query shows the closed target's error");
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    assertEquals(unhandled.seen.length, 0, `no rejection is left unhandled: ${unhandled.seen.map(String).join('; ')}`);
+                } finally {
+                    unhandled.stop();
+                    engine.close();
+                    if (db.open) db.close();
                 }
             },
         },

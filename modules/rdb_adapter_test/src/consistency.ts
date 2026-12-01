@@ -17,7 +17,7 @@ import type { Version } from "@hyper-hyper-space/hhs3_mvt";
 import type { RSchemaView, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
 import {
     AdapterConfig, CapturedChange, DEFAULT_KEY_DOMAIN, KeyIndex, MaterializationTarget, MaterializedChangeSource,
-    QueryableTarget, RowIdentityIndex, authorColumn, idColumn, providerColumnRole, resolveFk, targetTableName,
+    QueryableTarget, RowIdentityIndex, authorColumn, providerColumnRole, resolveFk, targetTableName,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
 import { projectedNameForRdbColumn } from "./rdb_projection_oracle.js";
@@ -112,14 +112,12 @@ function applyChange(rows: TableRows, change: CapturedChange): void {
 }
 
 // The rows a target table holds now, by local id, as the app reads them.
-async function actualRows(target: CheckedTarget, config: AdapterConfig, table: string): Promise<TableRows> {
+async function actualRows(target: CheckedTarget, table: string): Promise<TableRows> {
     const rows: TableRows = new Map();
-    const id = idColumn(config);
     for (const row of await target.executeQuery({ table })) {
         const values: { [column: string]: json.Literal | null } = { ...row };
-        const localId = row[id] as number;
-        delete values[id];
-        rows.set(localId, present(values));
+        delete values.id;
+        rows.set(row.id, present(values));
     }
     return rows;
 }
@@ -155,7 +153,7 @@ export async function assertAtCheckpoints(
 
     for (const [table, rows] of expected) {
         const config = configs.get(table) ?? {};
-        const actual = await actualRows(target, config, table);
+        const actual = await actualRows(target, table);
         const ids = [...new Set([...rows.keys(), ...actual.keys()])].sort((a, b) => a - b);
         for (const localId of ids) {
             assertEquals(rowText(actual.get(localId)), rowText(rows.get(localId)),

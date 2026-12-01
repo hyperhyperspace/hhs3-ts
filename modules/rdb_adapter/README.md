@@ -16,7 +16,9 @@ To project an entire database (`Rdb`), the module **[rdb_projection](../rdb_proj
 
 ## Event monitoring
 
-Co-transactional failures (Rdb changes reverted because of concurrency) and ingestion failures (changes in the local projection that cannot be ingested back into Rdb, either because of programming errors or concurrent Rdb changes) are reported using the `OpEvent` data structure. The app can **subscribe** to new events (`onOpEvents` at open, or `subscribeOpEvents` after) and **inspect** the durable log with `projection.opEvents({ afterId, beforeId, limit, order })`. Subscribe snapshots high-water and streams only later ids; catch-up is the app's own `afterId`. Delivery is at-least-once.
+Co-transactional failures (Rdb changes reverted because of concurrency) and ingestion failures (changes in the local projection that cannot be ingested back into Rdb, either because of programming errors or concurrent Rdb changes) are reported using the `OpEvent` data structure. The app can **listen** for new events with `source.onOpEvents(listener)`, on a `QueryEngine` or an `RdbProjection` (which also takes `onOpEvents` at open, and `subscribeOpEvents`), and **inspect** the durable log with `source.opEvents({ afterId, beforeId, limit, order })`.
+
+A listener gets each event logged from the mark on, once and in log order, one call per commit, also the events of rows no query shows. The mark is the log's end, read when the first listener arrives; `engine.whenOpEventsReady()` resolves once it is read, and an event logged after that is delivered. Anything earlier is the app's own catch-up, with `afterId`. When the last listener leaves, the mark goes, and what is logged while nobody listens is never delivered. In a process that doesn't run the projection, the engine reads the log after its mark at each `reconnect`, so the events of the commits it missed while disconnected come first, each once.
 
 An event names the rows it is about. A row op's event names its row (`table`, `rowId`, `localId`). A bundle's event names each row the bundle writes, in `writes` (`table`, `action`, `rowId`, `localId`). A flip comes from rdb, which knows rows by hash only, so the target fills in each row's local id as it logs the event. The events about the rows a query shows also reach that query's snapshots, as [Events in a snapshot](#events-in-a-snapshot) describes.
 
@@ -226,7 +228,30 @@ const stop = sub.subscribe(() => { /* read sub.getSnapshot() */ });   // the que
 - `select(...columns)` chooses the delivered columns; `id` is always included. If `orderBy` or an exported `.col()` column is omitted from `select`, the engine still fetches it to maintain sort tuples and dependency sets, then strips it from the delivered rows.
 - `where(expr, params)` parses a single-table predicate (`=`, `!=`/`<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, `NOT`, `IS [NOT] NULL`, `[NOT] LIKE`, `[NOT] IN :list`, `+`, `-`, `*`, `length(col)`) with `:named` parameters.
 - `orderBy(column, direction?)` adds a sort key. When `limit`, `before`, or `after` is used, `id` is appended as a tiebreaker in the last key's direction (or `id ASC` when no `orderBy` was given) so every page has a total order.
-- `before(id)` and `after(id)` keep the rows whose sort tuple is strictly below the anchor (`before`) or strictly above it (`after`). SQLite and the memory target load the anchor by primary key, including when the anchor itself fails the `WHERE`. IndexedDB finds the anchor among the rows that passed the `WHERE`, and otherwise uses the tuple the monitor cached from an earlier read.
+- `before(id)` and `after(id)` keep the rows whose sort tuple is strictly below the anchor (`before`) or strictly above it (`after`). Every target reads the anchor by its id, including when the anchor itself fails the `WHERE`. Once the anchor row is gone, the tuple the monitor cached from an earlier read stands in for it.
+- `limit(n)` takes a whole number of rows, from 0 up.
+
+`engine.close()` stops the engine hearing its target. A closed engine starts no query: `results()` rejects with `QueryEngine is closed`, a subscription made after it is never called, and a query no monitor runs shows that error. A subscription made before keeps its last result. `watchRowHash` and `onOpEvents` on a closed engine call nothing. A listener that throws is reported (`reportError`, or `console.error` without it), and the other listeners are still called.
+
+#### Refused queries
+
+A query that can't be read is refused with a `QueryRefusedError`, whose `reason` is one of these, the same on every target:
+
+| `reason` | When |
+|---|---|
+| `unknown-table` | the target has no table of that name |
+| `unknown-column` | `select`, `where` or `orderBy` names a column the table doesn't have; the table's columns, its `id` and its author column are known |
+| `invalid-query` | a predicate that doesn't parse, a missing parameter, a list given for one value, `before` with `after`, a limit that isn't a whole number of rows, a value that isn't JSON, or a json column used as the next section doesn't allow |
+
+The builder throws what it can tell at once: `before` with `after`, and a bad limit. Each target refuses the rest inside its read, so a monitor shows the refusal as its snapshot's `error`, and `results()` rejects with it. A monitor of a table that doesn't exist yet shows `unknown-table`, and runs again when an apply creates the table. A binding that takes its table names from `tableNames` ([Row identity and table names](#row-identity-and-table-names)) never queries a table before it exists, and an app's startup screen can wait for its groups' tables once, with `whenTableGroupReady`, before it renders what queries them.
+
+#### Json columns
+
+A query can select a json column, test it with `IS [NOT] NULL`, and compare it with a literal or a parameter by `=`, `!=`, `IN` or `NOT IN`, under any `AND`, `OR` or `NOT`. These compare canonical json text, which is how SQLite stores the column, on every target[^native-json]: two equal objects match in any key order, and `true` isn't `1`. A list parameter means `IN`, so a json column can't be compared with an array.
+
+Anything else that names a json column is refused with `invalid-query`, because none of it means the same on every target: ordering by it, `<`, `<=`, `>` and `>=`, `LIKE`, `length()`, arithmetic, and a comparison with another column.
+
+[^native-json]: On SQLite, json text that a native SQL write stores in another form, such as `{ "b": 1, "a": 2 }`, matches `=` only after the settle that ingests it rewrites it in canonical form ([rdb_adapter_sqlite](../rdb_adapter_sqlite)). The writer always stores canonical text. Comparing through a function that canonicalizes would close that window, at the cost of any index on the column.
 
 ### Query sets and `.col()`
 
@@ -240,7 +265,9 @@ const profiles = engine
 const sub = engine.monitor({ messages, profiles });
 ```
 
-On each flush the engine evaluates upstream monitors before downstream ones. A monitor holds the monitors of the queries its `.col()` parameters read for as long as it exists, and every run of it waits until each of them has its first result. So `profiles` is never computed on the empty key set of a `messages` monitor that has not run yet, on its first run or in `results()`. If `messages` re-runs (say, a message body changed or a new message arrived from an author already on screen) and its distinct set of `author_key_id` values is unchanged, that dependency edge does not re-run `profiles`, and `snapshot.data.profiles` keeps the exact same array reference.
+On each flush the engine evaluates upstream monitors before downstream ones. A monitor runs one run at a time: a commit that concerns it during a run makes it run once more when that run ends, so a run that started first never ends last, putting back older rows. A monitor holds the monitors of the queries its `.col()` parameters read for as long as it exists, and every run of it waits until each of them has a result that fetched the column it reads. So `profiles` is never computed on the empty key set of a `messages` monitor that has not run yet, on its first run or in `results()`. Nor on keys a query never fetched: when another subscription already runs `messages` with a `.select()` that leaves `author_key_id` out, `messages` runs again with it, and nothing its subscribers see changes. Readers that arrive during one of its runs share the next one. If `messages` re-runs (say, a message body changed or a new message arrived from an author already on screen) and its distinct set of `author_key_id` values is unchanged, that dependency edge does not re-run `profiles`, and `snapshot.data.profiles` keeps the exact same array reference.
+
+The column `.col()` names is a column of the upstream query's table, and the engine checks it against that table's columns, which it reads from the target (`QueryShapeIndex`). A column the table doesn't have is refused with `unknown-column` on the query that reads it. It is never added to the upstream query, which other subscriptions may run too, so they are left as they are. Over a custom target without that read, a column the table doesn't have reads as `NULL`.
 
 A UI reads the projected tables, not `RObject` views. What is on screen is a query over a projected table, and three different commits can change its result:
 
@@ -264,12 +291,13 @@ The engine handles the three commit streams differently:
 - **`apply` commits carry full post-images (`TargetRowChange`)** for inserts and updates, and `localId` for deletes. Remote traffic can be heavy while the user looks at one room or folder, so each monitor proves when a change cannot affect its page:
   - A delete re-runs the monitor only if `cachedRowIds.has(localId)` (or if it deletes a cursor anchor whose sort tuple was not cached yet; once cached, the anchor's tuple is kept so the page boundary stays stable even after the anchor row is deleted).
   - An insert or update on a row already in `cachedRowIds` (or on the cursor anchor) always re-runs — that covers in-place edits and departures.
-  - A row not in `cachedRowIds` is tested in memory with `evalWhere`. If it fails the `WHERE`, or falls on the wrong side of the `before`/`after` anchor tuple, or sorts past the last row of a full `limit` page, the monitor ignores it without touching the database.
+  - A row not in `cachedRowIds` is tested in memory with `evalWhere`, with the table's column types, so a json column compares as the target compares it. If it fails the `WHERE`, or falls on the wrong side of the `before`/`after` anchor tuple, or sorts past the last row of a full `limit` page, the monitor ignores it without touching the database. The engine reads a table's columns and their types from the target (`QueryShapeIndex`) before a monitor's first query, and again after an apply that changes the table's schema, or a reconnect.
+  - The check never throws. A query that can't be bound shows its refusal and waits for no commit, and every monitor still hears each commit.
 - **`settle` commits** re-run monitors on `revertedTables`: the tables of the rows the settle reverted, and of the rows its events name. Every settle sends one. A settle that reverted nothing and logged no event sends both lists empty: it re-runs no monitor, and wakes the row hashes waiting in `watchRowHash` ([Row identity and table names](#row-identity-and-table-names)).
 
 An `apply` or `settle` commit also carries the op-events it logged, which reach the monitors as [Events in a snapshot](#events-in-a-snapshot) describes.
 
-Predicates agree on Memory, SQLite, and IndexedDB: SQL three-valued `NULL`, case-sensitive `LIKE` through `likeMatch` from `hhs3_rdb`, and Unicode code-point order for text-stored values (`string`, `bigint`, `decimal`, `bytes`, `json`). Sort order places `NULL` below every non-null value. Memory and IndexedDB use that order for the `before` / `after` bound. SQLite's bound is a SQL tuple comparison, `(columns) < (anchor)` or `>`, so a `NULL` in the tuple matches neither side. SQLite `ORDER BY` still sorts `NULL` first.
+Predicates agree on Memory, SQLite, and IndexedDB: SQL three-valued `NULL`, case-sensitive `LIKE` through `likeMatch` from `hhs3_rdb` (false for a value or pattern that isn't text, so `NOT LIKE` keeps its row), Unicode code-point order for text-stored values (`string`, `bigint`, `decimal`, `bytes`), and canonical json text for a json column, which is compared but never ordered ([Json columns](#json-columns)). Sort order places `NULL` below every non-null value. Memory and IndexedDB use that order for the `before` / `after` bound. SQLite's bound is a SQL tuple comparison, `(columns) < (anchor)` or `>`, so a `NULL` in the tuple matches neither side. SQLite `ORDER BY` still sorts `NULL` first.
 
 ### At-least-once local wake: the drain rule
 
@@ -302,7 +330,7 @@ The first user makes the monitor and starts its first run. When the count is bac
 
 Dirty monitors coalesce onto a microtask. When a re-query finishes:
 
-- Any row whose columns equal the previous snapshot's row with the same `id` reuses the previous `ProjectedRow` object reference.
+- Any row whose columns equal the previous snapshot's row with the same `id` reuses the previous `ProjectedRow` object reference. Json values compare by their canonical text, so a settle that rewrites json text in canonical form (SQLite) changes no row.
 - If every row in the new result matches and no relevant `OpEvent` arrived, `getSnapshot()` keeps returning the exact same `QuerySnapshot` object and listeners are not called.
 
 ### Events in a snapshot
@@ -323,17 +351,23 @@ A snapshot's `events` are the op-events about rows the query shows: local writes
 const w = projection.openWriter();
 const id = await w.insert('chat_messages', { channelId_id: 3, body: 'hi', author_key_id: await w.writerKeyId() });
 await w.update('chat_messages', id, { body: 'hi!' });             // false when the table has no such row
-await w.update('chat_channels', 3, formFields, { compare: true }); // only the fields that differ are written
+await w.update('chat_channels', 3, formFields);                   // only the fields that differ are written
+await w.updateAlways('chat_channels', 3, { topic: 'pinned' });    // written even at the value the row has
 await w.delete('chat_messages', id);
 ```
 
-**Where a writer comes from.** `RdbProjection.openWriter()`, which with rhost is `host.projection.openWriter()`; a query source whose target can write, such as `QueryEngine`'s, which `isWritableTarget(source)` tells apart; `openWriter()` on a target opened directly, as a client process opens one; and `useWriter()` in [rdb_react](../rdb_react). Opening a writer starts nothing and holds nothing: no transaction, no lock, no listener, and there is no `close()`. A writer reads what it checks against inside each call, so one opened before a schema change, or before the projection reopened with another `author` setting, follows it at its next write.
+**Where a writer comes from.** `RdbProjection.openWriter()`, which with rhost is `host.projection.openWriter()`; a `QueryEngine` whose target can write, which `isWritableTarget(engine)` tells apart; `openWriter()` on a target opened directly, as a client process opens one; and `useWriter()` in [rdb_react](../rdb_react). Opening a writer starts nothing and holds nothing: no transaction, no lock, no listener, and there is no `close()`. A writer reads what it checks against inside each call, so one opened before a schema change, or before the projection reopened with another `author` setting, follows it at its next write.
+
+**Whether a source can write.** `source.canWrite()` says whether the target is set up for capture, so whether `openWriter()` gives a writer. It answers at once, so a component can read it as it renders, to show or hide its edit controls. It stays `true` while capture is switched off at runtime; a write made then is refused with `no-capture`. Capture is set up in the database: a handle opened later over a database set up for capture can write, with the flag or without it.
 
 ### What a write means
 
 - **Values** are logical, in the forms a query returns for each column type. A column given `undefined` counts as not given.
 - **An insert** writes the columns it names. A column it leaves out reads its default, or NULL, and a `null` writes NULL, also where the column has a default ([NULL values](#null-values), rdb's [Nulls and defaults](../rdb#nulls-and-defaults)). It resolves to the new row's local id.
-- **An update** writes the columns it names, each a write even at the value the row already has: rdb resolves concurrent updates column by column, and a value wins over a concurrent NULL. With `{ compare: true }` it writes only the columns whose value differs from the row's, which is what a form that saves every field wants, and a field the user emptied, given as `null`, clears its column. The row's own id and author, as a query row spread into the update holds them, are set aside; any other value there is refused.
+- **An update** writes the columns it names whose value differs from the row's: compared by value, json included, with `null` equal to NULL, and a `{ pk }` by the key id it names. An unchanged column is set aside before any other check. An update that changes nothing writes nothing, captures nothing, announces no commit event, and resolves `true`.
+  - So a form that saves every field, or a query row spread into the update, writes only what changed. A field the user emptied, given as `null`, clears its column, and an edit or a clear that another device made concurrently is kept.
+  - The row's own id and author, as a query row spread into the update holds them, are set aside; any other value there is refused.
+- **`updateAlways`** writes every column it names, each a write even at the value the row already has. rdb resolves concurrent updates column by column, so such a write undoes a concurrent clear, since a value wins over a concurrent NULL, and competes with a concurrent write of another value. It is for a write meant to restate a value. It sets aside the row's own id and author as `update` does.
 - **An update or a delete of a missing row** writes nothing and resolves `false`.
 - **Readonly columns, foreign keys and rdb's rules** are checked by ingestion, as for any local write: a refused change is reverted and logged as an op event ([Reverts](#reverts)).
 
@@ -377,13 +411,25 @@ The writer offers no multi-row atomicity. Each call is its own transaction and b
 
 ### Row identity and table names
 
-The query source has `rowHash(table, id)` and `localId(table, rowHash)`, rdb's id of a row and back. A row has no row hash until it is ingested. `tableNames(member)` gives a member group's projected table names, keyed by their names in the schema, from the tables' meta, so a binding never builds one by hand; a member with no projected tables gives `{}`.
+The query source has `rowHash(table, id)` and `localId(table, rowHash)`, rdb's id of a row and back. A row has no row hash until it is ingested. For a table the target doesn't have, both give `undefined`. `tableNames(member)` gives a member group's projected table names, keyed by their names in the schema, from the tables' meta, so a binding never builds one by hand; a member with no projected tables gives `{}`.
+
+`whenTableGroupReady(member, { timeoutMs })` waits until a member group has tables, then gives `tableNames(member)`, at once when the group has them already. It is for an app's startup screen. A server joined a moment ago has no tables until its groups sync, and `tableNames` can't tell that from a member that doesn't exist.
+- A group's first projection creates all of its tables in one apply, so every name is there.
+- It reads the names again after each apply that changes a schema, and after each reconnect, so it works the same in a client process or a tab.
+- It rejects:
+  - after `timeoutMs`, 30 000 by default, which also catches a misspelled member;
+  - with the read's error, when reading the names fails;
+  - with `QueryEngine is closed` on a closed engine, also when the engine closes while it waits.
+
+Keys have two reads, which store nothing:
+- `lookupKey(publicKey)` gives a public key's id in the key table, or `undefined` when no row names the key. It checks the key with `validateKey` and hashes it with the suite the writer record names, as the writer does, and throws on a malformed key and on a target with no writer record. A binding can check whether a key is in a table before it writes a `{ pk }`, with no client.
+- `ownKeyId()` gives the writer key's id, from the writer record, or `undefined` when the record names none. Unlike `writerKeyId()` it needs no writer and doesn't throw, so a read-only view can ask which rows are its own.
 
 A row written on this device gets its row hash at the settle of its ingestion: ingestion mints the row's uuid, and the hash is derived from it and the author. `watchRowHash(table, id, onHash)` waits for it, and only the hash reaches the app:
 - `onHash` is called once, with the hash: at once for a row that has one, which every row from rdb has, and otherwise when a settle gives the row one.
 - Every settle wakes the waiting rows, and so does a `reconnect`. A woken row asks the target for its mapping, whatever tables the settle names. A settle that didn't ingest the row finds nothing, and the row keeps waiting.
 - A mapping marked `active` or `deleted` gives its hash. A row that a concurrent op voided has its mapping marked `deleted`, and a later flip can reinstate it under the same local id and hash.
-- A mapping marked `ingestion_failure` belongs to an insert that ingestion refused, and its hash is no row's in rdb. The wait ends there, and `onHash` is never called. The refusal reaches the app through its query's events. `rowHash` gives `undefined` for such a row too.
+- A mapping marked `ingestion_failure` belongs to an insert that ingestion refused, and its hash is no row's in rdb. The wait ends there, and `onHash` is never called: `watchRowHash(table, id, onHash, { onFailure })` calls `onFailure` once instead. The refusal also reaches the app through its query's events and `onOpEvents`. `rowHash` gives `undefined` for such a row too.
 - While the host is stopped, nothing is ingested, and nothing is delivered.
 - It returns a function that stops the wait.
 - In a process that doesn't run the projection, as a client of rhost, the target hears the host's settles only when it is given the host's commits (`target.notifyExternalCommit(commit)`, see [rhost_client_node](../rhost_client_node)). Its queries need them too. Without them, the hash of a row written there never arrives. IndexedDB tabs need nothing: each settle is broadcast.
@@ -405,7 +451,7 @@ SQL on SQLite, the IndexedDB facade and memory's `localInsert`, `localUpdate` an
 - `testing.ts` — the `/testing` entry point the suites use: `leaveEndsToNewCycles`, a process-wide switch that leaves every end of a pass to a new cycle, and two helpers of the pass.
 - `index_actions.ts` — pure index planner (spec validation, rdb → target name resolution, diff against the built indexes).
 - `index_reconcile.ts` — `reconcileIndexes`: the fingerprint check and the atomic install of an index spec.
-- `where_parser.ts`, `query_eval.ts`, `query_builder.ts`, `query_monitor.ts` — predicate parser, in-memory `WHERE` and sort-tuple evaluator, fluent `TableQuery` builder, and `QueryEngine`.
+- `where_parser.ts`, `query_eval.ts`, `query_check.ts`, `query_builder.ts`, `query_monitor.ts` — predicate parser, in-memory `WHERE` and sort-tuple evaluator, the check every target runs on a query plan (`checkQuery`), fluent `TableQuery` builder, and `QueryEngine`.
 - `memory_target.ts` — a self-contained in-memory backend implementing `MaterializationTarget`, `MaterializedChangeSource`, `ReactiveChangeTarget`, and `QueryableTarget` (used in tests).
 
 ## Implementation details

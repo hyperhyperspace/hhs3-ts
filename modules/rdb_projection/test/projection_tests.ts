@@ -8,7 +8,7 @@
 
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
 import type { Version, RContext } from "@hyper-hyper-space/hhs3_mvt";
 import { json } from "@hyper-hyper-space/hhs3_json";
 import type { CatalogGroupDef, TableDef, TableMaps } from "@hyper-hyper-space/hhs3_rdb";
@@ -885,8 +885,115 @@ export const projectionTests = {
                 }
             },
         },
+        {
+            name: '[RDBPROJ43] onOpEvents applies eventAuthors: a flip by an author not listed is dropped, an ingestion failure always passes, and a batch the filter empties calls nothing',
+            invoke: async () => {
+                const ctx = newCtx();
+                const { rdb } = await makeCatalogAndOrders(ctx);
+                const target = new MemoryTarget();
+                const projection = await RdbProjection.open(rdb, ctx, target, { eventAuthors: ['AUTHOR_A' as KeyId] });
+                const batches: string[][] = [];
+                const stop = projection.onOpEvents((events) => { batches.push(events.map((event) => event.opHash)); });
+                const g = 'G' as unknown as B64Hash;
+                const flip = (opHash: string, author: string): OpEvent =>
+                    ({ origin: 'concurrency', direction: 'void', groupId: g, opHash, kind: 'update', author: author as KeyId });
+                const failure: OpEvent = { origin: 'ingestion', direction: 'failure', groupId: g, opHash: 'F1', kind: 'insert' };
+                try {
+                    await sleep(10);
+                    await target.apply(g, [], [], new Set(['V1']) as unknown as Version, [flip('A1', 'AUTHOR_A'), flip('B1', 'AUTHOR_B')]);
+                    await target.apply(g, [], [], new Set(['V2']) as unknown as Version, [flip('B2', 'AUTHOR_B')]);
+                    await target.apply(g, [], [], new Set(['V3']) as unknown as Version, [failure]);
+                    await poll(() => batches.length >= 2);
+                    await sleep(30);
+                    assertEquals(JSON.stringify(batches), JSON.stringify([['A1'], ['F1']]),
+                        "A's flip passes and B's are dropped, so B's own batch calls nothing; the failure passes");
+                } finally {
+                    stop();
+                    await projection.stop();
+                }
+            },
+        },
+        {
+            name: "[RDBPROJ44] open({ onOpEvents }) delivers the refusal its first sync makes, and not the log's backlog, also when the target reads the log's end slowly",
+            invoke: async () => {
+                const ctx = newCtx();
+                const { forum, rdb } = await makeForum(ctx);
+                const memory = new MemoryTarget({ captureChanges: true });
+                // A first projection makes the tables and leaves a refusal in
+                // the log: the backlog.
+                const first = await RdbProjection.open(rdb, ctx, memory, { writer: forum.admin });
+                memory.localInsert('forum_comments', { body: 'old orphan', post_id: 9999 });
+                await first.sync();
+                await first.stop();
+                assertEquals((await memory.drainOpEvents()).length, 1, 'the backlog holds one refusal');
+                // A local insert the next projection's first sync refuses.
+                memory.localInsert('forum_comments', { body: 'orphan', post_id: 9998 });
+                // The log's end is read only after a while: without waiting for
+                // it, the first sync's refusal would be read as the end.
+                let slowReads = 0;
+                const slow = new Proxy(memory, {
+                    get(obj, prop) {
+                        if (prop === 'drainOpEvents') {
+                            return async (opts?: OpEventQuery | number) => {
+                                if (typeof opts === 'object' && opts.order === 'desc') {
+                                    slowReads++;
+                                    await sleep(50);
+                                }
+                                return obj.drainOpEvents(opts);
+                            };
+                        }
+                        const value = Reflect.get(obj, prop, obj) as unknown;
+                        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(obj) : value;
+                    },
+                });
+                const received: OpEvent[] = [];
+                const projection = await RdbProjection.open(rdb, ctx, slow, { writer: forum.admin, onOpEvents: (events) => { received.push(...events); } });
+                try {
+                    assertTrue(slowReads > 0, "the log's end was read slowly");
+                    assertEquals(received.map((event) => `${event.origin} ${event.direction}`).join(','), 'ingestion failure',
+                        "the first sync's refusal is delivered by the time open() returns, and the backlog's is not");
+                } finally {
+                    await projection.stop();
+                }
+            },
+        },
+        {
+            name: '[RDBPROJ45] a listener subscribed twice gets each batch once, and one unsubscribed before subscribeOpEvents resolves gets nothing',
+            invoke: async () => {
+                const ctx = newCtx();
+                const { rdb } = await makeCatalogAndOrders(ctx);
+                const target = new MemoryTarget();
+                const projection = await RdbProjection.open(rdb, ctx, target, {});
+                const g = 'G' as unknown as B64Hash;
+                try {
+                    const early: string[] = [];
+                    const leaving = (events: OpEvent[]): void => { early.push(...events.map((event) => event.opHash)); };
+                    // The first subscription reads the mark; it is stopped
+                    // before that read ends.
+                    const subscribing = projection.subscribeOpEvents(leaving);
+                    projection.unsubscribeOpEvents(leaving);
+                    await subscribing;
+                    const twice: string[] = [];
+                    const listener = (events: OpEvent[]): void => { twice.push(...events.map((event) => event.opHash)); };
+                    await projection.subscribeOpEvents(listener);
+                    await projection.subscribeOpEvents(listener);
+                    await target.apply(g, [], [], new Set(['V1']) as unknown as Version,
+                        [{ origin: 'concurrency', direction: 'void', groupId: g, opHash: 'OP1', kind: 'update' }]);
+                    await projection.sync();
+                    await poll(() => twice.length > 0);
+                    await sleep(30);
+                    assertEquals(twice.join(','), 'OP1', 'the listener subscribed twice gets the batch once');
+                    assertEquals(early.join(','), '', 'the one stopped before its subscription resolved gets nothing');
+                    projection.unsubscribeOpEvents(listener);
+                } finally {
+                    await projection.stop();
+                }
+            },
+        },
     ],
 };
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function expectRejects(fn: () => Promise<unknown>, match: string, why: string): Promise<void> {
     let err: unknown;

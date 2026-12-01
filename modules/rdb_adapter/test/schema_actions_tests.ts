@@ -484,13 +484,12 @@ export const schemaActionsTests = {
             },
         },
         {
-            name: '[ADPT05] renames: table / column / id / author overrides are applied',
+            name: '[ADPT05] renames: table / column / author overrides are applied, and the id column is always id',
             invoke: async () => {
                 const { group } = await createGroup();
                 const config: AdapterConfig = {
                     tableNames: { ledger: 'accounts' },
                     columnNames: { ledger: { memo: 'note' } },
-                    idColumn: 'pk',
                     authorColumn: 'owner',
                 };
                 const view = (await group.getView()).getSchemaView();
@@ -499,7 +498,7 @@ export const schemaActionsTests = {
                 const accounts = actions.find((a) => a.kind === 'create-table' && a.table === 'accounts');
                 assertTrue(accounts !== undefined && accounts.kind === 'create-table', 'ledger renamed to accounts');
                 if (accounts === undefined || accounts.kind !== 'create-table') return;
-                assertEquals(accounts.primaryKey, 'pk', 'custom id column name applied');
+                assertEquals(accounts.primaryKey, 'id', 'the id column is id');
                 assertEquals(accounts.authorColumn, 'owner', 'custom author column name applied');
                 assertTrue(accounts.columns.some((c) => c.name === 'note'), 'memo renamed to note');
                 assertTrue(!accounts.columns.some((c) => c.name === 'memo'), 'original column name not emitted');
@@ -838,6 +837,30 @@ export const schemaActionsTests = {
                 assertTrue(kind !== undefined && kind.def.type === 'string'
                     && kind.def.default === undefined && (kind.def.nullable ?? false) === false,
                     'the required no-default column is created as-is on the fresh table');
+            },
+        },
+        {
+            name: '[ADPT29] a column that would be named id is refused, and the error says to rename it via columnNames',
+            invoke: async () => {
+                const { group } = await createGroup();
+                const view = (await group.getView()).getSchemaView();
+                const message = (config: AdapterConfig): string => {
+                    try {
+                        initialSchemaActions(view, config, false);
+                    } catch (error) {
+                        return error instanceof Error ? error.message : String(error);
+                    }
+                    return 'no error';
+                };
+
+                const id = message({ columnNames: { ledger: { memo: 'id' } } });
+                assertTrue(id.includes('collides with the id column') && id.includes('columnNames'),
+                    `the id collision names columnNames: ${id}`);
+                assertTrue(!id.includes('idColumn'), `the id column is not configurable: ${id}`);
+
+                const author = message({ columnNames: { ledger: { memo: 'author_key_id' } } });
+                assertTrue(author.includes('collides with the author column') && author.includes('authorColumn'),
+                    `the author collision still names authorColumn: ${author}`);
             },
         },
     ],

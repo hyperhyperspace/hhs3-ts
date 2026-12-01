@@ -4,11 +4,12 @@ import { assertEquals, assertFalse, assertTrue } from "@hyper-hyper-space/hhs3_u
 import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
 import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
 import { MemoryKeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { OpEventQuery, StoredOpEvent, TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import type { ClientEvent, HostStatus, ServerMessage } from "@hyper-hyper-space/hhs3_rhost_client";
 import { decodeServerMessage } from "@hyper-hyper-space/hhs3_rhost_client";
 
 import {
-    Rhost, adoptionRangeFor, effectiveConfig, formatReleases, parseAppConfig, parseHostRecord, serveClient,
+    Rhost, adoptionRangeFor, effectiveConfig, formatReleases, inProcessClient, parseAppConfig, parseHostRecord, serveClient,
     shippedReleases,
     type Host,
 } from "../src/index.js";
@@ -773,6 +774,79 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 await app.close();
                 mesh.close();
             }
+        },
+    },
+    {
+        name: "[RHOST29] two in-process event watches each get a refused write once, with the id the log gives it, and a watch stopped first gets nothing",
+        invoke: async () => {
+            const { v100 } = await editor();
+            const mesh = new SharedMesh();
+            const platform = await MemPlatform.withKey([v100], mesh);
+            const app = await Rhost.open(appConfig(), platform);
+            try {
+                await app.create(undefined, hostSetup());
+                await app.start('default');
+                const client = (await app.host('default')).client;
+                const first: ClientEvent[] = [];
+                const second: ClientEvent[] = [];
+                const early: ClientEvent[] = [];
+                const unwatchFirst = client.events.watch((events) => { first.push(...events); });
+                const unwatchSecond = client.events.watch((events) => { second.push(...events); });
+                client.events.watch((events) => { early.push(...events); })();
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                platform.targets.get('default')!.localInsert('doc_pages', { title: 'not a writer', deleted: false });
+                await waitFor(() => first.length > 0 && second.length > 0, 'the rejected write reaches both watches');
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                const logged = (await client.events.since()).filter((e) => e.origin === 'ingestion' && e.direction === 'failure');
+                assertEquals(logged.length, 1, 'the log holds one refusal');
+                for (const [events, which] of [[first, 'the first'], [second, 'the second']] as const) {
+                    assertEquals(events.map((e) => e.id).join(','), `${logged[0]!.id}`, `${which} watch gets it once, with the log's id`);
+                }
+                assertEquals(early.length, 0, 'a watch stopped before the refusal gets nothing');
+                unwatchFirst();
+                unwatchSecond();
+            } finally {
+                await app.close();
+                mesh.close();
+            }
+        },
+    },
+    {
+        name: "[RHOST30] an in-process event watch wakes on the projection's commits, not on its op-event push, which eventAuthors can empty: an event the push leaves out still reaches it",
+        invoke: async () => {
+            // A projection whose push leaves every event out, as a list of
+            // eventAuthors that names none of their authors would.
+            const log: StoredOpEvent[] = [];
+            const commitListeners = new Set<(commit: TargetCommitEvent) => void>();
+            const projection = {
+                opEvents: async (opts: OpEventQuery = {}) => {
+                    const after = log.filter((e) => opts.afterId === undefined || e.id > opts.afterId);
+                    const ordered = opts.order === 'desc' ? [...after].reverse() : after;
+                    return opts.limit === undefined ? ordered : ordered.slice(0, opts.limit);
+                },
+                subscribeOpEvents: async (_listener: unknown) => {},
+                unsubscribeOpEvents: (_listener: unknown) => {},
+                onCommit: (listener: (commit: TargetCommitEvent) => void) => {
+                    commitListeners.add(listener);
+                    return () => { commitListeners.delete(listener); };
+                },
+            };
+            const client = inProcessClient({ name: 'stand-in', projection } as unknown as Host);
+            const watched: ClientEvent[] = [];
+            const unwatch = client.events.watch((events) => { watched.push(...events); });
+            try {
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                const stored: StoredOpEvent = {
+                    id: 1, event: { origin: 'concurrency', direction: 'void', groupId: 'g', opHash: 'o1', kind: 'delete', author: 'someone-else' },
+                };
+                log.push(stored);
+                for (const listener of [...commitListeners]) listener({ source: 'apply', groupId: 'g', schemaTables: [], changes: [], events: [stored] });
+                await waitFor(() => watched.length > 0, 'the event reaches the watch', 2000);
+                assertEquals(watched.map((e) => `${e.id} ${e.direction}`).join(','), '1 void', 'the watch gets the event, once');
+            } finally {
+                unwatch();
+            }
+            assertEquals(commitListeners.size, 0, 'and stopping the watch stops listening');
         },
     },
     {

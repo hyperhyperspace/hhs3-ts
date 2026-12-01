@@ -106,6 +106,29 @@ export async function until(done: () => boolean, ms = 1000): Promise<void> {
     while (!done() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
+// What a call settles to within `ms`; past that it rejects with "still
+// pending", so a test fails instead of hanging.
+export async function inTime<T>(call: Promise<T>, ms = 1000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`still pending after ${ms} ms`)), ms);
+    });
+    try {
+        return await Promise.race([call, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Records the rejections nobody handles, until stop(). While it records,
+// Node doesn't exit on one, so a test can say what it saw.
+export function unhandledRejections(): { seen: unknown[]; stop(): void } {
+    const seen: unknown[] = [];
+    const listener = (reason: unknown): void => { seen.push(reason); };
+    process.on('unhandledRejection', listener);
+    return { seen, stop: () => { process.off('unhandledRejection', listener); } };
+}
+
 // Live rows of an rdb group table (the assertion target: what ingestion wrote).
 export async function rdbRows(group: RTableGroup, table: string): Promise<Row[]> {
     const view = await (await group.getTable(table)).getView();

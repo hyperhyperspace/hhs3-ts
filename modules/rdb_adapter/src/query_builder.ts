@@ -3,7 +3,11 @@
 
 import type { json } from "@hyper-hyper-space/hhs3_json";
 
-import type { BoundWhereExpr, CursorBound, OrderBySpec, OrderDirection, ProjectedRow, RowWriter, SingleTableQueryPlan } from "./types.js";
+import {
+    ID_COLUMN, QueryRefusedError,
+    type BoundWhereExpr, type CursorBound, type OpEvent, type OpEventQuery, type OrderBySpec, type OrderDirection, type ProjectedRow,
+    type RowWriter, type SingleTableQueryPlan, type StoredOpEvent,
+} from "./types.js";
 import { bindWhere, parseWhere, type BoundParam, type WhereTemplate } from "./where_parser.js";
 
 export type ParamValue = json.Literal | null | Array<json.Literal | null> | Set<json.Literal | null> | ColumnSetRef;
@@ -21,17 +25,59 @@ export type QuerySource = {
     // The local id a row hash has in this target, if any.
     localId(table: string, rowHash: string): Promise<number | undefined>;
     // Calls onHash once with a row's row hash: when the row has one, or when
-    // a settle gives it one. Never for an insert that ingestion refused.
-    // Returns a function that stops the wait. In a process that doesn't run
-    // the projection, the target must be given the host's commits
-    // (notifyExternalCommit), as for queries.
-    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void;
+    // a settle gives it one. Never for an insert that ingestion refused: then
+    // onFailure, when given, is called once instead. Returns a function that
+    // stops the wait. In a process that doesn't run the projection, the target
+    // must be given the host's commits (notifyExternalCommit), as for queries.
+    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void, options?: WatchRowHashOptions): () => void;
     // The projected names of a member group's tables, keyed by their names in
     // the schema; {} for a member no table matches (HIP-20's Table names).
     tableNames(member: string): Promise<{ [schemaName: string]: string }>;
+    // Resolves with tableNames(member) once the member group has tables: at
+    // once when it has. A group's first projection creates all of its tables
+    // in one apply, so they are all named. Meant for an app's startup screen,
+    // before it renders what queries them. Rejects after the timeout, which
+    // also catches a misspelled member; with the read's error when reading
+    // the names fails; and with the closed error on a closed engine, also
+    // when the engine closes while it waits.
+    whenTableGroupReady(member: string, options?: WhenTableGroupReadyOptions): Promise<{ [schemaName: string]: string }>;
+    // A public key's id in the key table, or undefined when the table doesn't
+    // have it. The key is checked (validateKey) and hashed with the suite the
+    // writer record names, as the writer does, and nothing is stored. Throws
+    // on a malformed key, and on a target with no writer record.
+    lookupKey(publicKey: string): Promise<number | undefined>;
+    // The writer key's id, from the writer record; undefined when the record
+    // names none, or there is no record. Unlike RowWriter.writerKeyId() it
+    // needs no writer, and doesn't throw: a read-only view can ask which rows
+    // are its own.
+    ownKeyId(): Promise<number | undefined>;
+    // Whether openWriter gives a writer: the target is set up for capture. It
+    // answers at once, so a component can read it as it renders. It stays
+    // true while capture is switched off.
+    canWrite(): boolean;
+    // The op-event log, read as RdbProjection.opEvents reads it: [] on a
+    // target without one. A number is { afterId }.
+    opEvents(opts?: OpEventQuery | number): Promise<StoredOpEvent[]>;
+    // Calls the listener with the op events logged from the mark on, each
+    // once, in log order: the refusals and flips of rows no query shows too.
+    // The mark is the log's end, read when the first listener arrives, so an
+    // event logged before that read comes before it (opEvents({ afterId })
+    // reads it). Returns a function that stops the listener.
+    onOpEvents(listener: (events: OpEvent[]) => void): () => void;
     // Present only when the source's target can write, so that
     // isWritableTarget(source) answers (HIP-20's Where apps get a writer).
     openWriter?(): RowWriter;
+};
+
+export type WatchRowHashOptions = {
+    // Called once when ingestion refuses the row's insert, which then never
+    // gets a hash. Never after onHash, nor after the wait is stopped.
+    onFailure?: () => void;
+};
+
+export type WhenTableGroupReadyOptions = {
+    // How long to wait, in milliseconds: 30 000 when left out.
+    timeoutMs?: number;
 };
 
 export type QuerySnapshot<T> = {
@@ -45,13 +91,16 @@ export type QuerySnapshot<T> = {
 // something uses it.
 export interface QuerySubscription<T> {
     // What the query shows now: the result of the query while something keeps
-    // it running, and loading otherwise. It only looks, and returns the same
-    // object until the result changes.
+    // it running, and loading otherwise, or once its engine is closed, the
+    // engine's closed error. It only looks, and returns the same object until
+    // the result changes.
     getSnapshot(): QuerySnapshot<T>;
     // Keeps the query running and calls the listener on each change, until
-    // the returned function is called.
+    // the returned function is called. Once its engine is closed it does
+    // nothing.
     subscribe(listener: () => void): () => void;
-    // The first result. It keeps the query running only while it waits.
+    // The first result. It keeps the query running only while it waits. Once
+    // its engine is closed it gives the closed error.
     whenReady(): Promise<QuerySnapshot<T>>;
 }
 
@@ -65,6 +114,8 @@ type Fields = {
 };
 
 export class TableQuery {
+    private parsed: { template: WhereTemplate | undefined } | { error: unknown } | undefined;
+
     constructor(
         readonly source: QuerySource,
         readonly table: string,
@@ -84,16 +135,19 @@ export class TableQuery {
     }
 
     before(id: number): TableQuery {
-        if (this.fields.cursor !== undefined) throw new Error('a query has one of BEFORE or AFTER');
+        if (this.fields.cursor !== undefined) throw new QueryRefusedError('invalid-query', 'a query has one of BEFORE or AFTER');
         return this.copy({ cursor: { side: 'before', id } });
     }
 
     after(id: number): TableQuery {
-        if (this.fields.cursor !== undefined) throw new Error('a query has one of BEFORE or AFTER');
+        if (this.fields.cursor !== undefined) throw new QueryRefusedError('invalid-query', 'a query has one of BEFORE or AFTER');
         return this.copy({ cursor: { side: 'after', id } });
     }
 
     limit(count: number): TableQuery {
+        if (!Number.isSafeInteger(count) || count < 0) {
+            throw new QueryRefusedError('invalid-query', `a limit is a whole number of rows, not ${JSON.stringify(count)}`);
+        }
         return this.copy({ limit: count });
     }
 
@@ -110,8 +164,18 @@ export class TableQuery {
         return snapshot.data as ProjectedRow[];
     }
 
+    // The predicate, parsed once per query. One that doesn't parse throws the
+    // same refusal at each use, so a monitor shows it as its error.
     template(): WhereTemplate | undefined {
-        return this.fields.whereText === undefined ? undefined : parseWhere(this.fields.whereText);
+        if (this.parsed === undefined) {
+            try {
+                this.parsed = { template: this.fields.whereText === undefined ? undefined : parseWhere(this.fields.whereText) };
+            } catch (error) {
+                this.parsed = { error };
+            }
+        }
+        if ('error' in this.parsed) throw this.parsed.error;
+        return this.parsed.template;
     }
 
     dependencies(): ColumnSetRef[] {
@@ -139,7 +203,7 @@ export class TableQuery {
         });
     }
 
-    plan(keySets: Map<ColumnSetRef, Array<json.Literal | null>>, idColumn: string): SingleTableQueryPlan {
+    plan(keySets: Map<ColumnSetRef, Array<json.Literal | null>>): SingleTableQueryPlan {
         const values: { [name: string]: BoundParam } = {};
         for (const [name, value] of Object.entries(this.fields.whereParams)) {
             if (value instanceof ColumnSetRef) values[name] = keySets.get(value) ?? [];
@@ -147,13 +211,10 @@ export class TableQuery {
             else values[name] = value;
         }
         const where = this.template() === undefined ? undefined : bindWhere(this.template()!, values);
-        const exported = this.dependencies().length > 0 || this.exportedColumns().length > 0;
         const select = this.fields.select === undefined ? undefined : unique([
-            idColumn,
+            ID_COLUMN,
             ...this.fields.select,
             ...this.fields.orderBy.map((item) => item.column),
-            ...this.exportedColumns(),
-            ...(exported ? [] : []),
         ]);
         const plan: SingleTableQueryPlan = { table: this.table };
         if (select !== undefined && this.fields.select !== undefined) plan.select = select;
@@ -164,10 +225,6 @@ export class TableQuery {
         return plan;
     }
 
-    exportedColumns(): string[] {
-        return [];
-    }
-
     cursorBound(cached?: { [column: string]: json.Literal | null }): CursorBound | undefined {
         if (this.fields.cursor === undefined) return undefined;
         const bound: CursorBound = { ...this.fields.cursor };
@@ -176,7 +233,7 @@ export class TableQuery {
     }
 
     whereExpr(keySets: Map<ColumnSetRef, Array<json.Literal | null>>): BoundWhereExpr | undefined {
-        return this.plan(keySets, 'id').where;
+        return this.plan(keySets).where;
     }
 
     private copy(patch: Partial<Fields>): TableQuery {
@@ -190,43 +247,4 @@ function unique(values: string[]): string[] {
 
 function compareLiteral(a: json.Literal | null, b: json.Literal | null): number {
     return JSON.stringify(a) < JSON.stringify(b) ? -1 : JSON.stringify(a) > JSON.stringify(b) ? 1 : 0;
-}
-
-export class QuerySourceImpl implements QuerySource {
-    readonly openWriter?: () => RowWriter;
-
-    constructor(private readonly engine: {
-        selectFrom(table: string): TableQuery;
-        monitor(query: TableQuery | { [name: string]: TableQuery }): QuerySubscription<ProjectedRow[] | { [name: string]: ProjectedRow[] }>;
-        rowHash(table: string, id: number): Promise<string | undefined>;
-        localId(table: string, rowHash: string): Promise<number | undefined>;
-        watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void;
-        tableNames(member: string): Promise<{ [schemaName: string]: string }>;
-    }, openWriter?: () => RowWriter) {
-        if (openWriter !== undefined) this.openWriter = openWriter;
-    }
-
-    rowHash(table: string, id: number): Promise<string | undefined> {
-        return this.engine.rowHash(table, id);
-    }
-
-    localId(table: string, rowHash: string): Promise<number | undefined> {
-        return this.engine.localId(table, rowHash);
-    }
-
-    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void {
-        return this.engine.watchRowHash(table, id, onHash);
-    }
-
-    tableNames(member: string): Promise<{ [schemaName: string]: string }> {
-        return this.engine.tableNames(member);
-    }
-
-    selectFrom(table: string): TableQuery {
-        return this.engine.selectFrom(table);
-    }
-
-    monitor(query: TableQuery | { [name: string]: TableQuery }): QuerySubscription<ProjectedRow[] | { [name: string]: ProjectedRow[] }> {
-        return this.engine.monitor(query);
-    }
 }

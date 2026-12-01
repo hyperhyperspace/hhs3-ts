@@ -8,8 +8,7 @@
 // host is stopped. Status comes from whichever tab is serving. With no answer
 // within a second, status is a stopped status from the host record.
 
-import { getHashSuite, keyIdFromPublicKey, type HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { deserializePublicKeyFromBase64, validateKey } from "@hyper-hyper-space/hhs3_mvt";
+import { publicKeyHash } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import {
     BROWSER_HOSTS_STORE, BROWSER_HOSTS_VERSION, browserClientChannel, browserHostsDatabase,
     browserProjectionDatabase, decodeServerMessage, encodeMessage, isBrowserChannelMessage,
@@ -88,7 +87,7 @@ function openDatabase(factory: IDBFactory, name: string, version: number, upgrad
 
 // Undefined when the database was never created. Opening must not leave an
 // empty one behind: before the first project there is no projection.
-function openIfPresent(factory: IDBFactory, name: string): Promise<IDBDatabase | undefined> {
+export function openIfPresent(factory: IDBFactory, name: string): Promise<IDBDatabase | undefined> {
     return new Promise((resolve, reject) => {
         let created = false;
         let settled = false;
@@ -142,7 +141,7 @@ function toEvent(rec: EventRec): ClientEvent {
 // The hash suite the projection recorded in its writer record (HIP-20), the
 // replica's, which a key's hash is computed with. Without the record the suite
 // is unknown, and a guess could intern a key under a hash rdb doesn't use.
-async function recordedHashSuite(db: IDBDatabase): Promise<HashSuite> {
+async function recordedSuite(db: IDBDatabase): Promise<string> {
     let record: { hashSuite?: string } | undefined;
     if (db.objectStoreNames.contains(CAPTURE_CONFIG)) {
         const tx = db.transaction(CAPTURE_CONFIG, 'readonly');
@@ -153,16 +152,7 @@ async function recordedHashSuite(db: IDBDatabase): Promise<HashSuite> {
         throw new Error('the projection has no writer record yet, so the hash suite its keys are hashed with is unknown; '
             + "start the host's projection once");
     }
-    const suite = getHashSuite(record.hashSuite);
-    if (suite === undefined) throw new Error(`the projection's writer record names the hash suite '${record.hashSuite}', which isn't registered`);
-    return suite;
-}
-
-// Throws on a public key validateKey refuses, before anything hashes or
-// stores it (HIP-20's Row identity).
-function checkKey(publicKey: string): void {
-    const valid = validateKey(publicKey);
-    if (!valid.valid) throw new Error(`not a public key: ${valid.why.reason}`);
+    return record.hashSuite;
 }
 
 // A key hash's id in the keys store, or undefined, read without writing.
@@ -354,18 +344,17 @@ export function openClient(appName: string, host: string, options: OpenClientOpt
             if (db === undefined) throw noKeyTable();
             return { ...key, id: await intern(db, key.keyId, key.publicKey) };
         },
+        // Each hashes the key with the recorded suite, once validateKey accepts
+        // it: the writer's own check (HIP-20's Row identity).
         async registerKey(publicKey: string): Promise<number> {
-            checkKey(publicKey);
             const db = await projection();
             if (db === undefined) throw noKeyTable();
-            const keyId = keyIdFromPublicKey(deserializePublicKeyFromBase64(publicKey), await recordedHashSuite(db));
-            return intern(db, keyId, publicKey);
+            return intern(db, publicKeyHash(publicKey, await recordedSuite(db)), publicKey);
         },
         async lookupKey(publicKey: string): Promise<number | undefined> {
-            checkKey(publicKey);
             const db = await projection();
             if (db === undefined) throw noKeyTable();
-            return lookup(db, keyIdFromPublicKey(deserializePublicKeyFromBase64(publicKey), await recordedHashSuite(db)));
+            return lookup(db, publicKeyHash(publicKey, await recordedSuite(db)));
         },
         events,
         async status(): Promise<ClientStatus> {

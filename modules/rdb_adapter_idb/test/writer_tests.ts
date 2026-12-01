@@ -6,7 +6,7 @@ import "fake-indexeddb/auto";
 
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import { projectGroup, QueryEngine, syncGroup, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { createTypedGroup, rdbRows, recordWriter, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
 
 import { IdbTarget } from "../src/idb_target.js";
 
@@ -95,7 +95,7 @@ const rowHashCase = {
             try {
                 const id = await tab.openWriter().insert('things', { label: 'a' });
                 const got: string[] = [];
-                engine.source.watchRowHash('things', id, (hash) => { got.push(hash); });
+                engine.watchRowHash('things', id, (hash) => { got.push(hash); });
                 await syncGroup(group, host, { writer: admin });
                 await until(() => got.length > 0);
                 const row = (await rdbRows(group, 'things'))[0];
@@ -110,7 +110,82 @@ const rowHashCase = {
     },
 };
 
+// Capture is set up in the database, so a target opened over it later
+// captures with the flag or without it, and says so.
+const canWriteCase = {
+    name: '[ADPTI-15] canWrite is true on a target opened without the flag over a database set up for capture, and false on one never set up',
+    invoke: async () => {
+        const name = uniqueDbName('can-write');
+        const host = await IdbTarget.open(name, { captureChanges: true });
+        assertEquals(host.canWrite(), true, 'the target that set capture up');
+        host.close();
+        const again = await IdbTarget.open(name);
+        assertEquals(again.canWrite(), true, 'a target opened without the flag, over the same database');
+        again.close();
+        const plain = await IdbTarget.open(uniqueDbName('never-captured'));
+        assertEquals(plain.canWrite(), false, 'a database never set up for capture');
+        plain.close();
+    },
+};
+
+const opEventsCase = {
+    name: "[ADPTI-16] a second target's onOpEvents gets the refusal of a row written there once the host's settle reaches it over the BroadcastChannel",
+    invoke: async () => {
+        const name = uniqueDbName('op-events');
+        const host = await IdbTarget.open(name, { captureChanges: true });
+        const { group, admin } = await createFkGroup();
+        try {
+            await projectGroup(group, host);
+            await recordWriter(host, 'auto', admin);
+            const tab = await IdbTarget.open(name);
+            const engine = new QueryEngine(tab);
+            try {
+                const got: string[] = [];
+                engine.onOpEvents((events) => { got.push(...events.map((event) => `${event.origin} ${event.direction} ${event.table ?? ''}`)); });
+                await engine.whenOpEventsReady();
+                await tab.openWriter().insert('comments', { body: 'orphan', post_id: 9999 });
+                await syncGroup(group, host, { writer: admin });
+                await until(() => got.length > 0);
+                await settle();
+                assertEquals(got.join(','), 'ingestion failure comments', "the tab hears the refusal once, from the host's settle");
+            } finally {
+                engine.close();
+                tab.close();
+            }
+        } finally {
+            host.close();
+        }
+    },
+};
+
+const closedTargetCase = {
+    name: "[ADPTI-17] a query on an open engine whose target is closed rejects with the target's error, in time, and leaves no rejection unhandled",
+    invoke: async () => {
+        const target = await IdbTarget.open(uniqueDbName('closed-target'), { captureChanges: true });
+        const { group, admin } = await createFkGroup();
+        await projectGroup(group, target);
+        await recordWriter(target, 'auto', admin);
+        const engine = new QueryEngine(target);
+        const unhandled = unhandledRejections();
+        try {
+            target.close();
+            let error = 'no error';
+            try {
+                await inTime(engine.selectFrom('comments').results());
+            } catch (e) {
+                error = e instanceof Error ? e.message : String(e);
+            }
+            assertEquals(error, 'IdbTarget is closed', "the query shows the closed target's error");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            assertEquals(unhandled.seen.length, 0, `no rejection is left unhandled: ${unhandled.seen.map(String).join('; ')}`);
+        } finally {
+            unhandled.stop();
+            engine.close();
+        }
+    },
+};
+
 export const idbWriterTests = {
     title: '[ADPTI] IndexedDB: HIP-20 writer on a second target',
-    tests: [observerCase(true), observerCase(false), rowHashCase],
+    tests: [observerCase(true), observerCase(false), rowHashCase, canWriteCase, opEventsCase, closedTargetCase],
 };

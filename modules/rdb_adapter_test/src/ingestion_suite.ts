@@ -125,7 +125,8 @@ function throughWriter(factory: IngestionFactory): () => Promise<SuiteHarness> {
         const local: LocalMutator = {
             // An author goes in the author column, as the writer takes it.
             insert: (table, values, author) => w().insert(table, author === undefined ? values : { ...values, author_key_id: author }),
-            update: async (table, localId, values) => { await w().update(table, localId, values); },
+            // A native write of exactly the columns given, unchanged ones too.
+            update: async (table, localId, values) => { await w().updateAlways(table, localId, values); },
             delete: async (table, localId) => { await w().delete(table, localId); },
             setCaptureEnabled: (on) => h.local.setCaptureEnabled(on),
         };

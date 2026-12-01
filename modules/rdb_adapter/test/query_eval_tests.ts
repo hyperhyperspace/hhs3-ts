@@ -2,7 +2,9 @@ import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test
 
 import { MemoryTarget } from "../src/memory_target.js";
 import { compareCodePoints, compareProjectedValues, evalWhere } from "../src/query_eval.js";
-import type { BoundWhereExpr, TargetCommitEvent } from "../src/types.js";
+import { QueryRefusedError, type BoundWhereExpr, type BoundValue, type TargetCommitEvent } from "../src/types.js";
+import { parseWhere } from "../src/where_parser.js";
+import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
 
 const cmp = (op: '=' | '!=' | '<' | '<=' | '>' | '>=', column: string, value: string | number | boolean | null): BoundWhereExpr => ({
     kind: 'cmp', op,
@@ -128,6 +130,47 @@ export const queryEvalTests = {
 
                 const applied = seen.filter((event) => event.source === 'apply');
                 assertEquals(applied.length, 1, 'schema apply is announced');
+            },
+        },
+        {
+            name: '[ADPTQ36] with its column type, a json value compares by canonical text: true is not 1, "hi" is not 7, equal objects match in any key order, and a nested null compares',
+            invoke: async () => {
+                const typeOf = (column: string): ColumnType | undefined => column === 'data' ? 'json' : column === 'flag' ? 'boolean' : undefined;
+                const data = (op: '=' | '!=', value: BoundValue): BoundWhereExpr =>
+                    ({ kind: 'cmp', op, left: { kind: 'col', name: 'data' }, right: { kind: 'lit', value } });
+                const within = (values: BoundValue[], not = false): BoundWhereExpr =>
+                    ({ kind: 'in', not, arg: { kind: 'col', name: 'data' }, values });
+                assertEquals(evalWhere(data('!=', 1), { data: true }, undefined, typeOf), true, 'true != 1');
+                assertEquals(evalWhere(data('=', 1), { data: true }, undefined, typeOf), false, 'true = 1 fails');
+                assertEquals(evalWhere(data('!=', 7), { data: 'hi' }, undefined, typeOf), true, '"hi" != 7');
+                assertEquals(evalWhere(data('=', { a: 2, b: 1 }), { data: { b: 1, a: 2 } }, undefined, typeOf), true, 'equal objects in other key orders');
+                assertEquals(evalWhere(data('!=', { a: 2, b: 1 }), { data: { b: 1, a: 2 } }, undefined, typeOf), false, 'and they are not unequal');
+                assertEquals(evalWhere(within([1, { a: 1 }]), { data: true }, undefined, typeOf), false, 'IN: true is not 1');
+                assertEquals(evalWhere(within([1, { a: 1 }]), { data: { a: 1 } }, undefined, typeOf), true, 'IN: an equal object');
+                assertEquals(evalWhere(within([1, 2], true), { data: true }, undefined, typeOf), true, 'NOT IN: true is in neither');
+                const nested = { a: null } as unknown as BoundValue;
+                assertEquals(evalWhere(data('=', nested), { data: { a: null } as unknown as BoundValue }, undefined, typeOf), true,
+                    'a value with a null inside compares by its text, and throws nothing');
+                assertEquals(evalWhere(data('=', 1), { data: true }), true, 'without the types, a boolean still compares with 0 and 1');
+                assertEquals(evalWhere({ kind: 'cmp', op: '=', left: { kind: 'col', name: 'flag' }, right: { kind: 'lit', value: 1 } }, { flag: true },
+                    undefined, typeOf), true, 'and a boolean column does too');
+                assertEquals(compareProjectedValues(true, 1, 'json') !== 0, true, 'compareProjectedValues: true and 1 differ as json');
+            },
+        },
+        {
+            name: '[ADPTQ43] x NOT LIKE p parses to NOT (x LIKE p), the tree the prefix form gives, also under AND; NOT followed by anything but IN or LIKE is refused',
+            invoke: async () => {
+                assertEquals(JSON.stringify(parseWhere('label NOT LIKE :p')), JSON.stringify(parseWhere('NOT label LIKE :p')),
+                    'the infix form is the prefix form');
+                assertEquals(JSON.stringify(parseWhere("label NOT LIKE 'a%' AND level = 1")), JSON.stringify(parseWhere("NOT label LIKE 'a%' AND level = 1")),
+                    'also under AND');
+                let refused = 'no refusal';
+                try {
+                    parseWhere('label NOT = 1');
+                } catch (e) {
+                    refused = e instanceof QueryRefusedError ? `${e.reason}: ${e.message}` : `another error: ${String(e)}`;
+                }
+                assertEquals(refused, 'invalid-query: expected IN or LIKE after NOT', 'NOT before anything else is refused');
             },
         },
     ],

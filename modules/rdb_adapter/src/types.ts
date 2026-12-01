@@ -18,10 +18,15 @@
 
 import type { json } from "@hyper-hyper-space/hhs3_json";
 import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { ColumnDef, OpVoidDetail, OpVerdictKind } from "@hyper-hyper-space/hhs3_rdb";
+import type { ColumnDef, ColumnType, OpVoidDetail, OpVerdictKind } from "@hyper-hyper-space/hhs3_rdb";
 import { serializePublicKeyToBase64, type Version, type ValidationFailure } from "@hyper-hyper-space/hhs3_mvt";
 
-export const DEFAULT_ID_COLUMN = 'id';
+import type { QueryShape } from "./query_check.js";
+
+// Every projected table's integer primary key column, allocated once per rowId
+// via the per-table sync table and stable across void flips. It isn't
+// configurable: `ProjectedRow.id` is the only id a row has.
+export const ID_COLUMN = 'id';
 export const DEFAULT_AUTHOR_COLUMN = 'author_key_id';
 export const DEFAULT_SYNC_TABLE_SUFFIX = '_sync';
 export const DEFAULT_FK_ID_SUFFIX = '_id';
@@ -44,9 +49,6 @@ export type AdapterConfig = {
     // is named like the tables the group had then.
     tablePrefix?: string;
     columnNames?: { [rdbTable: string]: { [rdbColumn: string]: string } };
-    // Projection-local integer primary key column. Allocated once per rowId via
-    // the per-table sync table and stable across void flips. Defaults to 'id'.
-    idColumn?: string;
     // In-row author column: an integer id referencing `rdb_keys`. Authorship
     // carries application semantics. Defaults to 'author_key_id'; set to false
     // to omit it entirely. The raw key hash / public key are recovered via
@@ -731,10 +733,23 @@ export type RowValues = { [column: string]: json.Literal | KeyValue | null | und
 export interface RowWriter {
     // Resolves to the new row's local id.
     insert(table: string, values: RowValues): Promise<number>;
-    // Writes only the columns it is given; with `compare`, only those whose
-    // value differs from the row's. Resolves false when the table has no such
-    // row, and writes nothing then.
-    update(table: string, id: number, values: RowValues, options?: { compare?: boolean }): Promise<boolean>;
+    // Writes the columns it is given whose value differs from the row's:
+    // compared by value, json included, with null equal to NULL, and a
+    // { pk } by the key id it names. An unchanged column is set aside before
+    // any other check. So a form that saves every field, or a query row
+    // spread into the call, writes only what changed, and keeps an edit or a
+    // clear made concurrently on another device. An update that changes
+    // nothing writes nothing, captures nothing, announces no commit event
+    // and resolves true. Resolves false when the table has no such row, and
+    // writes nothing then.
+    update(table: string, id: number, values: RowValues): Promise<boolean>;
+    // Writes every column it is given, also at the value the row already
+    // has. Such a write is still a write: it undoes a clear made concurrently
+    // on another device, since a value wins over a concurrent NULL, and it
+    // competes with a concurrent write of another value. The row's own id and
+    // author are set aside, as in update. Resolves false when the table has
+    // no such row, and writes nothing then.
+    updateAlways(table: string, id: number, values: RowValues): Promise<boolean>;
     // Resolves false when the table has no such row.
     delete(table: string, id: number): Promise<boolean>;
     // The writer key's id in the key table: the value of a signed insert's
@@ -746,10 +761,21 @@ export interface WritableTarget {
     // Opening a writer starts nothing and holds nothing. Throws `no-capture`
     // on a target that isn't set up for capture.
     openWriter(): RowWriter;
+    // Whether capture is set up, so whether openWriter gives a writer. It
+    // answers at once, and stays true while capture is switched off: a write
+    // made then is refused with `no-capture`. A target without it can write
+    // whenever it has openWriter.
+    canWrite?(): boolean;
 }
 
 export function isWritableTarget(t: object): t is WritableTarget {
     return typeof (t as Partial<WritableTarget>).openWriter === 'function';
+}
+
+// Whether a target gives a writer: it has openWriter, and doesn't say it
+// can't (canWrite).
+export function targetCanWrite(t: object): boolean {
+    return isWritableTarget(t) && (t.canWrite?.() ?? true);
 }
 
 export function keyValue(pk: PublicKey): KeyValue {
@@ -766,6 +792,36 @@ export class WriteRefusedError extends Error {
         super(message);
         this.name = 'WriteRefusedError';
     }
+}
+
+export type QueryRefusal = 'unknown-table' | 'unknown-column' | 'invalid-query';
+
+// A query refused before anything was read (projection-api-cohesion, Design
+// 2): a table or a column the target doesn't have, or a malformed query. The
+// builder refuses what it can tell at once, and every target the rest, inside
+// its read (checkQuery). A monitor shows it as its snapshot's error.
+export class QueryRefusedError extends Error {
+    constructor(readonly reason: QueryRefusal, message: string) {
+        super(message);
+        this.name = 'QueryRefusedError';
+    }
+}
+
+// A value, or a promise of one: a target answers some reads at once.
+export type MaybePromise<T> = T | Promise<T>;
+
+// The columns a query can name in a table, as checkQuery checks a plan
+// against them: the projected columns with their types, and the author
+// column; undefined for a table the target doesn't have. The query engine
+// reads it for its check of which commits concern a query, so the check
+// gives the target's answer (a json column compares by its canonical text),
+// and to check the columns `.col()` reads.
+export interface QueryShapeIndex {
+    queryShape(table: string): MaybePromise<QueryShape | undefined>;
+}
+
+export function isQueryShapeIndex(t: object): t is QueryShapeIndex {
+    return typeof (t as Partial<QueryShapeIndex>).queryShape === 'function';
 }
 
 // The projected names of a member group's tables, read from the tables' meta
@@ -842,9 +898,9 @@ export interface ChangeSignalSource {
 // versa) - e.g. to build a cross-group FK reference by hand.
 export interface RowIdentityIndex {
     // The rowId (row_hash) for a projection-local id, or undefined when the id
-    // is unknown in `table`, and when its mapping is marked
-    // `ingestion_failure`: that hash is a refused insert's, and no row in rdb
-    // has it.
+    // is unknown in `table` (also for a table the target doesn't have), and
+    // when its mapping is marked `ingestion_failure`: that hash is a refused
+    // insert's, and no row in rdb has it.
     rowHashForLocalId(table: string, id: number): Promise<string | undefined>;
     // The row hash of a local id's mapping, with its mark; undefined when the
     // local id has none. A mapping marked `ingestion_failure` belongs to an
@@ -853,7 +909,8 @@ export interface RowIdentityIndex {
     // reinstates its row.
     rowIdentityForLocalId(table: string, id: number): Promise<{ rowHash: B64Hash; status: SyncStatus } | undefined>;
     // The projection-local id for a rowId, or undefined when the rowId was never
-    // seen in `table` (survives delete: the sync mapping outlives the app row).
+    // seen in `table`, or the target has no such table (survives delete: the
+    // sync mapping outlives the app row).
     localIdForRowHash(table: string, rowHash: string): Promise<number | undefined>;
 }
 

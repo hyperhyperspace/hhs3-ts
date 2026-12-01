@@ -61,7 +61,7 @@ import {
     type CheckedWrite, type RowValues as WriteValues, type RowWriter, type TableNameIndex, type TableShape,
     type WritableTarget, type WriteContext,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { normalizeOrder } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { checkQuery, normalizeOrder, type QueryShapeIndex, type QueryShape } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
 // Per-table bookkeeping, mirrored in rdb_table_meta. Cached in memory within a
 // process; lazily reloaded from the table after a restart. `fkColumns` maps each
@@ -269,7 +269,7 @@ function readLogical(value: unknown, type: ColumnType): LogicalRead {
 
 export class SqliteTarget implements MaterializationTarget, MaterializedChangeSource,
     ReactiveChangeTarget, QueryableTarget, RowIdentityIndex, KeyIndex, IndexTarget, WriterRecordStore,
-    WritableTarget, TableNameIndex {
+    WritableTarget, TableNameIndex, QueryShapeIndex {
     private db: Database.Database;
     private metaCache = new Map<string, TableMeta>();
     // The schema version the cache was read at (see freshMeta).
@@ -728,6 +728,13 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     }
 
     private loadMeta(table: string): TableMeta {
+        const meta = this.findMeta(table);
+        if (meta === undefined) throw new Error(`no materialized metadata for table '${table}'`);
+        return meta;
+    }
+
+    // A table's meta, or undefined when the target has no such table.
+    private findMeta(table: string): TableMeta | undefined {
         const cached = this.metaCache.get(table);
         if (cached !== undefined) return cached;
 
@@ -739,7 +746,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
                 column_types: string; fk_columns: string | null; key_ref_columns: string | null;
                 group_id: string | null; schema_name: string; anonymous: number }
             | undefined;
-        if (row === undefined) throw new Error(`no materialized metadata for table '${table}'`);
+        if (row === undefined) return undefined;
 
         const meta: TableMeta = {
             idColumn: row.id_column,
@@ -1251,18 +1258,24 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     private readQuery(plan: SingleTableQueryPlan): ProjectedRow[] {
         this.freshMeta();
-        const meta = this.loadMeta(plan.table);
+        // Checked before any SQL is made of it: SQLite's own errors for a
+        // missing table or column are never reached.
+        const meta = this.findMeta(plan.table);
+        checkQuery(meta === undefined ? undefined : shapeOf(plan.table, meta), plan);
+        if (meta === undefined) return [];   // refused above
         const needsOrder = plan.limit !== undefined || plan.cursor !== undefined;
         const order = normalizeOrder(plan.orderBy, meta.idColumn, needsOrder);
         const params: Array<number | string | null> = [];
-        let whereSql = plan.where === undefined ? '1' : compileWhere(plan.where, params);
+        let whereSql = plan.where === undefined ? '1' : compileWhere(plan.where, params, (column) => meta.columnTypes[column]);
         if (plan.cursor !== undefined && order.length > 0) {
             const anchor = this.anchorValues(meta, plan.table, plan.cursor.id, plan.cursor.cachedValues);
             if (anchor === undefined) return [];
             const cols = order.map((item) => quoteId(item.column)).join(', ');
             const marks = order.map(() => '?').join(', ');
             whereSql = `(${whereSql}) AND (${cols}) ${plan.cursor.side === 'before' ? '<' : '>'} (${marks})`;
-            for (const item of order) params.push(sqlParam(anchor[item.column] ?? null));
+            // The anchor's values are read values; each binds in its column's
+            // stored form, as a write does.
+            for (const item of order) params.push(writeParam(meta, item.column, anchor[item.column] ?? null));
         }
         const columns = plan.select ?? [meta.idColumn, ...Object.keys(meta.columnTypes), ...(meta.authorColumn ? [meta.authorColumn] : [])];
         const select = [...new Set(columns)].map((col) => quoteId(col)).join(', ');
@@ -1280,10 +1293,28 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         });
     }
 
+    // The columns a query can name in a table (QueryShapeIndex), read with
+    // the schema version, so a meta cached before another handle's schema
+    // change isn't used. A copy: addColumn and dropColumn change the cached
+    // meta.
+    queryShape(table: string): QueryShape | undefined {
+        this.ensureBookkeeping();
+        return this.db.transaction(() => {
+            this.freshMeta();
+            const meta = this.findMeta(table);
+            if (meta === undefined) return undefined;
+            const shape = shapeOf(table, meta);
+            return { ...shape, columns: { ...shape.columns } };
+        })();
+    }
+
     private ensureLike(): void {
         if (this.likeReady) return;
+        // NULL for a NULL value or pattern, and false for any other that isn't
+        // text, as evalWhere and rdb give: under NOT, that keeps the row.
         this.db.function('rdb_like_match', { deterministic: true }, (value: unknown, pattern: unknown) => {
-            if (typeof value !== 'string' || typeof pattern !== 'string') return null;
+            if (value === null || pattern === null) return null;
+            if (typeof value !== 'string' || typeof pattern !== 'string') return 0;
             return likeMatch(value, pattern) ? 1 : 0;
         });
         this.likeReady = true;
@@ -1328,6 +1359,13 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // nullability and defaults, the writer record, the capture switch, the key
     // table and the row. Then the shared checks, the keys interned last, and
     // the statement, which the capture triggers record as a native write.
+    // Whether capture is set up (WritableTarget): the database decides, at
+    // first use, which this read can be. A closed handle answers what it knew.
+    canWrite(): boolean {
+        if (!this.bookkeepingReady && !this.closed) this.ensureBookkeeping();
+        return this.capture;
+    }
+
     openWriter(): RowWriter {
         this.ensureBookkeeping();
         if (!this.capture) {
@@ -1335,8 +1373,8 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         }
         return {
             insert: async (table, values) => this.writerCall(() => this.writerInsert(table, values)),
-            update: async (table, id, values, options) =>
-                this.writerCall(() => this.writerUpdate(table, id, values, options?.compare === true)),
+            update: async (table, id, values) => this.writerCall(() => this.writerUpdate(table, id, values, true)),
+            updateAlways: async (table, id, values) => this.writerCall(() => this.writerUpdate(table, id, values, false)),
             delete: async (table, id) => this.writerCall(() => this.writerDelete(table, id)),
             writerKeyId: async () => {
                 this.ensureBookkeeping();
@@ -1892,9 +1930,12 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         return identity === undefined || identity.status === 'ingestion_failure' ? undefined : identity.rowHash;
     }
 
+    // A table the target doesn't have has no rows, and so no mappings, as on
+    // memory and IndexedDB.
     async rowIdentityForLocalId(table: string, id: number): Promise<{ rowHash: B64Hash; status: SyncStatus } | undefined> {
         this.ensureBookkeeping();
-        const meta = this.loadMeta(table);
+        const meta = this.findMeta(table);
+        if (meta === undefined) return undefined;
         const row = this.db.prepare(`SELECT "row_hash" AS rh, "status" AS status FROM ${quoteId(meta.syncTable)} WHERE "id" = ?`)
             .get(id) as { rh: string; status: SyncStatus } | undefined;
         return row === undefined ? undefined : { rowHash: row.rh, status: row.status };
@@ -1902,7 +1943,8 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     async localIdForRowHash(table: string, rowHash: string): Promise<number | undefined> {
         this.ensureBookkeeping();
-        const meta = this.loadMeta(table);
+        const meta = this.findMeta(table);
+        if (meta === undefined) return undefined;
         const row = this.db.prepare(`SELECT "id" AS id FROM ${quoteId(meta.syncTable)} WHERE "row_hash" = ?`)
             .get(rowHash) as { id: number } | undefined;
         return row?.id;
@@ -1942,21 +1984,55 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     }
 }
 
-function compileWhere(expr: BoundWhereExpr, params: Array<number | string | null>): string {
+// What checkQuery checks a plan against: the table's columns, as its meta has them.
+function shapeOf(table: string, meta: TableMeta): QueryShape {
+    return { table, columns: meta.columnTypes, ...(meta.authorColumn !== undefined ? { authorColumn: meta.authorColumn } : {}) };
+}
+
+// A projected column's type, from the table's meta; undefined for the id and
+// author columns.
+type ColumnTypeOf = (column: string) => ColumnType | undefined;
+
+function compileWhere(expr: BoundWhereExpr, params: Array<number | string | null>, typeOf: ColumnTypeOf): string {
     switch (expr.kind) {
-        case 'not': return `(NOT ${compileWhere(expr.arg, params)})`;
-        case 'and': return `(${expr.args.map((arg) => compileWhere(arg, params)).join(' AND ')})`;
-        case 'or': return `(${expr.args.map((arg) => compileWhere(arg, params)).join(' OR ')})`;
+        case 'not': return `(NOT ${compileWhere(expr.arg, params, typeOf)})`;
+        case 'and': return `(${expr.args.map((arg) => compileWhere(arg, params, typeOf)).join(' AND ')})`;
+        case 'or': return `(${expr.args.map((arg) => compileWhere(arg, params, typeOf)).join(' OR ')})`;
         case 'isNull': return `(${compileOperand(expr.arg, params)} IS ${expr.not ? 'NOT ' : ''}NULL)`;
         case 'like': return `(rdb_like_match(${compileOperand(expr.arg, params)}, ${compileOperand(expr.pattern, params)}) = 1)`;
         case 'in': {
             if (expr.values.length === 0) return expr.not ? '1' : '0';
             const arg = compileOperand(expr.arg, params);
-            const marks = expr.values.map((value) => { params.push(sqlParam(value)); return '?'; });
+            const asJson = isJsonColumn(expr.arg, typeOf);
+            const marks = expr.values.map((value) => { params.push(asJson ? jsonParam(value) : sqlParam(value)); return '?'; });
             return `(${arg} ${expr.not ? 'NOT ' : ''}IN (${marks.join(', ')}))`;
         }
-        case 'cmp': return `(${compileOperand(expr.left, params)} ${expr.op === '!=' ? '<>' : expr.op} ${compileOperand(expr.right, params)})`;
+        case 'cmp': {
+            const left = compileCompared(expr.left, expr.right, params, typeOf);
+            const right = compileCompared(expr.right, expr.left, params, typeOf);
+            return `(${left} ${expr.op === '!=' ? '<>' : expr.op} ${right})`;
+        }
     }
+}
+
+// A json column holds canonical json text, so a value compared with one binds
+// in the form the column stores: the string `hi` as `"hi"`, true as `true`.
+// Bound as a plain string, number or boolean, it would match no row.
+function isJsonColumn(operand: BoundOperand, typeOf: ColumnTypeOf): boolean {
+    return operand.kind === 'col' && typeOf(operand.name) === 'json';
+}
+
+function jsonParam(value: json.Literal | null): string | null {
+    return value === null ? null : toParam(value, 'json') as string;
+}
+
+// One side of a comparison, given the other side.
+function compileCompared(operand: BoundOperand, other: BoundOperand, params: Array<number | string | null>, typeOf: ColumnTypeOf): string {
+    if (operand.kind === 'lit' && operand.value !== null && isJsonColumn(other, typeOf)) {
+        params.push(jsonParam(operand.value));
+        return '?';
+    }
+    return compileOperand(operand, params);
 }
 
 function sqlParam(value: json.Literal | null): number | string | null {

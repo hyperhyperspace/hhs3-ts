@@ -17,7 +17,7 @@ import { exportRelease, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
 import { testing } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 
-import { openClient } from "../src/index.js";
+import { openClient, openProjection } from "../src/index.js";
 
 const EDITOR_SQL = resolve('../rdb/examples/editor.sql');
 const APP = 'client-app';
@@ -122,6 +122,20 @@ async function rejects(fn: () => Promise<unknown>, fragment: string, what: strin
         return;
     }
     throw new Error(`${what}: expected an error`);
+}
+
+// What a call settles to within `ms`; past that it rejects with "still
+// pending", so a test fails instead of hanging.
+async function inTime<T>(call: Promise<T>, ms = 1000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`still pending after ${ms} ms`)), ms);
+    });
+    try {
+        return await Promise.race([call, late]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 async function waitFor(check: () => Promise<boolean> | boolean, what: string, timeoutMs = 15_000): Promise<void> {
@@ -271,6 +285,138 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             } finally {
                 await client.close();
                 target.close();
+            }
+        },
+    },
+    {
+        name: "[RHOST_CLIENT_BROWSER04] openProjection on a served host: its source writes; a refused insert reaches onOpEvents and watchRowHash's onFailure; an accepted one shows in a query at once and gets rdb's hash from the host's settle; close() leaves no channel listener and no open database behind, and a query after it is refused",
+        invoke: async () => {
+            const name = `projection-${Date.now()}`;
+            const life = new AbortController();
+            const platform = browserPlatform({
+                name,
+                releases: [await editor()],
+                passphrase: async () => 'pw',
+                locks: createQueueLocks(),
+                files: memoryFiles(),
+                BroadcastChannel: FakeBroadcastChannel,
+                mesh: { BroadcastChannelCtor: channelCtor },
+                signal: life.signal,
+            });
+            await (await platform.keyVault()).create('me', 'pw');
+            const app = await Rhost.open(appConfig(), platform);
+            const database = browserProjectionDatabase(name, 'default');
+            const channel = `hhs3-rdb-idb:${database}`;
+            let closed = false;
+            try {
+                await app.create('default', { key: 'me', passphrase: 'prompt', mesh: QUIET_MESH });
+                await serve(app, 'default');
+                // The channels on the projection's name made while openProjection
+                // runs: its target's, which carries the host's commits.
+                const made: FakeBroadcastChannel[] = [];
+                const scope = globalThis as unknown as { BroadcastChannel: typeof FakeBroadcastChannel };
+                scope.BroadcastChannel = class extends FakeBroadcastChannel {
+                    constructor(channelName: string) {
+                        super(channelName);
+                        if (channelName === channel) made.push(this);
+                    }
+                };
+                let opened: Awaited<ReturnType<typeof openProjection>>;
+                try {
+                    opened = await openProjection(name, 'default');
+                } finally {
+                    scope.BroadcastChannel = FakeBroadcastChannel;
+                }
+                const listening = (): number => made.filter((each) => buses.get(channel)?.has(each) === true).length;
+                const { source, client, close } = opened;
+                try {
+                    assertEquals(source.canWrite(), true, 'the host set capture up, so the source can write');
+                    const me = await client.me();
+                    assertEquals(await source.ownKeyId(), me.id, "ownKeyId is the host key's id");
+                    const events: string[] = [];
+                    source.onOpEvents((batch) => { events.push(...batch.map((event) => `${event.origin} ${event.direction} ${event.table ?? ''}`)); });
+                    await source.whenOpEventsReady();
+                    assertEquals(listening(), 1, "the source's target listens on the projection's channel");
+                    const writer = source.openWriter!();
+
+                    // The host key has no writer cap yet: ingestion refuses the page.
+                    const page = await writer.insert('doc_pages', { title: 'not yet', deleted: false });
+                    let failed = 0;
+                    source.watchRowHash('doc_pages', page, () => { failed -= 100; }, { onFailure: () => { failed++; } });
+                    await waitFor(() => failed === 1 && events.includes('ingestion failure doc_pages'), 'the refusal reaches onOpEvents and onFailure');
+
+                    // A manager may grant itself the writer cap.
+                    const cap = await writer.insert('user_caps', { label: 'writer', grantee_key_id: me.id });
+                    const caps = await source.selectFrom('user_caps').where("label = 'writer'").results();
+                    assertEquals(caps.map((row) => row.id).join(','), `${cap}`, 'the accepted insert shows in a query at once');
+                    let hash: string | undefined;
+                    source.watchRowHash('user_caps', cap, (rowHash) => { hash = rowHash; });
+                    await waitFor(() => hash !== undefined, "the host's settle gives the row its hash");
+                    const projection = (await app.host('default')).projection!;
+                    assertEquals(hash, await projection.rowHash('user_caps', cap), "the hash is the one the host's projection has");
+                } finally {
+                    await close();
+                }
+                await close();
+                assertEquals(listening(), 0, 'after close() it no longer does');
+                const unhandled: unknown[] = [];
+                const record = (reason: unknown): void => { unhandled.push(reason); };
+                process.on('unhandledRejection', record);
+                try {
+                    await rejects(() => inTime(source.selectFrom('user_caps').results()), 'QueryEngine is closed',
+                        'a query on the source after close() is refused');
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    assertEquals(unhandled.length, 0, `and leaves no rejection unhandled: ${unhandled.map(String).join('; ')}`);
+                } finally {
+                    process.off('unhandledRejection', record);
+                }
+                life.abort();
+                await app.close();
+                await platform.close();
+                closed = true;
+                const deleted = await new Promise<string>((resolve) => {
+                    const request = indexedDB.deleteDatabase(database);
+                    request.onsuccess = () => resolve('deleted');
+                    request.onerror = () => resolve('failed');
+                    request.onblocked = () => resolve('blocked');
+                });
+                assertEquals(deleted, 'deleted', 'and once the host stops, no connection holds the database open');
+            } finally {
+                if (!closed) {
+                    life.abort();
+                    await app.close().catch(() => undefined);
+                    await platform.close();
+                }
+            }
+        },
+    },
+    {
+        name: "[RHOST_CLIENT_BROWSER05] before the host's first start, openProjection throws and leaves no database",
+        invoke: async () => {
+            const name = `unstarted-${Date.now()}`;
+            const life = new AbortController();
+            const platform = browserPlatform({
+                name,
+                releases: [await editor()],
+                passphrase: async () => 'pw',
+                locks: createQueueLocks(),
+                files: memoryFiles(),
+                BroadcastChannel: FakeBroadcastChannel,
+                mesh: { BroadcastChannelCtor: channelCtor },
+                signal: life.signal,
+            });
+            await (await platform.keyVault()).create('me', 'pw');
+            const app = await Rhost.open(appConfig(), platform);
+            try {
+                await app.create('default', { key: 'me', passphrase: 'prompt', mesh: QUIET_MESH });
+                await rejects(() => openProjection(name, 'default'), 'no projection yet', 'openProjection before the first start');
+                const database = browserProjectionDatabase(name, 'default');
+                const names = (await indexedDB.databases()).map((info) => info.name);
+                assertTrue(!names.includes(database), `and it leaves no database: ${JSON.stringify(names)}`);
+            } finally {
+                life.abort();
+                await app.close().catch(() => undefined);
+                await platform.close();
             }
         },
     },

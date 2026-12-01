@@ -6,7 +6,7 @@ import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test
 import { keyIdFromPublicKey, SIGNING_ED25519, type PublicKey } from "@hyper-hyper-space/hhs3_crypto";
 import { serializePublicKeyToBase64, type RContext } from "@hyper-hyper-space/hhs3_mvt";
 import { IDENTITIES_TABLE, registerIdentity, usersSchemaTables } from "@hyper-hyper-space/hhs3_rdb";
-import { isWritableTarget, MemoryTarget, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { isWritableTarget, MemoryTarget, QueryEngine, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
 import { RdbProjection } from "../src/index.js";
 import { addGroups, makeDatabase, makeIdentity, newCtx, open, poll } from "./projection_tests.js";
@@ -37,6 +37,30 @@ async function refusal(write: Promise<unknown>): Promise<string> {
 
 const authorOf = async (memory: MemoryTarget, table: string, id: number): Promise<unknown> =>
     (await memory.executeQuery({ table })).find((r) => r.id === id)?.author_key_id ?? null;
+
+// What a call settles to within `ms`; past that it rejects with "still
+// pending", so a test fails instead of hanging.
+async function inTime<T>(call: Promise<T>, ms = 1000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`still pending after ${ms} ms`)), ms);
+    });
+    try {
+        return await Promise.race([call, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// The message a call rejects with, or 'no error'.
+async function failure(call: Promise<unknown>): Promise<string> {
+    try {
+        await call;
+        return 'no error';
+    } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+    }
+}
 
 export const writerTests = {
     title: "[RDBPROJ] HIP-20's writer through the projection",
@@ -210,6 +234,124 @@ export const writerTests = {
                     await poll(() => got.length > 0);
                     assertEquals(JSON.stringify(got), JSON.stringify([await projection.rowHash('anon_posts', id)]),
                         'it is called once, with the hash rowHash now gives');
+                } finally {
+                    await projection.stop();
+                }
+            },
+        },
+        {
+            name: "[RDBPROJ40] stop() closes the projection's query engine: a write to a target that outlives the projection re-runs none of its queries",
+            invoke: async () => {
+                const ctx = newCtx();
+                const { rdb } = await mixedDb(ctx);
+                // A memory target has no close(), so it outlives the projection.
+                const memory = new MemoryTarget({ captureChanges: true });
+                const projection = await RdbProjection.open(rdb, ctx, memory, { debounceMs: 5 });
+                let deliveries = 0;
+                const unsubscribe = projection.monitor(projection.selectFrom('anon_posts')).subscribe(() => { deliveries++; });
+                try {
+                    await poll(() => deliveries > 0);
+                    await projection.stop();
+                    const before = deliveries;
+                    await memory.openWriter().insert('anon_posts', { title: 'after stop' });
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                    assertEquals(deliveries, before, 'the write re-runs no query');
+                } finally {
+                    unsubscribe();
+                    await projection.stop();
+                }
+            },
+        },
+        {
+            name: "[RDBPROJ41] openWriter() on a projection whose target can't write refuses with no-capture",
+            invoke: async () => {
+                const ctx = newCtx();
+                const { rdb } = await mixedDb(ctx);
+                const memory = new MemoryTarget({ captureChanges: true });
+                // The memory target without openWriter. Its other methods run
+                // on the target itself.
+                const cannotWrite = new Proxy(memory, {
+                    get(target, prop) {
+                        if (prop === 'openWriter') return undefined;
+                        const value = Reflect.get(target, prop, target) as unknown;
+                        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+                    },
+                });
+                const projection = await RdbProjection.open(rdb, ctx, cannotWrite, { debounceMs: 5 });
+                try {
+                    assertTrue(!isWritableTarget(cannotWrite), 'the target has no openWriter');
+                    assertEquals(await refusal((async () => projection.openWriter())()), 'no-capture', "the projection's openWriter refuses");
+                } finally {
+                    await projection.stop();
+                }
+            },
+        },
+        {
+            name: "[RDBPROJ42] canWrite says whether the projection's target is set up for capture, and ownKeyId and lookupKey answer as an engine over the target does",
+            invoke: async () => {
+                const ctx = newCtx();
+                const { rdb, writer } = await mixedDb(ctx);
+                const canWrite = async (target: MemoryTarget): Promise<boolean> => {
+                    const projection = await RdbProjection.open(rdb, ctx, target, { writer, debounceMs: 5 });
+                    try {
+                        return projection.canWrite();
+                    } finally {
+                        await projection.stop();
+                    }
+                };
+                const withoutOpenWriter = (memory: MemoryTarget): MemoryTarget => new Proxy(memory, {
+                    get(target, prop) {
+                        if (prop === 'openWriter') return undefined;
+                        const value = Reflect.get(target, prop, target) as unknown;
+                        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+                    },
+                });
+                assertEquals(await canWrite(new MemoryTarget({ captureChanges: true })), true, 'over a target set up for capture');
+                assertEquals(await canWrite(new MemoryTarget()), false, 'over one without capture');
+                assertEquals(await canWrite(withoutOpenWriter(new MemoryTarget({ captureChanges: true }))), false, 'and over one with no openWriter');
+
+                const memory = new MemoryTarget({ captureChanges: true });
+                const projection = await RdbProjection.open(rdb, ctx, memory, { writer, debounceMs: 5 });
+                const engine = new QueryEngine(memory);
+                try {
+                    const own = await projection.ownKeyId();
+                    assertTrue(own !== undefined, 'the projection recorded its writer key');
+                    assertEquals(own, await engine.ownKeyId(), 'ownKeyId agrees with an engine over the target');
+                    const pk = serializePublicKeyToBase64(writer.publicKey);
+                    assertEquals(await projection.lookupKey(pk), own, "lookupKey finds the writer key's id");
+                    assertEquals(await engine.lookupKey(pk), own, 'and so does the engine');
+                    const stranger = await makeIdentity();
+                    assertEquals(await projection.lookupKey(serializePublicKeyToBase64(stranger.publicKey)), undefined,
+                        'a key the target does not have gives undefined');
+                } finally {
+                    engine.close();
+                    await projection.stop();
+                }
+            },
+        },
+        {
+            name: '[RDBPROJ46] whenTableGroupReady through the projection: a projected group resolves at once, a group that joins later once the projection creates its tables, and a wait pending at stop(), or made after it, rejects with "QueryEngine is closed"',
+            invoke: async () => {
+                const ctx = newCtx();
+                const { db, rdb, writer } = await mixedDb(ctx);
+                const memory = new MemoryTarget({ captureChanges: true });
+                const projection = await RdbProjection.open(rdb, ctx, memory, { writer, debounceMs: 5 });
+                try {
+                    assertEquals(JSON.stringify(Object.entries(await inTime(projection.whenTableGroupReady('signed'))).sort()),
+                        JSON.stringify([['identities', 'signed_identities'], ['notes', 'signed_notes']]), 'a projected group resolves at once');
+                    let settled = false;
+                    const late = projection.whenTableGroupReady('late');
+                    late.then(() => { settled = true; }, () => { settled = true; });
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    assertEquals(settled, false, "a group the database doesn't have yet waits");
+                    await addGroups(ctx, db, '1.1.0', [{ name: 'late', tables: [open('notes', { body: { type: 'string' } })] }]);
+                    assertEquals(JSON.stringify(await inTime(late, 3000)), JSON.stringify({ notes: 'late_notes' }),
+                        'and resolves once the projection creates its tables');
+                    const waited = failure(projection.whenTableGroupReady('nobody', { timeoutMs: 60_000 }));
+                    await projection.stop();
+                    assertEquals(await inTime(waited), 'QueryEngine is closed', 'a wait pending at stop() rejects');
+                    assertEquals(await failure(inTime(projection.whenTableGroupReady('signed'))), 'QueryEngine is closed',
+                        'and so does one made after it');
                 } finally {
                     await projection.stop();
                 }

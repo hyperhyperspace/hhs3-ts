@@ -13,9 +13,9 @@
 import { json } from "@hyper-hyper-space/hhs3_json";
 import type { ColumnDef, FKs, IdProvider, RSchemaChanges, RSchemaView, TableDef } from "@hyper-hyper-space/hhs3_rdb";
 
-import { AdapterConfig, SchemaAction, SchemaActionColumn } from "./types.js";
+import { AdapterConfig, ID_COLUMN, SchemaAction, SchemaActionColumn } from "./types.js";
 import {
-    authorColumn, idColumn, keyTable, projectedColumnName, projectedIdentityColumnName,
+    authorColumn, keyTable, projectedColumnName, projectedIdentityColumnName,
     providerColumnRole, providerKeyIdColumn, resolveFk, syncTableName, syncTableSuffix,
     targetTableName,
 } from "./names.js";
@@ -92,10 +92,11 @@ function sameProjection(a: SchemaActionColumn | undefined, b: SchemaActionColumn
 function resolveTableColumns(
     config: AdapterConfig, rdbTable: string, def: TableDef, fks: FKs, provider?: IdProvider,
 ): SchemaActionColumn[] {
-    const reserved = new Map<string, string>();   // reserved name -> label
-    reserved.set(idColumn(config), 'the id column');
+    // Reserved name -> what it collides with, and how to get out of the way.
+    const reserved = new Map<string, { label: string; remedy: string }>();
+    reserved.set(ID_COLUMN, { label: 'the id column', remedy: 'rename it via columnNames' });
     const author = authorColumn(config);
-    if (author !== undefined) reserved.set(author, 'the author column');
+    if (author !== undefined) reserved.set(author, { label: 'the author column', remedy: 'rename it via columnNames or change authorColumn' });
 
     const seen = new Map<string, string>();   // targetName -> rdbColumn
     const columns: SchemaActionColumn[] = [];
@@ -104,11 +105,10 @@ function resolveTableColumns(
         const column = reshapeColumn(config, rdbTable, rdbColumn, def.columns[rdbColumn], fks, provider);
         if (column === undefined) continue;   // dropped (publicKeyColumn)
         const name = column.name;
-        const reservedLabel = reserved.get(name);
-        if (reservedLabel !== undefined) {
+        const collision = reserved.get(name);
+        if (collision !== undefined) {
             throw new Error(
-                `column '${rdbTable}.${rdbColumn}' maps to '${name}', which collides with ${reservedLabel}; `
-                + `rename it via columnNames or change idColumn/authorColumn`);
+                `column '${rdbTable}.${rdbColumn}' maps to '${name}', which collides with ${collision.label}; ${collision.remedy}`);
         }
         const prior = seen.get(name);
         if (prior !== undefined) {
@@ -172,7 +172,7 @@ function createTableAction(
         kind: 'create-table',
         table,
         syncTable: syncTableName(config, table),
-        primaryKey: idColumn(config),
+        primaryKey: ID_COLUMN,
         columns: resolveTableColumns(config, rdbTable, def, fks, provider),
         schemaName: rdbTable,
         anonymous,

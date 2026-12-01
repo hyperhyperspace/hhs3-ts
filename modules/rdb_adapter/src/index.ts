@@ -15,6 +15,7 @@ export * from "./ref_advance.js";
 export * from "./ingest_orchestrator.js";
 export * from "./memory_target.js";
 export * from "./query_eval.js";
+export * from "./query_check.js";
 export * from "./where_parser.js";
 export * from "./query_builder.js";
 export * from "./query_monitor.js";

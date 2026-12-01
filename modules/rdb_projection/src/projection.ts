@@ -28,7 +28,8 @@ import {
     DEFAULT_KEY_DOMAIN, GroupProjection, IndexReconcileReport, IndexSpec, IngestResult, KeyIndex, OpEvent,
     OpEventQuery, reconcileIndexes, ReconcileIndexesOptions, StoredOpEvent, syncDatabase, SyncOutcome,
     isWriterRecordStore, type AuthorSetting,
-    isTableNameIndex, isWritableTarget, type RowIdentityIndex, type RowWriter,
+    isTableNameIndex, isWritableTarget, type RowIdentityIndex, type RowWriter, WriteRefusedError,
+    publicKeyHash, targetCanWrite, type QuerySource, type WatchRowHashOptions, type WhenTableGroupReadyOptions,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import { deserializePublicKeyFromBase64, serializePublicKeyToBase64, validateKey } from "@hyper-hyper-space/hhs3_mvt";
 
@@ -80,11 +81,12 @@ export type RdbProjectionOptions = {
     // remote changes wait until a projection opens with a key for it (HIP-29).
     // Once per group. Without it, warnings go to console.warn.
     onWarning?: (message: string) => void;
-    // Live subscribe for the durable op-event log (ingestion failures + p2p
-    // concurrency void/reinstate flips). Registered BEFORE the initial sync, so
-    // this session sees events produced by that start. Historical rows are NOT
-    // replayed — subscribe snapshots high-water, then only new ids are pushed.
-    // Catch-up is the app's job via opEvents({ afterId, beforeId, limit, order }).
+    // The op events (ingestion failures, and p2p concurrency void/reinstate
+    // flips) of each commit from now on, through onOpEvents. It starts before
+    // the initial sync, so this session sees the events that sync produces.
+    // Historical rows are not replayed: delivery starts at the log's end, read
+    // when it starts. Catch-up is the app's job, through
+    // opEvents({ afterId, beforeId, limit, order }).
     onOpEvents?: OpEventListener;
     // Which authors' CONCURRENCY events to push: 'all' (default) or an allow-list
     // of KeyIds. INGESTION failures always pass (they are always the local
@@ -116,7 +118,7 @@ function asKeyIndex(t: object): KeyIndex | undefined {
     return typeof candidate.registerKey === 'function' ? candidate as KeyIndex : undefined;
 }
 
-export class RdbProjection {
+export class RdbProjection implements QuerySource {
     private members: GroupProjection[] = [];
     private groupCallbacks = new Map<B64Hash, { group: RTableGroup; cb: (v: Version) => void }>();
     private rdbCallback: ((v: Version) => void) | undefined;
@@ -139,11 +141,9 @@ export class RdbProjection {
     private rerun = false;
     private lastResults = new Map<B64Hash, IngestResult>();
     private lastErrorMessage: string | undefined;
-    // Live-subscribe cursor: last id delivered (or high-water at arm). 0 means
-    // empty log (first event id is 1). Not durable — the app keeps its own mark.
-    private opEventCursor = 0;
-    private opEventArmed = false;
-    private opEventListeners = new Set<OpEventListener>();
+    // The listeners subscribeOpEvents added, each with the function that
+    // stops it.
+    private readonly opEventStops = new Map<OpEventListener, () => void>();
     // In-flight explicit sync() + reactive runSyncOnce. stop() awaits idle
     // before closing the target so a mid-cycle apply cannot hit a closed db.
     private inFlight = 0;
@@ -223,7 +223,6 @@ export class RdbProjection {
                 throw e;
             }
             this.afterCycle(outcome);
-            await this.pushOpEvents();
             return outcome.results;
         } finally {
             this.endWork();
@@ -374,34 +373,40 @@ export class RdbProjection {
         for (const mount of this.fileMounts.values()) mount.nudge();
     }
 
-    // Inspect the durable op-event log. Non-destructive; independent of the
-    // live-subscribe cursor. Empty when the target has no op-event log.
+    // Inspect the durable op-event log. Non-destructive; independent of what
+    // onOpEvents delivers. Empty when the target has no op-event log.
     // A numeric argument is `{ afterId }` (order defaults to 'asc').
     async opEvents(opts?: OpEventQuery | number): Promise<StoredOpEvent[]> {
         if (typeof this.target.drainOpEvents !== 'function') return [];
         return this.target.drainOpEvents(opts);
     }
 
-    // Await until the live cursor is snapshotted (high-water via
-    // `{ order: 'desc', limit: 1 }`, empty → 0), then receive batches of NEW
-    // events after each successful sync. Subscribe first, then opEvents() for
-    // leftover — at-least-once; the app dedups against its own mark.
+    // The query engine's onOpEvents, through the eventAuthors filter: an
+    // ingestion failure always passes, and a batch the filter empties calls
+    // nothing. Once stopped, it delivers nothing.
+    onOpEvents(listener: OpEventListener): () => void {
+        if (this.stopped) return () => {};
+        const authors = this.options.eventAuthors ?? 'all';
+        return this.queries().onOpEvents((events) => {
+            const passed = events.filter((event) => opEventPushable(event, authors));
+            if (passed.length > 0) listener(passed);
+        });
+    }
+
+    // onOpEvents, for a listener that unsubscribeOpEvents stops. It resolves
+    // once the engine has read the mark, so an event logged after it resolves
+    // is delivered: open() awaits it before the initial sync. Subscribe first,
+    // then opEvents() for what came before. A listener subscribed twice is
+    // called once.
     async subscribeOpEvents(listener: OpEventListener): Promise<void> {
         if (this.stopped) throw new Error('projection is stopped');
-        if (!this.opEventArmed) {
-            const tail = await this.opEvents({ order: 'desc', limit: 1 });
-            this.opEventCursor = tail[0]?.id ?? 0;
-            this.opEventArmed = true;
-        }
-        this.opEventListeners.add(listener);
+        if (!this.opEventStops.has(listener)) this.opEventStops.set(listener, this.onOpEvents(listener));
+        await this.queries().whenOpEventsReady();
     }
 
     unsubscribeOpEvents(listener: OpEventListener): void {
-        this.opEventListeners.delete(listener);
-        if (this.opEventListeners.size === 0) {
-            this.opEventArmed = false;
-            this.opEventCursor = 0;
-        }
+        this.opEventStops.get(listener)?.();
+        this.opEventStops.delete(listener);
     }
 
     // -----------------------------------------------------------------------
@@ -472,9 +477,29 @@ export class RdbProjection {
     }
 
     // The query engine's watchRowHash: onHash is called once with the row's
-    // hash, when it has one or when a settle gives it one.
-    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void): () => void {
-        return this.queries().watchRowHash(table, id, onHash);
+    // hash, when it has one or when a settle gives it one, and onFailure once
+    // when ingestion refuses the insert.
+    watchRowHash(table: string, id: number, onHash: (rowHash: string) => void, options?: WatchRowHashOptions): () => void {
+        return this.queries().watchRowHash(table, id, onHash, options);
+    }
+
+    // A public key's id in the key table, hashed with the replica's hash
+    // suite, the one the projection records; undefined when the table doesn't
+    // have it. Stores nothing, and throws on a malformed key.
+    async lookupKey(publicKey: string): Promise<number | undefined> {
+        return this.requireKeys().idForKeyHash(DEFAULT_KEY_DOMAIN, publicKeyHash(publicKey, this.ctx.getHashSuite().name));
+    }
+
+    // The writer key's id, from the target's writer record; undefined when it
+    // names none, or the target keeps no record.
+    async ownKeyId(): Promise<number | undefined> {
+        if (!isWriterRecordStore(this.target)) return undefined;
+        return (await this.target.readWriterRecord())?.writerKeyId;
+    }
+
+    // Whether openWriter gives a writer: the target is set up for capture.
+    canWrite(): boolean {
+        return targetCanWrite(this.target);
     }
 
     async tableNames(member: string): Promise<{ [schemaName: string]: string }> {
@@ -482,12 +507,22 @@ export class RdbProjection {
         return this.target.tableNames(member);
     }
 
+    // The query engine's whenTableGroupReady: the member group's table names,
+    // once it has tables. Once stopped, it rejects with the closed error.
+    async whenTableGroupReady(member: string, options?: WhenTableGroupReadyOptions): Promise<{ [schemaName: string]: string }> {
+        return this.queries().whenTableGroupReady(member, options);
+    }
+
     // HIP-20's writer, over the projection's target. It opens with or without
     // a writer key: without one, each write to a group with an identity
     // provider refuses with `no-writer-key`, and a write to an anonymous group
-    // is captured, and ingested without a key (HIP-29).
+    // is captured, and ingested without a key (HIP-29). Over a target that has
+    // no writer, it refuses with `no-capture`, as a target does when capture
+    // is off.
     openWriter(): RowWriter {
-        if (!isWritableTarget(this.target)) throw new Error('this projection target cannot write');
+        if (!isWritableTarget(this.target)) {
+            throw new WriteRefusedError('no-capture', "this projection's target has no writer: a write through it would never reach rdb");
+        }
         return this.target.openWriter();
     }
 
@@ -502,9 +537,11 @@ export class RdbProjection {
     private queries(): QueryEngine {
         if (this.queryEngine !== undefined) return this.queryEngine;
         if (!isQueryableTarget(this.target) || !isReactiveChangeTarget(this.target)) {
-            throw new Error('this projection target cannot host queries');
+            throw new Error('this projection target cannot host queries or op events: it needs executeQuery and commit listeners');
         }
         this.queryEngine = new QueryEngine(this.target);
+        // A projection stopped before its first query gives a closed engine.
+        if (this.stopped) this.queryEngine.close();
         return this.queryEngine;
     }
 
@@ -534,9 +571,12 @@ export class RdbProjection {
         await this.attaching;
         for (const mount of this.fileMounts.values()) await mount.stop();
         this.fileMounts.clear();
-        this.opEventListeners.clear();
-        this.opEventArmed = false;
-        this.opEventCursor = 0;
+        for (const stop of this.opEventStops.values()) stop();
+        this.opEventStops.clear();
+        // The queries stop hearing the target, which can outlive the
+        // projection. The closed engine is kept, so that a query made after
+        // stop() attaches nothing to the target.
+        this.queryEngine?.close();
         if (isCloseable(this.target)) await this.target.close();
     }
 
@@ -554,27 +594,6 @@ export class RdbProjection {
             this.idleResolve = undefined;
             this.idle = Promise.resolve();
         }
-    }
-
-    // Read new op-events since the live cursor and push the author-filtered
-    // batch. Advances the cursor past ALL drained events (even filtered-out
-    // ones) so they are not re-drained next cycle. Best-effort: a target
-    // without an op-event log, or a drain error, is swallowed.
-    private async pushOpEvents(): Promise<void> {
-        if (this.opEventListeners.size === 0) return;
-        if (typeof this.target.drainOpEvents !== 'function') return;
-        let stored;
-        try {
-            stored = await this.target.drainOpEvents({ afterId: this.opEventCursor, order: 'asc' });
-        } catch {
-            return;
-        }
-        if (stored.length === 0) return;
-        this.opEventCursor = stored[stored.length - 1].id;
-        const authors = this.options.eventAuthors ?? 'all';
-        const events = stored.map((s) => s.event).filter((e) => opEventPushable(e, authors));
-        if (events.length === 0) return;
-        for (const listener of this.opEventListeners) listener(events);
     }
 
     // -----------------------------------------------------------------------
@@ -709,7 +728,6 @@ export class RdbProjection {
                 const outcome = await syncDatabase(this.members, this.target, this.options.createUuid);
                 this.afterCycle(outcome);
                 this.options.onResult?.(outcome.results);
-                await this.pushOpEvents();
                 await this.attachPendingFiles();
             } while (this.rerun && !this.stopped);
         } catch (e) {

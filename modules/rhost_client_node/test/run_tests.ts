@@ -1,4 +1,4 @@
-import { promises as fs, rmSync } from "node:fs";
+import { existsSync, promises as fs, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -14,7 +14,7 @@ import { exportRelease, releaseFileName, serializeReleaseFile } from "@hyper-hyp
 import { testing } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 
-import { hostKey, openClient, projectionPath } from "../src/index.js";
+import { hostKey, openClient, openProjection, projectionPath } from "../src/index.js";
 
 const EDITOR_SQL = join(process.cwd(), '../rdb/examples/editor.sql');
 const hashSuite = createBasicCrypto().hash(HASH_SHA256);
@@ -313,6 +313,99 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             });
         },
     },
+    {
+        name: "[RHOST_CLIENT_NODE07] openProjection on a running host: its source writes; a refused insert reaches onOpEvents and watchRowHash's onFailure; an accepted one shows in a query at once and gets rdb's hash from the host's settle; close() leaves no handle behind, and a query after it is refused",
+        invoke: async () => {
+            await withRunningHost(async ({ hostDir, app }) => {
+                const handles = (): { [kind: string]: number } => {
+                    const counts: { [kind: string]: number } = {};
+                    for (const kind of process.getActiveResourcesInfo()) counts[kind] = (counts[kind] ?? 0) + 1;
+                    return counts;
+                };
+                const watched = ['PipeWrap', 'FSEventWrap', 'StatWatcher'];
+                const before = handles();
+                const { source, client, close } = openProjection(hostDir);
+                try {
+                    assertEquals(source.canWrite(), true, 'the host set capture up, so the source can write');
+                    const me = await client.me();
+                    assertEquals(await source.ownKeyId(), me.id, "ownKeyId is the host key's id");
+                    const events: string[] = [];
+                    source.onOpEvents((batch) => { events.push(...batch.map((event) => `${event.origin} ${event.direction} ${event.table ?? ''}`)); });
+                    await source.whenOpEventsReady();
+                    const writer = source.openWriter!();
+
+                    // The host key has no writer cap yet: ingestion refuses the page.
+                    const page = await writer.insert('doc_pages', { title: 'not yet', deleted: false });
+                    let failed = 0;
+                    source.watchRowHash('doc_pages', page, () => { failed -= 100; }, { onFailure: () => { failed++; } });
+                    await waitFor(() => failed === 1 && events.includes('ingestion failure doc_pages'), 'the refusal reaches onOpEvents and onFailure');
+
+                    // A manager may grant itself the writer cap.
+                    const cap = await writer.insert('user_caps', { label: 'writer', grantee_key_id: me.id });
+                    const caps = await source.selectFrom('user_caps').where("label = 'writer'").results();
+                    assertEquals(caps.map((row) => row.id).join(','), `${cap}`, 'the accepted insert shows in a query at once');
+                    let hash: string | undefined;
+                    source.watchRowHash('user_caps', cap, (rowHash) => { hash = rowHash; });
+                    await waitFor(() => hash !== undefined, "the host's settle, forwarded, gives the row its hash");
+                    const projection = (await app.host('default')).projection!;
+                    assertEquals(hash, await projection.rowHash('user_caps', cap), "the hash is the one the host's projection has");
+                } finally {
+                    await close();
+                }
+                await close();
+                let refused = 'no error';
+                try {
+                    await source.opEvents();
+                } catch (error) {
+                    refused = String(error);
+                }
+                assertTrue(refused.includes('closed'), `the database handle is closed: ${refused}`);
+                const unhandled: unknown[] = [];
+                const record = (reason: unknown): void => { unhandled.push(reason); };
+                process.on('unhandledRejection', record);
+                try {
+                    assertEquals(await threw(inTime(source.selectFrom('user_caps').results())), 'Error: QueryEngine is closed',
+                        'a query on the source after close() is refused');
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    assertEquals(unhandled.length, 0, `and leaves no rejection unhandled: ${unhandled.map(String).join('; ')}`);
+                } finally {
+                    process.off('unhandledRejection', record);
+                }
+                await waitFor(() => watched.every((kind) => (handles()[kind] ?? 0) <= (before[kind] ?? 0)),
+                    'no socket or file watcher is left from the projection');
+            });
+        },
+    },
+    {
+        name: "[RHOST_CLIENT_NODE08] before the host's first start, openProjection throws and creates no projection file",
+        invoke: async () => {
+            const dir = await fs.mkdtemp(join(tmpdir(), 'rh-cn-unstarted-'));
+            const appDir = join(dir, 'app');
+            const keystore = join(dir, 'user-keys.json');
+            await (await KeyStore.open(keystore, hashSuite)).create('me', 'pw');
+            await initApp(appDir, { releases: [await editorRelease()], params: { admin: '$me' } });
+            const app = await openApp(appDir, {
+                keystore,
+                passphrase: async () => 'pw',
+                meshFactory: createNodeSyncMeshFactory({ folderRoot: join(dir, 'mesh') }),
+            });
+            try {
+                await app.create(undefined, { key: 'me', passphrase: 'prompt', mesh: { scope: 'localhost' } });
+                const hostDir = join(appDir, 'hosts', 'default');
+                let refused = 'no error';
+                try {
+                    openProjection(hostDir);
+                } catch (error) {
+                    refused = String(error);
+                }
+                assertTrue(refused.includes('no projection yet'), `it throws: ${refused}`);
+                assertTrue(!existsSync(projectionPath(hostDir)), 'and creates no projection file');
+            } finally {
+                await app.close();
+                await fs.rm(dir, { recursive: true, force: true });
+            }
+        },
+    },
 ];
 
 // The message of what `call` threw, or '' when it resolved.
@@ -322,6 +415,20 @@ async function threw(call: Promise<unknown>): Promise<string> {
         return '';
     } catch (e) {
         return String(e);
+    }
+}
+
+// What a call settles to within `ms`; past that it rejects with "still
+// pending", so a test fails instead of hanging.
+async function inTime<T>(call: Promise<T>, ms = 1000): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`still pending after ${ms} ms`)), ms);
+    });
+    try {
+        return await Promise.race([call, late]);
+    } finally {
+        clearTimeout(timer);
     }
 }
 

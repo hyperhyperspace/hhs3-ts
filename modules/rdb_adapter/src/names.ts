@@ -10,13 +10,9 @@ import type { FKs, IdProvider } from "@hyper-hyper-space/hhs3_rdb";
 
 import {
     AdapterConfig, DEFAULT_AUTHOR_COLUMN, DEFAULT_CROSS_GROUP_FK_SUFFIX, DEFAULT_FK_ID_SUFFIX,
-    DEFAULT_ID_COLUMN, DEFAULT_KEY_ID_COLUMN, DEFAULT_KEY_REF_SUFFIX, DEFAULT_KEY_TABLE,
-    DEFAULT_SYNC_TABLE_SUFFIX,
+    DEFAULT_KEY_ID_COLUMN, DEFAULT_KEY_REF_SUFFIX, DEFAULT_KEY_TABLE,
+    DEFAULT_SYNC_TABLE_SUFFIX, ID_COLUMN,
 } from "./types.js";
-
-export function idColumn(config: AdapterConfig): string {
-    return config.idColumn ?? DEFAULT_ID_COLUMN;
-}
 
 // The in-row author column name (an integer key-ref into rdb_keys), or undefined
 // when authorship is not projected.
@@ -217,7 +213,7 @@ export function keyRefColumnFromTarget(
 // projected, the author column) rather than a business column. Inbound values
 // touching these are not app data: they are stripped before translation.
 export function isSystemColumn(config: AdapterConfig, targetColumn: string): boolean {
-    if (targetColumn === idColumn(config)) return true;
+    if (targetColumn === ID_COLUMN) return true;
     const author = authorColumn(config);
     return author !== undefined && targetColumn === author;
 }

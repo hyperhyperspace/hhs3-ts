@@ -27,6 +27,7 @@ import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
 import type { Version } from "@hyper-hyper-space/hhs3_mvt";
 
 import { compareSortTuples, evalWhere, normalizeOrder, projectColumns, rowOnSide } from "./query_eval.js";
+import { checkQuery, queryColumnType, type QueryShape } from "./query_check.js";
 import {
     CapturedBatch, CapturedChange, CapturedValues, ChangeSignalListener, ChangeSignalSource,
     CheckpointMovedError, PendingChangesError, IndexDecl, IndexSpec, IndexState, IndexTarget, IngestSettle, KeyIndex,
@@ -35,7 +36,7 @@ import {
     RowAction, RowIdentityIndex, SchemaAction, SingleTableQueryPlan, StoredOpEvent,
     SyncMapping, SyncStatus, TargetCommitEvent, TargetCommitListener, TargetRowChange, versionsEqual,
     CapturedChangeId, ChangeRecord, mergeChangeRecord, opEventRows, withLocalIds,
-    WriterRecord, WriterRecordStore, RowWriter, TableNameIndex, WritableTarget, WriteRefusedError,
+    WriterRecord, WriterRecordStore, RowWriter, TableNameIndex, WritableTarget, WriteRefusedError, type QueryShapeIndex,
     type RowValues as WriteValues,
 } from "./types.js";
 import { memberTableNames } from "./names.js";
@@ -171,7 +172,7 @@ function cloneStore(store: Store): Store {
 
 export class MemoryTarget implements MaterializationTarget, MaterializedChangeSource, ChangeSignalSource,
     ReactiveChangeTarget, QueryableTarget, RowIdentityIndex, KeyIndex, IndexTarget, WriterRecordStore,
-    WritableTarget, TableNameIndex {
+    WritableTarget, TableNameIndex, QueryShapeIndex {
     private store: Store = {
         tables: new Map(), checkpoints: new Map(), endObserves: new Map(),
         keysByHash: new Map(), keysById: new Map(), nextKeyId: 1,
@@ -432,20 +433,19 @@ export class MemoryTarget implements MaterializationTarget, MaterializedChangeSo
 
     async executeQuery(plan: SingleTableQueryPlan): Promise<ProjectedRow[]> {
         const state = this.store.tables.get(plan.table);
-        if (state === undefined) return [];
+        const shape = state === undefined ? undefined : shapeOf(plan.table, state);
+        checkQuery(shape, plan);
+        if (state === undefined || shape === undefined) return [];
         const needsOrder = plan.limit !== undefined || plan.cursor !== undefined;
         const orderBy = normalizeOrder(plan.orderBy, state.idColumn, needsOrder);
-        const typeOf = (column: string): ColumnType | undefined =>
-            column === state.idColumn ? 'integer'
-                : column === state.authorColumn ? 'integer'
-                : state.columnTypes[column];
+        const typeOf = (column: string): ColumnType | undefined => queryColumnType(shape, column);
         let rows = [...state.rows.entries()].map(([id, row]) => this.asView(state, id, row));
         const direct = directIds(plan.where, state.idColumn);
         if (direct !== undefined) {
             const wanted = new Set(direct);
             rows = rows.filter((row) => wanted.has(row.id));
         }
-        rows = rows.filter((row) => evalWhere(plan.where, row, row.id));
+        rows = rows.filter((row) => evalWhere(plan.where, row, row.id, typeOf));
         if (plan.cursor !== undefined && orderBy.length > 0) {
             const anchor = this.anchorView(state, plan.cursor.id, plan.cursor.cachedValues);
             if (anchor === undefined) return [];
@@ -462,7 +462,6 @@ export class MemoryTarget implements MaterializationTarget, MaterializedChangeSo
     // so no stored key can stand in for the id.
     private asView(state: TableState, id: number, row: MemoryRow): ProjectedRow {
         const view: ProjectedRow = { id };
-        if (state.idColumn !== 'id') view[state.idColumn] = id;
         for (const column of Object.keys(state.columnTypes)) view[column] = row.values[column] ?? null;
         if (state.authorColumn !== undefined) view[state.authorColumn] = row.author ?? null;
         return view;
@@ -498,13 +497,19 @@ export class MemoryTarget implements MaterializationTarget, MaterializedChangeSo
     // makes it with localInsert, localUpdate or localDelete, so capture records
     // it as a native write. A call runs synchronously, so nothing comes between
     // its checks and its write, and keys are interned last.
+    // Set up for capture when it was made with captureChanges (WritableTarget).
+    canWrite(): boolean {
+        return this.captureProvisioned;
+    }
+
     openWriter(): RowWriter {
         if (!this.captureProvisioned) {
             throw new WriteRefusedError('no-capture', 'this memory target was opened without capture, so its writes would never reach rdb');
         }
         return {
             insert: async (table, values) => this.writerInsert(table, values),
-            update: async (table, id, values, options) => this.writerUpdate(table, id, values, options?.compare === true),
+            update: async (table, id, values) => this.writerUpdate(table, id, values, true),
+            updateAlways: async (table, id, values) => this.writerUpdate(table, id, values, false),
             delete: async (table, id) => this.writerDelete(table, id),
             writerKeyId: async () => recordedWriterKeyId(this.writerRecord),
         };
@@ -708,6 +713,14 @@ export class MemoryTarget implements MaterializationTarget, MaterializedChangeSo
     columnTypes(table: string): { [column: string]: ColumnType } | undefined {
         const state = this.store.tables.get(table);
         return state === undefined ? undefined : { ...state.columnTypes };
+    }
+
+    // The columns a query can name in a table (QueryShapeIndex), as a copy.
+    queryShape(table: string): QueryShape | undefined {
+        const state = this.store.tables.get(table);
+        if (state === undefined) return undefined;
+        const shape = shapeOf(table, state);
+        return { ...shape, columns: { ...shape.columns } };
     }
 
     // The live rowIds of a table (a deleted row is absent, even though its sync
@@ -1122,4 +1135,9 @@ function deleteRow(store: Store, action: Extract<RowAction, { kind: 'delete-row'
     if (id !== undefined) state.rows.delete(id);
     if (state.sync.has(action.rowId)) state.syncStatus.set(action.rowId, 'deleted');
     return id === undefined ? undefined : { kind: 'delete', table: action.table, localId: id };
+}
+
+// What checkQuery checks a plan against: the table's columns, as its state has them.
+function shapeOf(table: string, state: TableState): QueryShape {
+    return { table, columns: state.columnTypes, ...(state.authorColumn !== undefined ? { authorColumn: state.authorColumn } : {}) };
 }
