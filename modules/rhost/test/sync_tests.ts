@@ -1,6 +1,19 @@
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 
-import { createAllowAuthorizer, formatAllowSource, parseAllowSource, type AllowSource, type ListedAt } from "../src/index.js";
+import {
+    createAllowAuthorizer, formatAllowSource, parseAllowSource, validateAllowWhere,
+    type AllowSource, type ListedAt,
+} from "../src/index.js";
+
+function throwsAllowWhere(where: string): void {
+    let threw = false;
+    try {
+        validateAllowWhere(where);
+    } catch {
+        threw = true;
+    }
+    assertTrue(threw, `where '${where}' is rejected`);
+}
 
 export async function runSyncAuthorizerTests(): Promise<void> {
     const alice = 'alice-key';
@@ -94,6 +107,9 @@ export function runAllowSourceParseTests(): void {
         && column.column === 'keyId' && column.where === undefined, 'group.table.column');
     const where = parseAllowSource("user.caps.grantee where label = 'writer'");
     assertEquals(formatAllowSource(where), "user.caps.grantee where label = 'writer'", 'where round-trips');
+    throwsAllowWhere("label = 'x'; DROP TABLE caps");
+    throwsAllowWhere("label = 'x' --");
+    throwsAllowWhere("x UNION SELECT keyId FROM secrets");
     for (const bad of ['user.identities', 'user..keyId', '1user.t.c', 'everyone where x']) {
         let threw = false;
         try { parseAllowSource(bad); } catch (e) {
