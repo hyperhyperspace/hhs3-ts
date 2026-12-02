@@ -1043,6 +1043,71 @@ async function testAuthKemNegotiationNoCommon() {
     testing.assertTrue(failed, 'handshake should fail with no common KEM suite');
 }
 
+function writeHandshakeFields(fields: Uint8Array[]): Uint8Array {
+    let total = 4;
+    for (const f of fields) total += 4 + f.length;
+    const buf = new Uint8Array(total);
+    const view = new DataView(buf.buffer);
+    view.setUint32(0, fields.length, false);
+    let off = 4;
+    for (const f of fields) {
+        view.setUint32(off, f.length, false);
+        buf.set(f, off + 4);
+        off += 4 + f.length;
+    }
+    return buf;
+}
+
+async function expectHandshakeFailure(run: () => Promise<unknown>, fragment: string, what: string): Promise<void> {
+    let failed = false;
+    let message = '';
+    try {
+        await run();
+    } catch (e) {
+        failed = true;
+        message = String(e);
+    }
+    testing.assertTrue(failed && message.includes(fragment), `${what}: expected '${fragment}' in '${message}'`);
+}
+
+async function testAuthHandshakeRejectsMalformedMsg1() {
+    const bob = await makeNoiseKeyPair();
+    const bobAuth = createAuthenticator({
+        localKey: bob,
+        signingName: SIGNING_ED25519,
+        kemPrefs: [KEM_X25519_HKDF],
+    });
+
+    const [attacker, legit] = createMemTransportPair();
+    const handshake = bobAuth.authenticate(legit, 'responder');
+
+    const tooMany = writeHandshakeFields(Array.from({ length: 9 }, () => new Uint8Array(1)));
+    await expectHandshakeFailure(async () => {
+        attacker.send(tooMany);
+        await handshake;
+    }, 'too many fields', 'msg1 with too many fields');
+
+    const [attacker2, legit2] = createMemTransportPair();
+    const handshake2 = bobAuth.authenticate(legit2, 'responder');
+    const hugePref = writeHandshakeFields([
+        new Uint8Array(32),
+        new TextEncoder().encode('[' + '"x25519-hkdf",'.repeat(5_000) + '"x25519-hkdf"]'),
+    ]);
+    let hugeFailed = false;
+    let hugeMessage = '';
+    try {
+        attacker2.send(hugePref);
+        await handshake2;
+    } catch (e) {
+        hugeFailed = true;
+        hugeMessage = String(e);
+    }
+    testing.assertTrue(
+        hugeFailed && (hugeMessage.includes('kem preference list too large') || hugeMessage.includes('handshake field too large')),
+        `oversized kem prefs JSON: '${hugeMessage}'`,
+    );
+}
+
 async function testAuthExpectedRemoteMismatch() {
     const alice = await makeNoiseKeyPair();
     const bob = await makeNoiseKeyPair();
@@ -2436,6 +2501,7 @@ const authTests = {
         { name: '[AUTH_02] Bidirectional encrypted communication', invoke: testAuthBidirectionalEncryption },
         { name: '[AUTH_03] KEM negotiation picks best common suite', invoke: testAuthKemNegotiation },
         { name: '[AUTH_04] KEM negotiation fails when no common suite', invoke: testAuthKemNegotiationNoCommon },
+        { name: '[AUTH_05] Handshake rejects oversized or malformed msg1', invoke: testAuthHandshakeRejectsMalformedMsg1 },
         { name: '[AUTH_05] ExpectedRemote mismatch rejects handshake', invoke: testAuthExpectedRemoteMismatch },
         { name: '[AUTH_06] Tampered ciphertext is rejected by AEAD', invoke: testAuthTamperedCiphertext },
         { name: '[AUTH_07] Independent sessions derive different keys', invoke: testAuthIndependentSessions },

@@ -49,17 +49,50 @@ function writeFields(fields: Uint8Array[]): Uint8Array {
     return buf;
 }
 
+const MAX_HANDSHAKE_FIELDS = 8;
+const MAX_HANDSHAKE_FIELD_BYTES = 16_384;
+const MAX_KEM_PREF_JSON_BYTES = 512;
+const MAX_KEM_PREF_ENTRIES = 8;
+const MAX_KEM_PREF_NAME_LEN = 64;
+
 function readFields(buf: Uint8Array): Uint8Array[] {
+    if (buf.byteLength < 4) throw new Error('handshake message too short');
     const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const count = view.getUint32(0, false);
+    if (count > MAX_HANDSHAKE_FIELDS) throw new Error(`handshake has too many fields (${count})`);
     const fields: Uint8Array[] = [];
     let off = 4;
     for (let i = 0; i < count; i++) {
+        if (off + 4 > buf.byteLength) throw new Error('handshake message truncated');
         const len = view.getUint32(off, false);
-        fields.push(buf.slice(off + 4, off + 4 + len));
-        off += 4 + len;
+        if (len > MAX_HANDSHAKE_FIELD_BYTES) throw new Error(`handshake field too large (${len})`);
+        off += 4;
+        if (off + len > buf.byteLength) throw new Error('handshake message truncated');
+        fields.push(buf.slice(off, off + len));
+        off += len;
     }
+    if (off !== buf.byteLength) throw new Error('handshake message has trailing bytes');
     return fields;
+}
+
+function parseKemPrefList(jsonBytes: Uint8Array): string[] {
+    if (jsonBytes.byteLength > MAX_KEM_PREF_JSON_BYTES) throw new Error('kem preference list too large');
+    let value: unknown;
+    try {
+        value = JSON.parse(fromUtf8(jsonBytes));
+    } catch {
+        throw new Error('kem preferences are not valid JSON');
+    }
+    if (!Array.isArray(value)) throw new Error('kem preferences must be a JSON array');
+    if (value.length === 0 || value.length > MAX_KEM_PREF_ENTRIES) throw new Error('kem preference count out of range');
+    const prefs: string[] = [];
+    for (const item of value) {
+        if (typeof item !== 'string' || item.length === 0 || item.length > MAX_KEM_PREF_NAME_LEN) {
+            throw new Error('each kem preference must be a non-empty string');
+        }
+        prefs.push(item);
+    }
+    return prefs;
 }
 
 function toUtf8(s: string): Uint8Array {
@@ -361,7 +394,7 @@ async function handshakeAsResponder(
     const msg1Fields = readFields(msg1);
     if (msg1Fields.length < 2) throw new Error('invalid msg1');
 
-    const initiatorPrefs: string[] = JSON.parse(fromUtf8(msg1Fields[1]));
+    const initiatorPrefs = parseKemPrefList(msg1Fields[1]);
     const transcript1 = hashRaw(msg1);
 
     const chosenKemName = negotiate(initiatorPrefs, kemPrefs as string[]);
