@@ -90,6 +90,12 @@ export type RDbRuntimeConfig = {
     // The adoption range (a semver range, e.g. '^1' or '*'); defaults to the
     // major version of the release the RDb was created at.
     adoptionRange?: string;
+    // Called after each reconcile pass that completes: sync's walk of the
+    // database's objects (catalog, schemas, groups, file objects, deploy
+    // gates), ending with adoption. A pass follows any growth of those
+    // objects and any object's arrival, so this follows every change to
+    // what the database resolves to. A pass that fails calls nothing.
+    onReconciled?: () => void;
 };
 
 // The locally computed create payload of a member object: a group, or the
@@ -799,6 +805,9 @@ export class RDbImpl implements RDbContract, SyncableObject {
                 dagId: this.createOpId,
                 message: `adoption deferred: ${(err as Error).message}`,
             });
+        }
+        if (this.isCurrent(epoch)) {
+            try { this.runtimeConfig.onReconciled?.(); } catch { /* the listener's own */ }
         }
     }
 

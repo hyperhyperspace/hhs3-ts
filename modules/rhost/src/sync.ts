@@ -250,6 +250,9 @@ export type StartDatabaseSyncOptions = {
     meshLabel: string;
     authorizer?: PeerAuthorizer;
     report?: IssueReporter;
+    // Called after each completed reconcile pass of the database's sync
+    // (RDbRuntimeConfig.onReconciled), until stop().
+    onReconciled?: () => void;
 };
 
 // Attaches the built mesh to the replica under `meshLabel` and starts the
@@ -286,6 +289,7 @@ export async function startDatabaseSync(options: StartDatabaseSyncOptions): Prom
         async stop() {
             if (stopped) return;
             stopped = true;
+            db.setRuntimeConfig({ onReconciled: undefined });
             try {
                 await db.stopSync();
             } catch {
@@ -297,7 +301,7 @@ export async function startDatabaseSync(options: StartDatabaseSyncOptions): Prom
     };
 
     replica.attachMesh(meshLabel, built.mesh);
-    db.setRuntimeConfig({ meshLabel, authorizer: options.authorizer, report: options.report });
+    db.setRuntimeConfig({ meshLabel, authorizer: options.authorizer, report: options.report, onReconciled: options.onReconciled });
     try {
         await db.startSync();
     } catch (err) {

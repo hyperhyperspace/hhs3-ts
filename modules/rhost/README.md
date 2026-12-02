@@ -107,7 +107,7 @@ A host's key is unlocked once per app, by key id: relabeling it in the keystore 
 
 `host.client` is the [rhost_client](../rhost_client) interface in process:
 
-- `status()` and `watchStatus(listener)` come from the host.
+- `status()` and `watchStatus(listener)` come from the host. `watchStatus` is `host.onStatus`: it calls the listener when the status changes, and only then. That's after a change to the database or what it resolves to (its catalog, schemas, groups and deploy gates, through rdb's `onReconciled`), to the peers (`Mesh.onPeersChange`), to the file mounts (the projection's `onFilesStatus`), or to whether the host runs. A lone change is sent at once, and a stream of them at most once a second. The host keeps the status in parts, so a peer joining doesn't read the database again. In process, the first call comes with the next change: read `status()` for the current one.
 - `me()` is the key `host.json` records; its `id`, `registerKey(publicKey)`, `lookupKey(publicKey)` and `events` go through the running projection, and fail while it is stopped. `registerKey` and `lookupKey` hash a key with the replica's hash suite and refuse a malformed one, as [rhost_client](../rhost_client) describes.
 - `events.watch` wakes on each of the projection's commits that logs events, and reads the log after its own cursor. So it gives every event the log has, whatever the projection's `eventAuthors`, as the out-of-process clients do.
 

@@ -76,7 +76,7 @@ async function setupDatabase(testId: string, spec: FixtureSpec, db: {
     return { built, builtDb, ...peers, aliceCatalog, aliceDb };
 }
 
-async function joinBob(s: Setup, config?: { adoptionRange?: string; report?: (r: IssueReport) => void }): Promise<RDbImpl> {
+async function joinBob(s: Setup, config?: { adoptionRange?: string; report?: (r: IssueReport) => void; onReconciled?: () => void }): Promise<RDbImpl> {
     const rdbB = (await s.bob.replica.createObject(s.builtDb.rdbPayload)) as RDbImpl;
     rdbB.setRuntimeConfig({ fetchTimeoutMs: 8000, ...config });
     await rdbB.startSync();
@@ -700,6 +700,33 @@ async function testIntermediateDeployFlagged() {
     await cleanup([s.alice, s.bob], s.provider);
 }
 
+// --- [RDB-FULL17] onReconciled follows sync, and goes quiet ---
+
+async function testOnReconciled() {
+    const dev = await makeIdentity();
+    const s = await setupDatabase('full17', oneGroup(dev, 'full17'), { seed: 'full17-db' });
+    const groupId = s.builtDb.groupIds.get('main')!;
+    let calls = 0;
+
+    await s.aliceDb.rdb.startSync();
+    await joinBob(s, { onReconciled: () => { calls++; } });
+    await waitUntil(() => present(s.bob.replica, groupId));
+    assertTrue(calls > 0, 'the passes that brought the group call it');
+
+    await wait(1000);
+    calls = 0;
+    await (await groupOf(s, 'main').getTable('t')).insert('row-1', { name: 'alice' });
+    await waitForRowOn(s.bob.replica, groupId, 't', deriveRowId('row-1'));
+    await waitUntil(async () => calls > 0);
+
+    await wait(300);
+    const settled = calls;
+    await wait(1000);
+    assertEquals(calls, settled, 'an idle replica calls nothing');
+
+    await cleanup([s.alice, s.bob], s.provider);
+}
+
 export const rdbFullSyncTests = {
     title: '[RDB-FULL] RDb-driven cross-replica sync',
     tests: [
@@ -719,5 +746,6 @@ export const rdbFullSyncTests = {
         { name: '[RDB-FULL14] a synced deploy waits until it is adopted', invoke: testSyncedDeployWaitsForAdoption },
         { name: '[RDB-FULL15] a major is held under ^1 and flows after widening to ^2', invoke: testMajorHeldUntilRangeWidens },
         { name: '[RDB-FULL16] an intermediate deploy passes and catalogStatus flags it', invoke: testIntermediateDeployFlagged },
+        { name: '[RDB-FULL17] onReconciled is called after a row arrives, and not while idle', invoke: testOnReconciled },
     ],
 };

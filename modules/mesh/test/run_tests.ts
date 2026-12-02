@@ -777,6 +777,47 @@ async function testMeshCreateSwarm() {
     mesh.close();
 }
 
+async function testMeshPeersChange() {
+    const topic = (name: string) => sha256.hashToB64(stringToUint8Array(`mesh-peers-${name}`));
+    const addPeer = (endpoint: NetworkAddress) => {
+        const peer = makeFakePeer(endpoint);
+        mesh.pool.add(makeFakeChannel(peer).channel, peer.endpoint);
+    };
+
+    const mesh = new Mesh({
+        transports:    [],
+        discovery:     makeStubDiscovery([]),
+        authenticator: makeStubAuthenticator(new Map()),
+    });
+
+    let calls = 0;
+    const unsubscribe = mesh.onPeersChange(() => { calls++; });
+
+    const swarmA = mesh.createSwarm(topic('a'), { mode: 'passive' });
+    addPeer('mem://device-1');
+    testing.assertEquals(calls, 1, 'a listener added before the swarm was made hears the join');
+
+    swarmA.destroy();
+    testing.assertEquals(calls, 2, 'destroying the swarm makes it hear the leave');
+
+    unsubscribe();
+    const swarmB = mesh.createSwarm(topic('b'), { mode: 'passive' });
+    addPeer('mem://device-2');
+    testing.assertEquals(swarmB.peers().length, 1, 'the second swarm adopts its peer');
+    testing.assertEquals(calls, 2, 'after unsubscribing, the listener hears nothing');
+    swarmB.destroy();
+
+    let after = 0;
+    mesh.onPeersChange(() => { throw new Error('a listener that throws'); });
+    mesh.onPeersChange(() => { after++; });
+    const swarmC = mesh.createSwarm(topic('c'), { mode: 'passive' });
+    addPeer('mem://device-3');
+    testing.assertEquals(after, 1, 'a listener that throws does not stop the next one');
+    testing.assertEquals(swarmC.peers().length, 1, 'nor the swarm adopting the peer');
+
+    mesh.close();
+}
+
 async function testMeshMultipleSwarmsSharePool() {
     const topicA = sha256.hashToB64(stringToUint8Array('mesh-topic-a'));
     const topicB = sha256.hashToB64(stringToUint8Array('mesh-topic-b'));
@@ -2424,6 +2465,7 @@ const meshTests = {
         { name: '[MESH_02] Multiple swarms share the pool', invoke: testMeshMultipleSwarmsSharePool },
         { name: '[MESH_03] Mesh.close() destroys all swarms and closes pool', invoke: testMeshCloseDestroysAll },
         { name: '[MESH_04] swarms() tracks active swarms', invoke: testMeshSwarmsTracking },
+        { name: '[MESH_05] onPeersChange hears every swarm\'s joins and leaves, swarms made later included', invoke: testMeshPeersChange },
     ],
 };
 

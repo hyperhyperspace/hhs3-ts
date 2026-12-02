@@ -50,6 +50,7 @@ export class Mesh {
     private negotiationTimeoutMs: number;
     private report: IssueReporter | undefined;
     private listening: Promise<void>;
+    private readonly peersListeners = new Set<() => void>();
 
     constructor(config: MeshOptions) {
         this.config = config;
@@ -140,6 +141,9 @@ export class Mesh {
             if (i !== -1) this.activeSwarms.splice(i, 1);
         };
 
+        swarm.onPeerJoin(this.firePeersChange);
+        swarm.onPeerLeave(this.firePeersChange);
+
         this.activeSwarms.push(swarm);
         return swarm;
     }
@@ -147,6 +151,22 @@ export class Mesh {
     swarms(): Swarm[] {
         return [...this.activeSwarms];
     }
+
+    // Calls `listener` whenever a swarm of this mesh gains or loses a peer,
+    // swarms made later included. It gets no arguments: callers count again,
+    // over swarms(). Returns the unsubscribe.
+    onPeersChange(listener: () => void): () => void {
+        this.peersListeners.add(listener);
+        return () => { this.peersListeners.delete(listener); };
+    }
+
+    // A swarm calls its callbacks with no try/catch, so a listener that
+    // throws must not reach it.
+    private readonly firePeersChange = (): void => {
+        for (const listener of [...this.peersListeners]) {
+            try { listener(); } catch { /* the listener's own */ }
+        }
+    };
 
     // Close pooled peer connections and in-flight handshakes. Listen sockets
     // stay open so discovery can still reach a tracker.

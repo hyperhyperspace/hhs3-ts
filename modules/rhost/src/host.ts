@@ -435,7 +435,21 @@ type Services = {
     projection?: RdbProjection;
     closeListener?: () => Promise<void>;
     releaseLock?: () => Promise<void>;
+    unwatchPeers?: () => void;
 };
+
+// The parts a status is kept in between runs (see `changed`). The database
+// part reads storage; the peers and the file mounts are read from memory.
+type StatusPart = 'database' | 'peers' | 'files';
+const ALL_PARTS: readonly StatusPart[] = ['database', 'peers', 'files'];
+// At most one status run starts in this many ms. A lone change after a quiet
+// interval runs at once.
+const STATUS_INTERVAL_MS = 1000;
+// What status() reads from the database. It has `running` in its place, so
+// a status assembled from it keeps the same field order.
+type DatabasePart = Omit<HostStatus, 'peers' | 'bootstrapping' | 'files' | 'lastError'>;
+type FilesPart = NonNullable<HostStatus['files']>;
+type StatusListener = (status: HostStatus) => void;
 
 // What deploying a release takes in params: the ones it declares that the
 // database doesn't have yet (`needed`), the values set for them (`given`), and
@@ -459,8 +473,17 @@ export class Host {
     private services: Services | undefined;
     private starting: Promise<void> | undefined;
     private lastErrorMessage: string | undefined;
-    private readonly listeners = new Set<(status: HostStatus) => void>();
-    private readonly onDbChange = (_version: Version): void => { this.notify(); };
+    // Each status listener, with the status it last got, as JSON.
+    private readonly listeners = new Map<StatusListener, string | undefined>();
+    private readonly onDbChange = (_version: Version): void => { this.changed('database'); };
+    // The status between runs: each part as last computed, and the parts an
+    // input changed since.
+    private kept: { database?: DatabasePart; peers?: number; files?: FilesPart } = {};
+    private readonly stale = new Set<StatusPart>(ALL_PARTS);
+    private statusTimer: ReturnType<typeof setTimeout> | undefined;
+    private statusComputing = false;
+    private statusAgain = false;
+    private lastRunAt = -Infinity;
     private closed = false;
     private inProcess: RhostClient | undefined;
     // Bootstrapping: this host joined its database and has not found its own
@@ -566,7 +589,7 @@ export class Host {
             throw err;
         }
         report.deployed = shippedInfo(file);
-        this.notify();
+        this.changed('database');
         return report;
     }
 
@@ -707,11 +730,17 @@ export class Host {
             }
             throw err;
         }
-        this.notify();
+        this.changed('database');
         return { host: this.name, deployed: { name: this.record.catalog, version, release, tag: releaseTag(release) } };
     }
 
     async status(): Promise<HostStatus> {
+        return this.assemble(await this.databasePart(), this.peersPart(), this.filesPart());
+    }
+
+    // What status() reads from the database: its releases and members, and
+    // what keeps the shipped release from deploying.
+    private async databasePart(): Promise<DatabasePart> {
         const file = this.shipped();
         if (file !== undefined && !this.running) {
             // Only the runtime config: setAdoptionRange would also admit.
@@ -719,7 +748,7 @@ export class Host {
         }
         const cs = await catalogStatus(this.db);
         const hostBehind = file !== undefined && shippedIsAhead(file, cs.deployed);
-        const status: HostStatus = {
+        const status: DatabasePart = {
             host: this.name,
             database: this.record.database,
             catalog: this.record.catalog,
@@ -745,9 +774,24 @@ export class Host {
         if (dbName !== undefined) status.name = dbName;
         if (file !== undefined) status.shipped = shippedInfo(file);
         if (cs.unresolved !== undefined) status.unresolved = cs.unresolved;
-        if (this.services?.sync !== undefined) status.peers = this.services.sync.peerCount();
+        return status;
+    }
+
+    private peersPart(): number | undefined {
+        return this.services?.sync?.peerCount();
+    }
+
+    private filesPart(): FilesPart {
+        return this.services?.projection?.filesStatus() ?? [];
+    }
+
+    // A status from its parts and the host's own fields. `running` is set
+    // again where the database part has it, so the field order stays.
+    private assemble(db: DatabasePart, peers: number | undefined, files: FilesPart): HostStatus {
+        const status: HostStatus = { ...db };
+        status.running = this.running;
+        if (peers !== undefined) status.peers = peers;
         if (this.bootstrapping) status.bootstrapping = true;
-        const files = this.services?.projection?.filesStatus() ?? [];
         if (files.length > 0) status.files = files;
         if (this.lastErrorMessage !== undefined) status.lastError = this.lastErrorMessage;
         return status;
@@ -764,36 +808,109 @@ export class Host {
         }
     }
 
-    // Calls `listener` with a fresh status whenever the database changes, and
-    // when the host starts, stops or fails.
     onCommit(listener: (commit: { source: string }) => void): () => void {
         const projection = this.services?.projection;
         if (projection === undefined) return () => {};
         return projection.onCommit(listener);
     }
 
-    onStatus(listener: (status: HostStatus) => void): () => void {
+    // Calls `listener` with the status whenever it changes, and only then:
+    // after a change to the database or to what it resolves to (its catalog,
+    // schemas, groups and deploy gates), to the peers, to the file mounts, or
+    // to whether the host runs. A lone change is sent at once, and a stream of
+    // them at most once a second. The first call comes with the next change:
+    // status() gives the current one.
+    onStatus(listener: StatusListener): () => void {
         const first = this.listeners.size === 0;
-        this.listeners.add(listener);
+        this.listeners.set(listener, undefined);
         if (first) void this.db.subscribe(this.onDbChange);
         return () => {
-            this.listeners.delete(listener);
-            if (this.listeners.size === 0) this.db.unsubscribe(this.onDbChange);
+            if (!this.listeners.delete(listener)) return;
+            if (this.listeners.size === 0) {
+                this.db.unsubscribe(this.onDbChange);
+                this.resetStatus();
+            }
         };
     }
 
-    private notify(): void {
+    // Something a status reads may have changed: `parts`, or every part when
+    // none is named. With a listener, marks them stale and schedules a run.
+    private changed(...parts: StatusPart[]): void {
         if (this.listeners.size === 0) return;
-        void this.status().then((status) => {
-            for (const listener of this.listeners) {
+        for (const part of parts.length === 0 ? ALL_PARTS : parts) this.stale.add(part);
+        this.scheduleStatus();
+    }
+
+    // One run at a time, starting at most once per STATUS_INTERVAL_MS, and at
+    // once (the next macrotask) when none started in the last interval. A
+    // change while a run is scheduled joins it and doesn't push it back.
+    private scheduleStatus(): void {
+        if (this.statusComputing) {
+            this.statusAgain = true;
+            return;
+        }
+        if (this.statusTimer !== undefined) return;
+        const wait = Math.max(0, this.lastRunAt + STATUS_INTERVAL_MS - Date.now());
+        this.statusTimer = setTimeout(() => {
+            this.statusTimer = undefined;
+            void this.runStatus();
+        }, wait);
+        (this.statusTimer as unknown as { unref?: () => void }).unref?.();
+    }
+
+    // Recomputes the stale parts, and gives the status to each listener whose
+    // last one differs. A part is fresh from before it's computed, so a change
+    // meanwhile makes another run.
+    private async runStatus(): Promise<void> {
+        if (this.listeners.size === 0 || this.stale.size === 0) return;
+        this.statusComputing = true;
+        this.lastRunAt = Date.now();
+        const parts = [...this.stale];
+        this.stale.clear();
+        try {
+            try {
+                for (const part of parts) {
+                    if (part === 'database') this.kept.database = await this.databasePart();
+                    else if (part === 'peers') this.kept.peers = this.peersPart();
+                    else this.kept.files = this.filesPart();
+                }
+            } catch {
+                // A status that can't be computed is skipped; the next change
+                // computes these parts again.
+                for (const part of parts) this.stale.add(part);
+                return;
+            }
+            if (this.listeners.size === 0 || this.kept.database === undefined) return;
+            const status = this.assemble(this.kept.database, this.kept.peers, this.kept.files ?? []);
+            const text = JSON.stringify(status);
+            for (const [listener, last] of [...this.listeners]) {
+                if (last === text || !this.listeners.has(listener)) continue;
+                this.listeners.set(listener, text);
                 try { listener(status); } catch { /* a listener's failure is its own */ }
             }
-        }, () => { /* a status that can't be computed is skipped */ });
+        } finally {
+            this.statusComputing = false;
+            if (this.statusAgain) {
+                this.statusAgain = false;
+                this.scheduleStatus();
+            }
+        }
+    }
+
+    // No status kept: the last listener left, or the host closed.
+    private resetStatus(): void {
+        if (this.statusTimer !== undefined) {
+            clearTimeout(this.statusTimer);
+            this.statusTimer = undefined;
+        }
+        this.kept = {};
+        for (const part of ALL_PARTS) this.stale.add(part);
+        this.statusAgain = false;
     }
 
     private fail(err: unknown): void {
         this.lastErrorMessage = errorMessage(err);
-        this.notify();
+        this.changed();
     }
 
     // The configured file mounts, each opened through the platform.
@@ -880,7 +997,7 @@ export class Host {
                         if (this.bootstrapRun !== run) return;
                         this.pendingBootstrap = false;
                         await this.recordListedAt(at);
-                        this.notify();
+                        this.changed();
                     },
                 };
             }
@@ -895,6 +1012,7 @@ export class Host {
                 identity,
                 ...(this.app.report !== undefined ? { report: this.app.report } : {}),
             });
+            services.unwatchPeers = built.mesh.onPeersChange(() => { this.changed('peers'); });
             services.sync = await startDatabaseSync({
                 replica: this.runtime.workspace.replica,
                 db: this.db,
@@ -902,6 +1020,7 @@ export class Host {
                 meshLabel: `rhost-${this.name}`,
                 ...(authorizer !== undefined ? { authorizer } : {}),
                 ...(this.app.report !== undefined ? { report: this.app.report } : {}),
+                onReconciled: () => { this.changed('database'); },
             });
 
             const target = await this.app.platform.projectionTarget(this.name, this.config.projection);
@@ -915,6 +1034,7 @@ export class Host {
                 ...(indexSpec !== undefined ? { indexSpec } : {}),
                 ...this.fileMounts(),
                 onError: (err) => { this.fail(`projection: ${errorMessage(err)}`); },
+                onFilesStatus: () => { this.changed('files'); },
             });
             services.projection = projection;
             this.services = services;
@@ -924,7 +1044,7 @@ export class Host {
             }
             // A record that could not be written while starting stays reported.
             this.lastErrorMessage = this.listedAtError;
-            this.notify();
+            this.changed();
         } catch (err) {
             this.services = undefined;
             this.bootstrapRun = undefined;
@@ -1010,7 +1130,7 @@ export class Host {
         if (services === undefined) return;
         this.services = undefined;
         await stopServices(services);
-        this.notify();
+        this.changed();
     }
 
     // Stops the host and closes its replica.
@@ -1020,11 +1140,16 @@ export class Host {
         this.closed = true;
         if (this.listeners.size > 0) this.db.unsubscribe(this.onDbChange);
         this.listeners.clear();
+        this.resetStatus();
         await this.runtime.close();
     }
 }
 
 async function stopServices(services: Services): Promise<void> {
+    // First: closing the mesh drops every peer, which no status needs to hear.
+    if (services.unwatchPeers !== undefined) {
+        try { services.unwatchPeers(); } catch { /* best-effort */ }
+    }
     if (services.closeListener !== undefined) {
         try { await services.closeListener(); } catch { /* best-effort */ }
     }

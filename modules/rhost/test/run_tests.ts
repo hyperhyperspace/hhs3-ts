@@ -35,6 +35,7 @@ function clientPair(host: Host) {
     };
 }
 import { bootstrapTests } from "./bootstrap_tests.js";
+import { statusTests } from "./status_tests.js";
 import { runAllowSourceParseTests, runBootstrapAuthorizerTests, runSyncAuthorizerTests } from "./sync_tests.js";
 
 function throwsWith(fn: () => unknown, fragment: string, what: string): void {
@@ -883,6 +884,7 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
         },
     },
     ...bootstrapTests,
+    ...statusTests,
 ];
 
 async function main() {

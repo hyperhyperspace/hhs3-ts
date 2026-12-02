@@ -266,9 +266,12 @@ class Mesh {
         authorizer?: PeerAuthorizer;
     }): Swarm;
     swarms(): Swarm[];
+    onPeersChange(listener: () => void): () => void;
     close(): void;
 }
 ```
+
+`onPeersChange(listener)` calls `listener` whenever any swarm of the mesh gains or loses a peer, swarms made later included, and returns the unsubscribe. It passes nothing: count again over `swarms()`. A listener that throws doesn't reach the swarm or the other listeners. [rhost](../rhost#clients) uses it to tell status listeners about peers.
 
 ## Topic negotiation protocol
 

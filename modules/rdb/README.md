@@ -116,6 +116,8 @@ Membership is computed, never stored: every replica derives the same group ids f
 
 Schemas don't belong to the RDb: it reaches them only through its catalog's group definitions. `catalogStatus(rdb)` reports how a replica's database stands against its catalog: the released, deployed, adopted and held releases, and for each member its target version, current version and adopted version.
 
+While it syncs, an RDb walks its objects again (the catalog, its schemas, the member groups and their file objects) whenever one grows or a new one arrives: it fetches what's missing, opens a sync session for each, ensures deploy gates, and runs adoption. `RDbRuntimeConfig.onReconciled` is called after each walk that completes, so it follows every change `catalogStatus` can see. [rhost](../rhost#clients) uses it to tell status listeners.
+
 ### Deploy authority
 
 Who may deploy a schema version to a group is its `canDeploy` predicate (`ALLOW DEPLOY IF` in the catalog). Without one, a group of a database with creators accepts deploys by those creators only: `canDeploy` defaults to an `$author` predicate over them, and their keys are embedded in the group (`deployKeys`), so their deploys verify even in a group without an identity provider. A deploy's author key resolves through the group's identity provider first, then `deployKeys`; a signed deploy whose key resolves through neither is rejected, and a `canDeploy` that references `$author` needs one of the two (in a catalog, an explicit `ALLOW DEPLOY IF` over `$author` needs `USING IDENTITIES`). The planner signs a deploy only when `canDeploy` reads `$author`; a `canDeploy` that doesn't takes unsigned deploys.

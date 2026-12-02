@@ -92,6 +92,10 @@ export type RdbProjectionOptions = {
     // of KeyIds. INGESTION failures always pass (they are always the local
     // writer's own botched edits and are never filtered).
     eventAuthors?: 'all' | KeyId[];
+    // Called when filesStatus() changed: after a mount pass, an attach, a
+    // change of mounts, or stop(). A pass that changes nothing, such as the
+    // periodic scan of an idle folder, calls nothing.
+    onFilesStatus?: () => void;
 };
 
 function isChangeSignalSource(t: object): t is ChangeSignalSource {
@@ -158,6 +162,8 @@ export class RdbProjection implements QuerySource {
     private fileErrors = new Map<string, string>();
     private attaching: Promise<void> = Promise.resolve();
     private attachRetry: ReturnType<typeof setTimeout> | undefined;
+    // filesStatus() as onFilesStatus last heard it, as JSON.
+    private lastFilesText: string | undefined;
 
     private constructor(
         private readonly rdb: RDb,
@@ -309,10 +315,22 @@ export class RdbProjection implements QuerySource {
     }
 
     // Serialized: reconcileFiles, membership changes and sync cycles all call it.
+    // Each run ends by comparing filesStatus(), which also covers what
+    // reconcileFiles changed before it (specs replaced, mounts detached).
     private attachPendingFiles(): Promise<void> {
-        const run = this.attaching.then(() => this.doAttachPendingFiles());
+        const run = this.attaching.then(() => this.doAttachPendingFiles()).finally(() => this.filesChanged());
         this.attaching = run.catch(() => undefined);
         return run;
+    }
+
+    // Calls onFilesStatus when filesStatus() differs from what it last heard.
+    private filesChanged(): void {
+        const listener = this.options.onFilesStatus;
+        if (listener === undefined) return;
+        const text = JSON.stringify(this.filesStatus());
+        if (text === this.lastFilesText) return;
+        this.lastFilesText = text;
+        try { listener(); } catch { /* the listener's own */ }
     }
 
     private async doAttachPendingFiles(): Promise<void> {
@@ -341,6 +359,7 @@ export class RdbProjection implements QuerySource {
                     ...(this.fileOptions.debounceMs !== undefined ? { debounceMs: this.fileOptions.debounceMs } : {}),
                     ...(this.fileOptions.scanIntervalMs !== undefined ? { scanIntervalMs: this.fileOptions.scanIntervalMs } : {}),
                     onError: (err) => this.options.onError?.(err),
+                    onPass: () => this.filesChanged(),
                 });
             } catch (err) {
                 this.fileErrors.set(spec.name, err instanceof Error ? err.message : String(err));
@@ -571,6 +590,7 @@ export class RdbProjection implements QuerySource {
         await this.attaching;
         for (const mount of this.fileMounts.values()) await mount.stop();
         this.fileMounts.clear();
+        this.filesChanged();
         for (const stop of this.opEventStops.values()) stop();
         this.opEventStops.clear();
         // The queries stop hearing the target, which can outlive the

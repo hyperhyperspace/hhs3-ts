@@ -98,6 +98,8 @@ const report = await projection.reconcileFiles([{ name: 'media', path: 'media' }
 // report.mounted, report.pending; projection.filesStatus() for counts
 ```
 
+`onFilesStatus` (an open option) is called when `filesStatus()` changes: after a mount pass, an attach, a change of mounts or `stop()`. The projection compares `filesStatus()` with what the listener last heard, so a pass that changes nothing, such as the periodic scan of an idle folder, calls nothing.
+
 [rhost](../rhost#file-mounts) mounts the folders listed in a host's `projection.files`, and the [`rdb` REPL](../rdb_tools#repl) mounts them one at a time with `\project files <id> <name> to <path>`.
 
 A folder has `common/` (shared) and `keys/<rdb_keys id>/` (one per owner; the id is the one `author_key_id` columns use, and the DAG keeps the base64 key id). The first pass makes `common/`, `keys/` and, when the projection has a writer, the writer's `keys/<id>/`, whether or not the key can write yet, so files can be dropped there right away. That folder is preserved: it stays when it empties. Other owners' folders appear with their files and go away with them. Each pass:

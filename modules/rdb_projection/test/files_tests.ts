@@ -16,7 +16,7 @@ import {
 import { MemoryTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
 import { createMockRContext } from "../../rdb/test/mock_rcontext.js";
-import { MemoryDirectory, RdbProjection, STATE_PATH, elementTag, type FileMount } from "../src/index.js";
+import { MemoryDirectory, RdbProjection, STATE_PATH, elementTag, type FileMount, type RdbProjectionOptions } from "../src/index.js";
 
 const hashSuite = createBasicCrypto().hash(HASH_SHA256);
 const WRITER = 'writer';
@@ -110,7 +110,12 @@ type Env = {
 
 // A catalog with a users group and a FILES `media` writable by 'writer' cap
 // holders; admin (the projection's writer) and bob hold it.
-async function filesEnv(seed: string, opts: { writer?: boolean; extra?: { name: string; path: string }[] } = {}): Promise<Env> {
+async function filesEnv(seed: string, opts: {
+    writer?: boolean;
+    extra?: { name: string; path: string }[];
+    projection?: Partial<RdbProjectionOptions>;
+    scanIntervalMs?: number;
+} = {}): Promise<Env> {
     const ctx = newCtx();
     const dev = await makeIdentity();
     const admin = await makeIdentity();
@@ -150,10 +155,10 @@ async function filesEnv(seed: string, opts: { writer?: boolean; extra?: { name: 
     const map = (await ctx.getObject(member.mapId)) as RFileMapImpl;
 
     const target = new MemoryTarget({ captureChanges: opts.writer !== false });
-    const projection = await RdbProjection.open(rdb, ctx, target, { debounceMs: 5, ...(opts.writer === false ? {} : { writer: admin }) });
+    const projection = await RdbProjection.open(rdb, ctx, target, { debounceMs: 5, ...(opts.writer === false ? {} : { writer: admin }), ...opts.projection });
     const dir = new MemoryDirectory();
     const specs = [{ name: 'media', path: 'media' }, ...(opts.extra ?? [])];
-    await projection.reconcileFiles(specs, () => dir, { scanIntervalMs: 0, debounceMs: 5 });
+    await projection.reconcileFiles(specs, () => dir, { scanIntervalMs: opts.scanIntervalMs ?? 0, debounceMs: 5 });
     const mount = projection.fileMount('media')!;
     return { ctx, dev, admin, bob, catalog, rdb, group, store, map, userHash, projection, dir, mount, stop: () => projection.stop() };
 }
@@ -484,6 +489,38 @@ export const filesTests = {
                     await uncapped.stop();
                     await env.stop();
                 }
+            },
+        },
+        {
+            name: '[FMOUNT12] onFilesStatus is called when filesStatus() changes, and not after a pass that changes nothing',
+            invoke: async () => {
+                let calls = 0;
+                let lastCallAt = 0;
+                const onFilesStatus = () => { calls++; lastCallAt = Date.now(); };
+                const env = await filesEnv('fmount12', { projection: { onFilesStatus }, scanIntervalMs: 50 });
+                const quiet = () => poll(() => Date.now() - lastCallAt > 200, 'no call for 200 ms');
+                const options = { scanIntervalMs: 50, debounceMs: 5 };
+                try {
+                    assertTrue(calls > 0, 'attaching the mount calls it');
+                    await quiet();
+                    calls = 0;
+                    const before = JSON.stringify(env.projection.filesStatus());
+                    await env.dir.writeText('common/a.txt', 'one');
+                    await poll(() => calls > 0, 'a file added to the folder calls it');
+                    assertTrue(JSON.stringify(env.projection.filesStatus()) !== before, 'and filesStatus() changed');
+
+                    await quiet();
+                    calls = 0;
+                    await new Promise((r) => setTimeout(r, 500));
+                    assertEquals(calls, 0, 'idle scans, every 50 ms, call nothing');
+
+                    const media = { name: 'media', path: 'media' };
+                    await env.projection.reconcileFiles([media, { name: 'attachments', path: 'shared/attachments' }], () => env.dir, options);
+                    assertEquals(calls, 1, 'a pending mount added calls it once');
+                    await env.projection.reconcileFiles([media], () => env.dir, options);
+                    assertEquals(calls, 2, 'removing it calls it once more');
+                } finally { await env.stop(); }
+                assertEquals(calls, 3, 'stop() calls it: every mount reads pending');
             },
         },
     ],

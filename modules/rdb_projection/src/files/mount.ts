@@ -77,6 +77,8 @@ export type FileMountOptions = {
     // Periodic scan (ms); 0 disables. Default 5000.
     scanIntervalMs?: number;
     onError?: (err: unknown) => void;
+    // Called after every pass, also one that fails: status() may have changed.
+    onPass?: () => void;
 };
 
 const MAX_ROUNDS = 4;
@@ -225,6 +227,8 @@ export class FileMount {
         } catch (err) {
             this.lastErrorMessage = messageOf(err);
             throw err;
+        } finally {
+            try { this.options.onPass?.(); } catch { /* the caller's own */ }
         }
     }
 
