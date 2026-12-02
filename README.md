@@ -89,6 +89,8 @@ npm install
 npm run build
 ```
 
+`npm run clean` removes the build output. `npm run clean:all` also removes `node_modules`.
+
 The latest LTS versions of Node (v24.20.0) and NPM (11.13.0) are supported.
 
 ### Tests
