@@ -11,8 +11,8 @@
     "./dist/*": "./dist/*"
   },
   "scripts": {
-    "test": "node --import ../../register.mjs ./src/test/run-tests.ts",
-    "debug": "node --import ../../register.mjs ./src/test/run-tests.ts",
+    "test": "node --import ../../register.mjs ./test/run_tests.ts",
+    "debug": "node --import ../../register.mjs ./test/run_tests.ts",
     "build": "tsc -p tsconfig.json",
     "clean": "rm -rf dist"
   },
