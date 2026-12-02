@@ -52,6 +52,10 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             throwsWith(() => decodeRequest('[1]'), 'JSON object', 'an object is required');
             throwsWith(() => decodeRequest('nope'), 'not JSON', 'JSON is required');
             throwsWith(() => decodeRequest('{"id":1,"method":"unwatch"}'), 'unwatch needs', 'unwatch needs its watch');
+            throwsWith(() => decodeRequest('{"id":1,"method":"status","extra":1}'), "'extra' is not a known field", 'an unknown field');
+            throwsWith(() => decodeRequest('{"id":1,"method":"status","__proto__":{"admin":true}}'), "'__proto__' is not a known field", 'a prototype key');
+            throwsWith(() => decodeRequest('{"id":1,"method":1}'), 'method must be a string', 'method is a string');
+            throwsWith(() => decodeRequest('{"id":1}'), 'method must be a string', 'method is required');
         },
     },
     {
