@@ -4,7 +4,7 @@ import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import { set } from "@hyper-hyper-space/hhs3_util";
 import { B64Hash, sha256 } from "@hyper-hyper-space/hhs3_crypto";
 
-import { createRandomBranchingDags, createRandomDags } from "./utils/dag_create.js";
+import { createRandomBranchingDags, createRandomDags, createReplicaDag, pickPositions } from "./utils/dag_create.js";
 import { draw, label } from "./utils/dag_diagram.js";
 
 const pp = (ns: Set<B64Hash>) => Array.from(ns).map(label).sort();
@@ -295,6 +295,50 @@ const coverTestSuite = {
                 });
                 console.log("Testing minimal cover parity");
                 await testMinimalCoverDags(cases);
+            }
+        },
+        {
+            name: "[COVER_12] Minimal cover parity flat vs level, with a bound on index reads (small history written by syncing replicas)",
+            invoke: async () => {
+                const size = 500;
+
+                const flatStore = new dag.store.MemDagStorage();
+                const flat = dag.create(flatStore, dag.idx.flat.createFlatIndex(flatStore, new dag.idx.flat.mem.MemFlatIndexStore()), sha256);
+
+                // The level factor the stores use.
+                const levelStore = new dag.store.MemDagStorage();
+                const levelIndexStore = new dag.idx.level.mem.MemLevelIndexStore({ levelFactor: 64 });
+                const level = dag.create(levelStore, dag.idx.level.createDagLevelIndex(levelStore, levelIndexStore), sha256);
+
+                console.log("Generating a history written by syncing replicas");
+                const entries = await createReplicaDag([flat, level], 1, size);
+
+                // From here on, every read the level index makes of its store
+                // is counted. A minimal cover that takes each entry a few times
+                // stays far below the bound (about 6 reads per entry of the
+                // history at most). One that takes an entry once per path that
+                // reaches it does not: this history has many merges, and so
+                // very many paths.
+                const maxReads = 20 * size;
+                let reads = 0;
+                const counted = <A extends unknown[], R>(read: (...args: A) => Promise<R>) => (...args: A): Promise<R> => {
+                    reads = reads + 1;
+                    if (reads > maxReads) {
+                        throw new Error("a minimal cover read the level index more than " + maxReads + " times, on a history of " + size + " entries");
+                    }
+                    return read(...args);
+                };
+                levelIndexStore.getEntryInfo = counted(levelIndexStore.getEntryInfo);
+                levelIndexStore.getPreds = counted(levelIndexStore.getPreds);
+                levelIndexStore.getSuccs = counted(levelIndexStore.getSuccs);
+
+                console.log("Testing minimal cover parity");
+                for (const p of pickPositions(entries, 1001, 200)) {
+                    reads = 0;
+                    const flatCover = await flat.findMinimalCover(p);
+                    const levelCover = await level.findMinimalCover(p);
+                    assertTrue(set.eq(flatCover, levelCover), "minimal cover mismatch for " + pp(p));
+                }
             }
         },
     ]

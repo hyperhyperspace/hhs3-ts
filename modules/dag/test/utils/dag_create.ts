@@ -284,6 +284,77 @@ export async function createRandomDag(dag: Dag, seed: number, size: number, opti
     return [branch1, branch2]
 }
 
+// A history as replicas write it: each replica appends after everything it has
+// seen (its whole frontier), and before some of its writes it first takes in
+// what another replica has seen. The result is a long history with many
+// merges, where entries get far from the first one. Every entry is appended to
+// each of the given DAGs. Returns the entries in the order written.
+export async function createReplicaDag(dags: Array<Dag>, seed: number, size: number, options?: { replicas?: number, syncRate?: number }): Promise<Array<B64Hash>> {
+
+    const prng = new PRNG(seed);
+
+    const replicas = options?.replicas ?? 3;
+    const syncRate = options?.syncRate ?? 0.9;
+
+    const preds = new MultiMap<B64Hash, B64Hash>();
+    const entries = new Array<B64Hash>();
+
+    const frontiers = new Array<Set<B64Hash>>();
+    for (let r = 0; r < replicas; r++) {
+        frontiers.push(new Set<B64Hash>());
+    }
+
+    for (let i = 0; i < size; i++) {
+
+        const r = prng.nextInt(0, replicas - 1);
+
+        if (prng.next() < syncRate) {
+            const other = prng.nextInt(0, replicas - 1);
+            frontiers[r] = minimalCover(new Set<B64Hash>([...frontiers[r], ...frontiers[other]]), preds);
+        }
+
+        const after = frontiers[r];
+        const id = i + ":" + seed;
+
+        let n: B64Hash | undefined = undefined;
+        for (const d of dags) {
+            n = await d.append({id: id}, {}, after);
+        }
+
+        if (n === undefined) {
+            throw new Error("createReplicaDag needs at least one DAG");
+        }
+
+        for (const pred of after) {
+            preds.add(n, pred);
+        }
+
+        entries.push(n);
+        frontiers[r] = new Set<B64Hash>([n]);
+    }
+
+    return entries;
+}
+
+// Positions of 2 to maxSize entries, picked among the given ones. The entries
+// of a position can be far apart, and one can be in another's history.
+export function pickPositions(entries: Array<B64Hash>, seed: number, count: number, maxSize: number = 4): Array<Position> {
+
+    const prng = new PRNG(seed);
+    const positions = new Array<Position>();
+
+    for (let i = 0; i < count; i++) {
+        const p = new Set<B64Hash>();
+        const n = prng.nextInt(2, maxSize);
+        for (let j = 0; j < n; j++) {
+            p.add(entries[prng.nextInt(0, entries.length - 1)]);
+        }
+        positions.push(p);
+    }
+
+    return positions;
+}
+
 const minimalCover = (nodes: Set<B64Hash>, preds: MultiMap<B64Hash, B64Hash>) => {
 
     const maxCover = new Set<B64Hash>([...nodes]);

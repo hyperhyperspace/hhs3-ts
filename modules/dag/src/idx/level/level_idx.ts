@@ -373,6 +373,11 @@ async function projectIntoNextLevelFaster(index: LevelIndexStore<any>, nodes :Se
 }
 
 // this can only do minimal: false
+//
+// The walk goes forward, over successors, so it takes the entry with the lowest
+// topo index first: whatever can still queue an entry comes before it, so each
+// entry is taken once. Highest first, the order of the backward walks above,
+// would queue an entry again after it was taken, once per path that reaches it.
 async function projectForwardIntoNextLevelFaster(index: LevelIndexStore<any>, nodes :Set<B64Hash>, level: number, options: {maxTopoIdx?: number}): Promise<Map<B64Hash, EntryInfo>> {
     
     const start = performance.now();
@@ -385,7 +390,7 @@ async function projectForwardIntoNextLevelFaster(index: LevelIndexStore<any>, no
     for (const n of nodes) {
         const topoIndex = (await index.getEntryInfo(n)).topoIndex;
         if (options.maxTopoIdx === undefined || topoIndex <= options.maxTopoIdx) {
-            queue.enqueue(n, -topoIndex);
+            queue.enqueue(n, topoIndex);
             enqueued.add(n);
         }
     }
@@ -412,7 +417,7 @@ async function projectForwardIntoNextLevelFaster(index: LevelIndexStore<any>, no
                     const nextInfo = await index.getEntryInfo(nextSucc);
 
                     if (options.maxTopoIdx === undefined || nextInfo.topoIndex <= options.maxTopoIdx) {        
-                        queue.enqueue(nextSucc, -nextInfo.topoIndex);
+                        queue.enqueue(nextSucc, nextInfo.topoIndex);
                         enqueued.add(nextSucc);
                     }
                 }
