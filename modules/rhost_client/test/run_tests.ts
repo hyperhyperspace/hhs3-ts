@@ -2,9 +2,9 @@ import { testing } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 
 import {
-    LineDecoder, browserClientChannel, browserFilePath, browserHostsDatabase, browserKeysDatabase,
-    browserLockName, browserProjectionDatabase, browserReplicaDatabase, decodeRequest, decodeServerMessage,
-    encodeMessage, isBrowserChannelMessage, isHostStatus,
+    LineDecoder, MAX_PROTOCOL_LINE_BYTES, browserClientChannel, browserFilePath, browserHostsDatabase,
+    browserKeysDatabase, browserLockName, browserProjectionDatabase, browserReplicaDatabase, decodeRequest,
+    decodeServerMessage, encodeMessage, isBrowserChannelMessage, isHostStatus, peekMessageId,
     type HostStatus, type StoppedStatus,
 } from "../src/index.js";
 
@@ -52,18 +52,31 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             throwsWith(() => decodeRequest('[1]'), 'JSON object', 'an object is required');
             throwsWith(() => decodeRequest('nope'), 'not JSON', 'JSON is required');
             throwsWith(() => decodeRequest('{"id":1,"method":"unwatch"}'), 'unwatch needs', 'unwatch needs its watch');
+
+            const deep = '{"id":42,"method":"status","nest":' + '['.repeat(200_000) + '1' + ']'.repeat(200_000) + '}';
+            throwsWith(() => decodeRequest(deep), `${MAX_PROTOCOL_LINE_BYTES}`, 'oversized lines are rejected');
+
+            assertEquals(peekMessageId('not json at all but "id":7 here'), 7, 'peekMessageId without JSON.parse');
+            assertEquals(peekMessageId('{"id":99'), 99, 'peekMessageId on a truncated line');
+            assertEquals(peekMessageId('x'.repeat(MAX_PROTOCOL_LINE_BYTES + 1)), 0, 'peekMessageId on an oversized line');
         },
     },
     {
         name: '[RHOST_CLIENT02] the line decoder reassembles lines split across chunks',
         invoke: async () => {
             const decoder = new LineDecoder();
-            assertEquals(decoder.push('{"id":1,').length, 0, 'no line yet');
-            const lines = decoder.push('"method":"status"}\n{"id":2,"method":"watchStatus"}\n{"id"');
+            throwsWith(
+                () => decoder.push('{"id":1'.repeat(Math.ceil(MAX_PROTOCOL_LINE_BYTES / 6))),
+                `${MAX_PROTOCOL_LINE_BYTES}`,
+                'a line without a newline is capped',
+            );
+            const decoder2 = new LineDecoder();
+            assertEquals(decoder2.push('{"id":1,').length, 0, 'no line yet');
+            const lines = decoder2.push('"method":"status"}\n{"id":2,"method":"watchStatus"}\n{"id"');
             assertEquals(lines.length, 2, 'two complete lines');
             assertEquals(decodeRequest(lines[1]!).method, 'watchStatus', 'the second line');
-            assertEquals(decoder.push(':3,"method":"status"}\n').length, 1, 'the rest arrives later');
-            assertEquals(decoder.push('\n\n').length, 0, 'blank lines are skipped');
+            assertEquals(decoder2.push(':3,"method":"status"}\n').length, 1, 'the rest arrives later');
+            assertEquals(decoder2.push('\n\n').length, 0, 'blank lines are skipped');
 
             const stopped: StoppedStatus = { host: 'default', database: 'DB', catalog: 'editor', created: true, running: false };
             assertTrue(isHostStatus(status) && !isHostStatus(stopped), 'a full status and a stopped one are told apart');
