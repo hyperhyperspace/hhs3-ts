@@ -1,0 +1,15 @@
+const T = process.env.TREE;
+const { dag } = await import(`${T}/modules/dag/dist/index.js`);
+const { sha256 } = await import(`${T}/modules/crypto/dist/index.js`);
+const LF = Number(process.env.LF ?? 2), N = Number(process.env.N ?? 10), I = Number(process.env.I ?? 1), J = Number(process.env.J ?? N - 1);
+const idxStore = new dag.idx.level.mem.MemLevelIndexStore({ levelFactor: LF });
+const st = new dag.store.MemDagStorage(); const d = dag.create(st, dag.idx.level.createDagLevelIndex(st, idxStore), sha256);
+const e = []; for (let j = 0; j < N; j++) e.push(await d.append({ j }, {}, j === 0 ? new Set() : new Set([e[j - 1]])));
+const lv = (h) => { const l = idxStore.props.get(h).level; return l > 1e9 ? 'R' : l; };
+globalThis.__name = (h) => 'e' + e.indexOf(h) + '/L' + lv(h);
+console.log('levels:', e.map((h, i) => i + ':' + lv(h)).join(' '));
+for (const [lvl, mm] of idxStore.predLevels) if (lvl > 0) console.log(`level ${lvl} links (entry <- earlier):`, e.filter((h) => mm.get(h).size > 0).map((h) => e.indexOf(h) + '<-' + [...mm.get(h)].map((p) => e.indexOf(p)).join('+')).join('  '));
+globalThis.__trace = true;
+const c = await d.findMinimalCover(new Set([e[I], e[J]]));
+console.log('minimal cover of', I, 'and', J, '=', [...c].map((h) => e.indexOf(h)).join(','));
+for (const [lvl, mm] of idxStore.succLevels) console.log(`level ${lvl} successor links stored:`, e.filter((h) => mm.get(h).size > 0).length, 'entries have some');

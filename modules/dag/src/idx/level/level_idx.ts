@@ -509,8 +509,9 @@ type LevelForkPosition = {
     common: Position,
     forkA: Position,
     forkB: Position,
-    forkSiblings: Position // Nodes both in h(a) and in h(b) with
+    forkSiblings: Position,// Nodes both in h(a) and in h(b) with
                            // a predecessor in the "common" set
+                           // or in the "shared" set
 
                     // (or: nodes that are "siblings" of an element in
                    //               forkA or forkB)
@@ -520,6 +521,17 @@ type LevelForkPosition = {
             //        \     /
             //         \   /
             //           * common
+
+    shared: Position       // Nodes of a or b that are both in h(a)
+                           // and in h(b)
+
+    // The level below walks only through its own nodes. It may reach a node of
+    // this level from a alone (or from b alone), through a branch that has no
+    // node of this level in it: no fork shows here, so "common" does not name
+    // it. "shared" tells the level below that the node is in both histories,
+    // and "forkSiblings" gives it the node's successors that are too. Without
+    // them it would take the node, and the nodes it walks to from there, as
+    // being in one history only.
 }
 
 export async function findForkPositionUsingLevelIndex(index: LevelIndexStore<any>, a: Position, b: Position): Promise<ForkPosition> {
@@ -554,6 +566,7 @@ export async function findForkPositionAtLevel(index: LevelIndexStore<any>, level
     const forkA = new Set<B64Hash>();
     const forkB = new Set<B64Hash>();
     const forkSiblings = new Set<B64Hash>();
+    const shared = new Set<B64Hash>();
 
     const toCover = new Set<B64Hash>(); // Nodes in aUb, we need to make sure we cover them all.
 
@@ -567,8 +580,13 @@ export async function findForkPositionAtLevel(index: LevelIndexStore<any>, level
         toCover.add(n);
     }
 
-    const projA = await projectIntoNextLevel(index, a, level, {minimal: true});
-    const projB = await projectIntoNextLevel(index, b, level, {minimal: true});
+    // The projections are not reduced to a minimal cover: the next level must be
+    // asked about every node of a higher level that the walk below can reach from
+    // a or from b through nodes of this level, also when that node is in the
+    // history of another projected node. See "shared" in LevelForkPosition.
+
+    const projA = await projectIntoNextLevel(index, a, level, {minimal: false});
+    const projB = await projectIntoNextLevel(index, b, level, {minimal: false});
 
     let nextLevel = Number.MAX_SAFE_INTEGER;
 
@@ -615,7 +633,7 @@ export async function findForkPositionAtLevel(index: LevelIndexStore<any>, level
         }
 
         
-        for (const n of chain(nextLevelFP.common, nextLevelFP.commonFrontier)) {
+        for (const n of chain(nextLevelFP.common, nextLevelFP.commonFrontier, nextLevelFP.shared)) {
             const idxInfo = await index.getEntryInfo(n);
             toEnqueue.push([n, -idxInfo.topoIndex]);
         }
@@ -669,6 +687,15 @@ export async function findForkPositionAtLevel(index: LevelIndexStore<any>, level
 
             for (const succInB of succsInB.get(n)) {
                 forkB.add(succInB);
+                hasForkSib = true;
+            }
+
+            // A node of a or b that is in both histories: the level below asked
+            // about it. Report it, and its successors that are in both histories,
+            // as for a common node.
+
+            if (nIsInA || nIsInB) {
+                shared.add(n);
                 hasForkSib = true;
             }
 
@@ -737,7 +764,7 @@ export async function findForkPositionAtLevel(index: LevelIndexStore<any>, level
 
     const end = performance.now();
 
-    return { level, commonFrontier, common, forkA, forkB, forkSiblings };
+    return { level, commonFrontier, common, forkA, forkB, forkSiblings, shared };
 
 }
 

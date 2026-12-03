@@ -355,6 +355,104 @@ export function pickPositions(entries: Array<B64Hash>, seed: number, count: numb
     return positions;
 }
 
+// A main chain with short side branches. Now and then one to three entries are
+// written after an entry of the main chain that is up to `reach` entries old,
+// and a share of these branches (`mergeRate`, a half by default) is merged back
+// by the next entry of the chain. The result has many short branches that hang
+// from old entries: some are in the history of what follows, some are not.
+// Every entry is appended to each of the given DAGs. Returns the entries in the
+// order written.
+//
+// A merged branch is a shortcut to the first entry, so with merges the entries
+// of the chain stay closer to it. With a `mergeRate` of 0, the n-th entry of the
+// chain is n steps away from the first one.
+export async function createSideBranchDag(dags: Array<Dag>, seed: number, size: number, options?: { reach?: number, mergeRate?: number }): Promise<Array<B64Hash>> {
+
+    const prng = new PRNG(seed);
+
+    const reach = options?.reach ?? 200;
+    const mergeRate = options?.mergeRate ?? 0.5;
+
+    const entries = new Array<B64Hash>();
+    const main = new Array<B64Hash>();
+
+    // The ends of the side branches that the next entry of the chain merges.
+    let toMerge = new Array<B64Hash>();
+
+    const append = async (after: Set<B64Hash>) => {
+
+        const id = entries.length + ":" + seed;
+
+        let n: B64Hash | undefined = undefined;
+        for (const d of dags) {
+            n = await d.append({id: id}, {}, after);
+        }
+
+        if (n === undefined) {
+            throw new Error("createSideBranchDag needs at least one DAG");
+        }
+
+        entries.push(n);
+
+        return n;
+    };
+
+    main.push(await append(new Set<B64Hash>()));
+    main.push(await append(new Set<B64Hash>([main[0]])));
+
+    while (entries.length < size) {
+
+        if (prng.next() < 0.2) {
+
+            // A side branch never starts at the last entry of the chain, so
+            // its end and that last entry are not in each other's history.
+            let end = main[Math.max(0, main.length - 2 - prng.nextInt(0, reach))];
+
+            const length = prng.nextInt(1, 3);
+            for (let j = 0; j < length && entries.length < size; j++) {
+                end = await append(new Set<B64Hash>([end]));
+            }
+
+            if (prng.next() < mergeRate) {
+                toMerge.push(end);
+            }
+        } else {
+            main.push(await append(new Set<B64Hash>([main[main.length - 1], ...toMerge])));
+            toMerge = [];
+        }
+    }
+
+    return entries;
+}
+
+// Pairs of positions of 1 to maxSize entries each. The entries of a pair are
+// all picked within `span` entries, in the order written, of one entry. One
+// can be in another's history, also within a position.
+export function pickPositionPairs(entries: Array<B64Hash>, seed: number, count: number, span: number, maxSize: number = 3): Array<[Position, Position]> {
+
+    const prng = new PRNG(seed);
+    const pairs = new Array<[Position, Position]>();
+
+    for (let i = 0; i < count; i++) {
+
+        const base = prng.nextInt(0, entries.length - 1);
+
+        const pick = () => {
+            const p = new Set<B64Hash>();
+            const n = prng.nextInt(1, maxSize);
+            for (let j = 0; j < n; j++) {
+                const k = base + prng.nextInt(-span, span);
+                p.add(entries[Math.min(entries.length - 1, Math.max(0, k))]);
+            }
+            return p;
+        };
+
+        pairs.push([pick(), pick()]);
+    }
+
+    return pairs;
+}
+
 const minimalCover = (nodes: Set<B64Hash>, preds: MultiMap<B64Hash, B64Hash>) => {
 
     const maxCover = new Set<B64Hash>([...nodes]);

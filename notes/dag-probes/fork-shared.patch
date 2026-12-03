@@ -1,0 +1,71 @@
+--- a/modules/dag/src/idx/level/level_idx.ts
++++ b/modules/dag/src/idx/level/level_idx.ts
+@@ -509,8 +509,10 @@
+     common: Position,
+     forkA: Position,
+     forkB: Position,
+-    forkSiblings: Position // Nodes both in h(a) and in h(b) with
++    forkSiblings: Position,// Nodes both in h(a) and in h(b) with
+                            // a predecessor in the "common" set
++                           // or in the "shared" set
++    shared: Position       // Nodes of a or b that are in h(a) and in h(b)
+ 
+                     // (or: nodes that are "siblings" of an element in
+                    //               forkA or forkB)
+@@ -554,6 +556,7 @@
+     const forkA = new Set<B64Hash>();
+     const forkB = new Set<B64Hash>();
+     const forkSiblings = new Set<B64Hash>();
++    const shared = new Set<B64Hash>();
+ 
+     const toCover = new Set<B64Hash>(); // Nodes in aUb, we need to make sure we cover them all.
+ 
+@@ -567,9 +570,14 @@
+         toCover.add(n);
+     }
+ 
+-    const projA = await projectIntoNextLevel(index, a, level, {minimal: true});
+-    const projB = await projectIntoNextLevel(index, b, level, {minimal: true});
++    // Probe switch, to turn each half of the change off: globalThis.__proto = { full, shared }
++    const PROTO = (globalThis as any).__proto ?? { full: true, shared: true };
+ 
++    // Project in full: the level above must be asked about every higher-level entry the walk
++    // below can run into from a or b, also those in the history of another projected entry.
++    const projA = await projectIntoNextLevel(index, a, level, {minimal: !PROTO.full});
++    const projB = await projectIntoNextLevel(index, b, level, {minimal: !PROTO.full});
++
+     let nextLevel = Number.MAX_SAFE_INTEGER;
+ 
+     for (const info of chain(projA.values(), projB.values())) {
+@@ -615,7 +623,7 @@
+         }
+ 
+         
+-        for (const n of chain(nextLevelFP.common, nextLevelFP.commonFrontier)) {
++        for (const n of chain(nextLevelFP.common, nextLevelFP.commonFrontier, nextLevelFP.shared)) {
+             const idxInfo = await index.getEntryInfo(n);
+             toEnqueue.push([n, -idxInfo.topoIndex]);
+         }
+@@ -669,6 +677,13 @@
+ 
+             for (const succInB of succsInB.get(n)) {
+                 forkB.add(succInB);
++                hasForkSib = true;
++            }
++
++            // n was asked about by the level below (it is in a or b) and is in both histories:
++            // report it, and its successors that are in both histories, as for a common node.
++            if (PROTO.shared && (nIsInA || nIsInB)) {
++                shared.add(n);
+                 hasForkSib = true;
+             }
+ 
+@@ -737,7 +752,7 @@
+ 
+     const end = performance.now();
+ 
+-    return { level, commonFrontier, common, forkA, forkB, forkSiblings };
++    return { level, commonFrontier, common, forkA, forkB, forkSiblings, shared };
+ 
+ }
+ 

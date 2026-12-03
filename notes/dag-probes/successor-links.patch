@@ -1,0 +1,10 @@
+--- a/modules/dag/src/idx/level/level_idx.ts	2026-12-02 22:38:53
++++ b/modules/dag/src/idx/level/level_idx.ts	2026-12-02 22:38:53
+@@ -61,6 +61,7 @@
+ 
+             for (const predInNextLevel of projection.keys()) {
+                 await index.addPred(i+1, n, predInNextLevel, ...tx);
++                await index.addSucc(i+1, predInNextLevel, n, ...tx);
+             }
+ 
+             const forwardProjection = await projectForwardIntoNextLevel(index, await index.getSuccs(i, n, ...tx), i, {minimal: false});

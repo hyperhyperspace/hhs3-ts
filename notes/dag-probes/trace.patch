@@ -1,0 +1,76 @@
+--- a/modules/dag/src/idx/level/level_idx.ts	2026-12-02 22:38:53
++++ b/modules/dag/src/idx/level/level_idx.ts	2026-12-02 22:38:53
+@@ -111,7 +111,8 @@
+ 
+ 
+ 
+-    //console.log('reachability at level', level, 'from', [...start].map(label), 'to', [...target].map(label));
++    const T = (globalThis as any).__name ?? label; const tr = (...a: any[]) => { if ((globalThis as any).__trace === true) console.log('  '.repeat(level) + a.join(' ')); };
++    tr('reachability at level', level, 'from', [...start].map(T), 'to', [...target].map(T));
+ 
+     let minTopoIdx = Number.MAX_SAFE_INTEGER;
+ 
+@@ -142,6 +143,7 @@
+     //console.log('project forward into next level from ', level, 'took', (endTime - startTime).toFixed(2), 'ms');
+     
+ 
++    tr('minTopo', minTopoIdx, 'maxTopo', maxTopoIdx, '| start projected up:', [...projectStart.keys()].map(T), '| target projected forward:', [...projectTarget.keys()].map(T));
+     const properProjectTarget = new Set<B64Hash>(projectTarget.keys());
+     for (const n of projectStart.keys()) {
+         properProjectTarget.delete(n);
+@@ -172,7 +174,7 @@
+     }
+ 
+ 
+-    //startTime = performance.now();
++    tr('minLevel', minLevel === Number.MAX_SAFE_INTEGER ? 'none' : minLevel, '| proper targets above:', [...properProjectTarget].map(T), '| reachable at next level:', [...reachabilityAtNext].map(T));
+     const queue = new PriorityQueue<B64Hash>();
+     const enqueued = new Set<B64Hash>();
+ 
+@@ -223,7 +225,7 @@
+         }
+     }
+ 
+-    //console.log('reachable at l=', level, 'from', [...start].map(label), 'to', [...target].map(label), 'is', [...reachable].map(label));
++    tr('=> reachable at level', level, ':', [...reachable].map(T));
+     //endTime = performance.now();
+     //console.log('reachability at level', level, 'took', (endTime - startTime).toFixed(2), 'ms');
+     return reachable;
+@@ -580,6 +582,8 @@
+ 
+     const nextLevelA = new Set<B64Hash>(projA.keys());
+     const nextLevelB = new Set<B64Hash>(projB.keys());
++    const FT = (globalThis as any).__name ?? label; const ft = (...x: any[]) => { if ((globalThis as any).__trace === true) console.log('  '.repeat(level) + x.join(' ')); };
++    ft('fork at level', level, 'of', [...a].map(FT), 'and', [...b].map(FT), '| A projected up:', [...nextLevelA].map(FT), '| B projected up:', [...nextLevelB].map(FT));
+     if (nextLevel < Number.MAX_SAFE_INTEGER) {
+ 
+         const nextLevelFP = await findForkPositionAtLevel(index, level+1, nextLevelA, nextLevelB);
+@@ -645,6 +649,7 @@
+         const nReachFromAB = reachFromAB.has(n);
+ 
+         const preds = await index.getPreds(level, n);
++        ft('take', FT(n), '| in A:', nIsInA, 'in B:', nIsInB, '| reached from A only:', nReachFromA, 'from B only:', nReachFromB, 'known in both:', nReachFromAB);
+ 
+         if ((nReachFromAClosure && nReachFromBClosure) || nReachFromAB) {
+ 
+@@ -716,9 +721,9 @@
+                 if (toCover.has(n) || predInfo.level <= level || predInfo.level === Number.MAX_SAFE_INTEGER) {
+                     queue.enqueue(pred, -(predInfo.topoIndex));
+                     enqueued.add(pred);
+-                }/* else {
+-                    console.log('skipping ', label(pred), 'of level', predInfo.level);
+-                }*/
++                } else {
++                    ft('  not queued:', FT(pred), '(level', predInfo.level, 'is left to the level above)');
++                }
+ 
+             }
+         }
+@@ -737,6 +742,7 @@
+ 
+     const end = performance.now();
+ 
++    ft('=> level', level, 'commonFrontier', [...commonFrontier].map(FT), 'common', [...common].map(FT), 'forkA', [...forkA].map(FT), 'forkB', [...forkB].map(FT), 'forkSiblings', [...forkSiblings].map(FT));
+     return { level, commonFrontier, common, forkA, forkB, forkSiblings };
+ 
+ }
