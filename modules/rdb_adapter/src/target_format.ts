@@ -13,6 +13,12 @@
 // a table-meta field, the capture triggers, a store or table, an index, a
 // column of the op-event log, the writer record. 0 is a target that recorded
 // no format, as every target made before this number existed.
+// A new format can't move the outbox (SQLite's rdb_outbox table, IndexedDB's
+// outbox store, one row per change) or where the format is recorded: inspect
+// reads both on a target of any format. A missing outbox counts as empty, so a
+// moved one would let a rebuild drop an old target's changes. A missing format
+// counts as 0, so a moved one would make older code take a newer target for an
+// old one and rebuild it.
 export const TARGET_FORMAT = 1;
 
 // What a target's storage says about itself, read without opening it as a

@@ -91,6 +91,8 @@ Whoever opens such a target checks it first, without opening it as a target. `Sq
 - an older one with an empty outbox: rebuild it. A projection can be made again from the replica, except for its outbox, so nothing is lost;
 - an older one whose outbox holds changes not yet ingested, or one made by newer code: throw `OutdatedProjectionError`, which carries both formats and the count. With `force`, rebuild it anyway and drop them.
 
+So a new format can change anything except the outbox (SQLite's `rdb_outbox` table, IndexedDB's `outbox` store, one row per change) and where the format is recorded, since the check reads both on a target of any format. A missing outbox counts as empty, so moving it would let a rebuild drop an old target's changes. A missing format counts as 0, so moving it would make older code take a newer target for an old one and rebuild it.
+
 Rebuilding is the caller's: delete the storage and project anew. [rhost](../rhost#projection-format) does it when a host starts.
 
 ## NULL values
