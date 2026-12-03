@@ -10,7 +10,9 @@
     "test:gen": "npm run test medium --workspace=modules/dag && npm run test large --workspace=modules/dag && npm run test:parity --workspace=modules/std_types && npm run test:parity --workspace=modules/rdb && npm run test:parity:full --workspace=modules/rdb_adapter && npm run test:projection:full --workspace=modules/rdb_adapter_test && npm run test:projection:full --workspace=modules/rdb_adapter_sqlite && npm run test:projection:full --workspace=modules/rdb_adapter_idb",
     "test:live": "npm run test:live --workspace=modules/mesh_tracker_client && npm run test:live --workspace=modules/mesh_rtc_node && npm run test:stun --workspace=modules/mesh_rtc_node",
     "clean": "rm -rf dist && npm run clean --workspaces --if-present",
-    "clean:all": "npm run clean && rm -rf node_modules modules/*/node_modules"
+    "clean:all": "npm run clean && rm -rf node_modules modules/*/node_modules",
+    "release": "node release/release.mjs",
+    "registry": "npx --yes verdaccio@6 --config release/verdaccio.yaml"
   },
   "allowScripts": {
     "better-sqlite3": false,

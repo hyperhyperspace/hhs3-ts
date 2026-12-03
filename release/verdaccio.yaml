@@ -1,0 +1,35 @@
+# The local registry that prereleases go to (plans/publish-tools-npm.md).
+# Run it from the repository root with `npm run registry`, which serves
+# http://localhost:4873, then `npm adduser --registry http://localhost:4873` once.
+#
+# @hhs3 packages come only from what was published here, never from npmjs, so an
+# install from this registry tests the prerelease and nothing else. Every other
+# package is fetched from npmjs. Storage and users live in release/.registry/,
+# which git ignores.
+
+storage: ./.registry/storage
+
+auth:
+  htpasswd:
+    file: ./.registry/htpasswd
+
+uplinks:
+  npmjs:
+    url: https://registry.npmjs.org/
+
+packages:
+  '@hhs3/*':
+    access: $all
+    publish: $authenticated
+    unpublish: $authenticated
+  '**':
+    access: $all
+    publish: $authenticated
+    proxy: npmjs
+
+listen: localhost:4873
+
+log:
+  type: stdout
+  format: pretty
+  level: warn

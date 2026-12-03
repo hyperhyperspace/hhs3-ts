@@ -1,6 +1,6 @@
 # Publishing the rdb tools to npm
 
-- **Status:** in progress 2026-12-03, in the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`, one step at a time; every decision settled. Steps 1 to 4 are done (see *As done*). better-sqlite3 13, which had to land first, landed in `db1cab2`.
+- **Status:** in progress 2026-12-03, in the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`, one step at a time; every decision settled. Steps 1 to 5 are done (see *As done*). better-sqlite3 13, which had to land first, landed in `db1cab2`.
 - **Written:** 2026-12-02 in the sibling checkout `../hhs3-ts-bettersqlite3-13`, against `65c11ed`. Revised 2026-12-03 and finalized the same day against `e4be982`, where every check below was run again; line numbers are from `e4be982`, and still hold on `247b1a9`, where step 1 was redone.
 - **Modules:** every module (the move to the `@hhs3` scope); the package.json of every published module; mesh_tracker_client, mesh_tracker, rdb_react, rhost_browser, mesh_ws and rhost_client_node (dependencies declared wrong); dag_test, rdb_adapter_test and rdb_adapter_test_gen (marked private); rdb_tools's README and the root README; a new `release/` folder with the release script and a local registry's configuration. Outside the repo: the dev workspace projects mb-user, rhost-ui, mb-chat and memoblocks, after this work lands in main, and the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`.
 
@@ -106,7 +106,7 @@ They need Node.js 22.14.0 or later (23.6.0 or later on Node 23), the floor the b
 
 Once:
 - The release checkout: `git clone https://github.com/hyperhyperspace/hhs3-ts /Users/santi/Hyper-release/hhs3-ts-release` (done).
-- The local registry: `npx verdaccio --config release/verdaccio.yaml`, left running, and `npm adduser --registry http://localhost:4873` once.
+- The local registry: `npm run registry` (Verdaccio 6, through npx, with `release/verdaccio.yaml`), left running, and `npm adduser --registry http://localhost:4873` once.
 - For npmjs: `npm login`, on the account that owns `@hhs3`.
 
 Each prerelease, in the release checkout:
@@ -123,8 +123,11 @@ The release, in the release checkout, on the commit of the prerelease that passe
 
 ```
 npm ci
+npm run release -- 0.1.0 --dry-run    # every check, and asks npmjs which packages it has
 npm run release -- 0.1.0              # to npmjs; tags v0.1.0 and pushes the tag
 ```
+
+The release-only parts of the script (publishing to `latest`, promote, pushing the tag) run for the first time in the real release: the script refuses to send a release anywhere but npmjs, and Verdaccio sets `latest` on a package's first publish anyway.
 
 A later release first gets its version in a commit, made in the dev checkout and pushed: `npm run release -- set-version 0.2.0` gives every workspace module version 0.2.0 and every internal dependency range `^0.2.0`, private modules included, and regenerates `package-lock.json` as the dev workspace's `lock:sync` does. The dev workspace projects' ranges move by hand at the same time; a range that no longer matches the workspace's version would make npm fetch the package from the registry instead of linking it. Then prereleases `0.2.0-pre1`, … and the release, as above.
 
@@ -153,7 +156,7 @@ A later release first gets its version in a commit, made in the dev checkout and
    - mesh_ws: move `@types/ws` from `devDependencies` to `dependencies`.
    - rhost_client_node: add `@types/better-sqlite3` (`^7.6.0`, as dag_sqlite and rdb_adapter_sqlite have it) to `dependencies`.
 4. **The test helpers**: `"private": true` on dag_test, rdb_adapter_test and rdb_adapter_test_gen. Other modules keep them as devDependencies, which a published package's users never install.
-5. **The release script**, `release/release.mjs`, run as `npm run release -- …` from the root, with `--dry-run` (everything up to publishing, nothing published or tagged), `--registry <url>` and `--otp <code>`:
+5. **The release script**, `release/release.mjs`, run as `npm run release -- …` from the root (the root `package.json` gains the `release` and `registry` scripts), with `--dry-run` (everything up to publishing, nothing published or tagged; it still asks the registry which packages it has), `--registry <url>` and `--otp <code>`:
 
    ```
    release <version>
@@ -165,9 +168,11 @@ A later release first gets its version in a commit, made in the dev checkout and
                tag v<version> is absent or on HEAD
                git status prints nothing
                every workspace module declares version <base>
+               not a dry run: npm whoami on the registry succeeds
      build     npm run build; npm test
      imports   every bare import in each published package's dist is a Node builtin,
                  the package itself, or one of its dependencies or peerDependencies;
+                 no published package depends on a private one;
                  in a .d.ts, an imported dependency that ships no declarations also needs
                  its @types package among the dependencies (not a peerDependency: the app
                  installs a peer, and its types)
@@ -179,11 +184,12 @@ A later release first gets its version in a commit, made in the dev checkout and
      tag       prerelease: git tag v<version>                          (never pushed)
                release:    git tag -a v<version> -m "Release <version>"
      publish   in dependency order, each package the registry does not have at <version>:
-                 prerelease:             npm publish <tarball> --registry <url> --tag next
-                 first release (0.1.0):  npm publish <tarball> --access public
-                 later releases:         npm publish <tarball> --access public --tag next
-     promote   later releases, once every package is published:
-                 npm dist-tag add <pkg>@<version> latest
+                 prerelease:                         npm publish <tarball> --tag next
+                 release, no latest on the registry: npm publish <tarball> --tag latest
+                 release, any other package:         npm publish <tarball> --tag next
+               (always with --registry and --access public, and --otp when given)
+     promote   release only, once every package is published: each package whose latest is
+                 not <version>: npm dist-tag add <pkg>@<version> latest
      push      release only: git push origin v<version>
      clean     restore the package.json files the version step changed, remove the LICENSE copies
                and the tarballs; also when a step fails
@@ -197,10 +203,11 @@ A later release first gets its version in a commit, made in the dev checkout and
    - The tarball check runs on every run, prereleases included: it is what keeps a file like the tracker identity off npm if a `files` field is lost or widened.
    - The tarballs of a release are built again from its commit; they differ from the last prerelease's only in their package.json files' versions and ranges.
    - A registry refuses to publish a version twice, so the script skips packages already published at that version. After a failure midway it is run again and publishes the rest; the tag it made is on HEAD, which the checks allow.
-   - Later releases publish under `next` first, so `latest` stays on the previous complete set until every package is up. The first release has no previous set, so it publishes straight to `latest`.
+   - A package that has no `latest` on the registry yet, every package in 0.1.0 and a module added later, publishes straight to `latest`. Any other package publishes under `next` first, so `latest` stays on the previous complete set until every package is up, and promote then moves it. Promote looks at each package's `latest`, so a run after a failure in promote finishes it.
    - Prereleases publish under `next` because npm requires a dist-tag for them. A prerelease's internal ranges are `^0.1.0-preN`, which a later prerelease of 0.1.0 also matches, so an install of an older prerelease can take newer dependencies; the rehearsal installs the newest.
    - The dependency order comes from the packages' `dependencies`, the same order the root `build` script follows.
-   - `release/verdaccio.yaml` keeps the local registry's storage outside both checkouts, serves `@hhs3/*` only from what was published to it, and fetches every other package from npmjs. So an install from it can never take an `@hhs3` package from npmjs.
+   - `release/verdaccio.yaml` keeps the local registry's storage and users in `release/.registry/`, which git ignores, serves `@hhs3/*` only from what was published to it, and fetches every other package from npmjs. So an install from it can never take an `@hhs3` package from npmjs.
+   - After Ctrl-C the run stops at the npm or git command it interrupts, or at the next one, and the cleanup still runs.
 6. **Docs:**
    - rdb_tools's README gets an *Install* section: the three commands above, the Node floor, and for an app's repository the `allowScripts` entry, linking the root README's paragraph on lockfile installs (*Building*). It loses "not published to npm", and keeps *Build* for working from source.
    - The root README names the install command beside its build instructions, and gets a short *Releasing* section: the release checkout, the commands of *How a release runs*, and the rule that a release comes from a prereleased commit.
@@ -242,6 +249,15 @@ Each step is made in the release checkout and reported before the next one.
 - **Step 2, package metadata**, 2026-12-03: the 44 published package.json files gain `files`, `homepage`, `repository` and `publishConfig`, 12 lines each. `files` goes after `types`, and the other three after `license`. They are inserted as text, because dag, file_watch, json, rdb_adapter and util write their `exports` entries on one line, which rewriting the files as JSON would expand. The four private packages are untouched. The lockfile does not change, and `npm ci` installs as before. `npm pack --dry-run` of each of the 44 lists only files under `dist/`, `package.json` and the README: 993 entries and 4.7 MB unpacked in all; rdb's goes from 303 files and 3.1 MB to 166 files and 995 kB. Every `main` and every rdb_tools bin is in its tarball. A packed rdb_tools carries the four fields in its package.json. rdb_repl, rdb_runtime and util have no README (step 6). The LICENSE copy belongs to the release script (step 5). The new fields don't touch what builds or runs, so the test suite was not run again.
 - **Step 3, dependency fixes**, 2026-12-03: the six changes as listed, in mesh_tracker_client, mesh_tracker, rdb_react (which gains a `dependencies` field, before its `peerDependencies`), rhost_browser, mesh_ws and rhost_client_node. Dependency lists stay sorted. The lockfile changes only by the same moves, plus a `"dev": true` dropped from a type package that is now a runtime dependency; it still says `hhs3-ts`. A scan of the 908 built `.js` and `.d.ts` files of the 44 packages, parsing them with TypeScript's `preProcessFile` and applying the rule of step 5's import check, finds all six cases against the manifests from before this step and none after it, apart from `react` in rdb_react, a peerDependency (see *What happens today*). `npm ci` and `npm run build` pass, and the tests of the six packages pass (66 tests).
 - **Step 4, the test helpers**, 2026-12-03: dag_test, rdb_adapter_test and rdb_adapter_test_gen are marked `"private": true`, after `description`, where rdb_repl_web has it. The packages that use them list them only as devDependencies, except rdb_adapter_test, itself private, which depends on rdb_adapter_test_gen. Now exactly the 44 packages to publish are the ones not marked private, so the release script can tell them by that field alone. npm refuses to publish a private package, and skips one when it publishes a whole workspace. The lockfile does not change, and `npm ci` installs as before.
+- **Step 5, the release script**, 2026-12-03: `release/release.mjs`, `release/verdaccio.yaml`, `/release/.registry/` in `.gitignore`, and the `release` and `registry` scripts in the root `package.json`. Tested in a throwaway clone of the release checkout with these files committed there (the script refuses a checkout with changes), with a scratch `origin`, against a throwaway Verdaccio (6.11.4) with its own user, under a separate npm config:
+  - Each refusal: a prerelease without `--registry` or to npmjs, a release with `--registry`, a version other than the declared one (which names `set-version`), a malformed version, a missing or unknown option, `set-version` with a suffix or the current version, an untracked file, a release not on `origin/main`, a release without a prerelease tag on HEAD, a tag on another commit.
+  - A real prerelease, `0.1.0-pre1`: 2,601 tests, 908 files checked, 48 manifests rewritten, 44 tarballs checked, the tag made, and the 44 packages published under `next` in dependency order. Afterwards the clone was clean, its manifests back at 0.1.0, with no LICENSE copies and no tarball folder left. The published ranges are `^0.1.0-pre1`.
+  - A global install of `@hhs3/rdb_tools@0.1.0-pre1` from it into a scratch prefix outside both checkouts: 18 s, no install-script warning, no build of better-sqlite3, the four commands on the PATH; `rdb --help` and `rkeys list` (on a scratch keystore) run; its 31 `@hhs3` dependencies are at 0.1.0-pre1.
+  - The registry's answers the script relies on: a version it doesn't have is a 404, as is a package it doesn't have; one it has prints its version.
+  - A release dry run on the prereleased commit passes the checks.
+  - Ctrl-C. Node runs a signal handler only when its event loop gets a turn, and the script was synchronous, so a Ctrl-C during the script's own work was lost and the run went on (shown with a probe). Each step, publish and promote now gives the loop a turn, and a command that Ctrl-C ended stops the run as "interrupted". Ctrl-C to the whole process group during the build, and to the script alone, each stop the run with "release: interrupted", and the clone is clean.
+  - A dry run of `0.1.0-pre1` again, with the tag moved onto the new commit: the registry already has 44 of them, it would publish none, and the clone is clean.
+  - `set-version 0.2.0` in a second throwaway clone: 48 version lines and 289 internal ranges change and nothing else; the regenerated lockfile is the old one with 0.1.0 replaced by 0.2.0, and still says `hhs3-ts`.
 
 ## Not in this plan
 
