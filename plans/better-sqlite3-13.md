@@ -1,6 +1,6 @@
 # better-sqlite3 13
 
-- **Status:** implemented 2026-12-02, in the working tree (not committed). See *As implemented* for what differs from the plan below. A trial of most of it sits uncommitted in the sibling checkout `../hhs3-ts-bettersqlite3-13`, at `65c11ed`. This plan replaces the draft of the same name there and corrects it in four places (see *What the trial draft got wrong*).
+- **Status:** implemented 2026-12-02, committed in `db1cab2`. See *As implemented* for what differs from the plan below. A trial of most of it sits uncommitted in the sibling checkout `../hhs3-ts-bettersqlite3-13`, at `65c11ed`. This plan replaces the draft of the same name there and corrects it in four places (see *What the trial draft got wrong*).
 - **Written:** 2026-12-02, against `8dacb97`. Implemented on `4a1a353`.
 - **Modules:** util (a bounded map); dag_sqlite, rdb_adapter_sqlite, rhost_node, rhost_client_node and rdb_tools (dependency, Node floor, statement reuse); dag_sql (test dependency); the root `package.json`, `package-lock.json` and `README.md`. Outside the repo: the dev workspace's `package.json` and mb-chat's.
 
@@ -167,7 +167,7 @@ Revert the commit and the two files outside the repo, and run `npm install` in `
 
 ## As implemented
 
-Done on 2026-12-02 on `4a1a353`, uncommitted. What differs from the plan above:
+Done on 2026-12-02 on `4a1a353`, and committed in `db1cab2`. What differs from the plan above:
 
 - **One bounded map for both places.** Asked whether to keep the trial's `StatementCache` or to put a generic bounded map in util and use it in dag_sqlite and in `SqliteTarget`, with the second recommended, the user answered "go ahead now" without choosing. The second was built. `LruMap<K, V>` in util keeps its `limit` most recently used entries (`get`, `set`, `has`, `size`). dag_sqlite's connection and `SqliteTarget` each hold an `LruMap<string, Statement>` of 1,024 and a `prepared(sql)` of five lines over it. There is no `statement_cache.ts`. util moves from a test dependency to a dependency of dag_sqlite and rdb_adapter_sqlite. dag_sqlite does not need the limit, since its texts are constants, but it has the same mechanism.
 - **`allowScripts: false` needs npm 11.16.** On 11.13.0, 11.14.1 and 11.15.0 a lockfile install runs `node-gyp rebuild` whatever the entry says. The root README says so: the entry from npm 11.16 on, and for an older npm Python and `make`, or `--ignore-scripts`. The README names npm 11.13.0 as supported, which holds on a machine that has Python and `make`.
