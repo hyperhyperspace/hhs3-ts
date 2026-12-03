@@ -13,11 +13,33 @@ This module offers four command-line tools:
 
 **rkeys**: manage the keys in a keystore without a workspace: list and create them, and move them between keystores.
 
-## Build
+## Install
 
 The tools need Node.js 22.14.0 or later (23.6.0 or later on Node 23), the first releases with Node-API 10, which better-sqlite3 13 is built for. On an older Node each tool exits with a message saying so.
 
-From the monorepo root:
+```
+npm install -g @hhs3/rdb_tools          # rdb, rpack, rhost and rkeys on the PATH
+npx -p @hhs3/rdb_tools rdb my.db        # one run, without installing
+```
+
+An application's repository can have the tools as a development dependency instead, which pins their version for everyone working on it:
+
+```
+npm install --save-dev @hhs3/rdb_tools
+npx rpack build
+```
+
+Such a repository also needs this entry in its `package.json`:
+
+```json
+"allowScripts": { "better-sqlite3": false }
+```
+
+Without it, an install from the lockfile (`npm ci`) runs a build step for better-sqlite3 that compiles nothing but fails on a machine without Python and `make`. The entry takes effect from npm 11.16 on. The monorepo's [Building](../../README.md#building) section explains the step, and what to do on an older npm.
+
+## Build
+
+To work on the tools from source, at the root of a checkout of the [monorepo](../..):
 
 ```
 npm install
@@ -29,7 +51,7 @@ This compiles `src/` and the bins in `bin/` to `dist/` and links the `rdb`, `rpa
 
 ## Run
 
-`rdb` takes a workspace file (a SQLite DB, created if missing) as its first argument. Run it from anywhere in the repo after install + build:
+`rdb` takes a workspace file (a SQLite DB, created if missing) as its first argument:
 
 ```
 # interactive REPL
@@ -55,8 +77,6 @@ rdb my.db --json
 # sign with another keystore file (an app's own, a staging app's stand-ins)
 rdb my.db --keystore work/1.1.0/stage/keys.json
 ```
-
-This is a local workspace bin, not published to npm. Plain `npx rdb` outside the monorepo will not work until we release this package.
 
 Scripts are C-SQL statements separated by `;`, `--` line comments, and `\` meta-commands, one per line. `-c`, `-f`, and stdin scripts use script mode (ref-auto-update off, full hash width) and exit non-zero on error. By default, scripts fail when a locked key is needed; pass `-k` (or `--prompt-keys`, or set `RDB_PROMPT_KEYS=on`) to prompt for passphrases on the terminal instead.
 

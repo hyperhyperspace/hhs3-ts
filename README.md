@@ -94,6 +94,16 @@ This monorepo is organized into focused modules across four layers, plus design 
 
 - [hips](hips) Hyper Improvement Proposals: numbered design, implementation, and process changes, each argued for and recorded. [HIP-1](hips/0001-hips.md) is the process, [hips/README.md](hips/README.md) the index
 
+### Installing
+
+The `rdb`, `rpack`, `rhost` and `rkeys` CLI tools are on npm, and need Node.js 22.14.0 or later (see [rdb_tools](modules/rdb_tools#install) for the other ways to install them):
+
+```bash
+npm install -g @hhs3/rdb_tools
+```
+
+Every module is published as a package named after its folder under the `@hhs3` scope, such as `@hhs3/rdb` or `@hhs3/rdb_react`, except the test helpers (`dag_test`, `rdb_adapter_test`, `rdb_adapter_test_gen`) and the browser REPL demo (`rdb_repl_web`).
+
 ### Building
 
 To install dependencies and build every workspace module:
@@ -135,3 +145,27 @@ This excludes the largest synthetic DAG cases that require significant time and 
 npm run test:gen   # large DAG suites + generative parity fuzzers for std_types, rdb, and rdb_adapter
 npm run test:live  # live tracker, WebRTC signaling, and STUN integration tests
 ```
+
+### Releasing
+
+The published modules are released together: they share one version, and a release publishes all of them. Releases are made by hand, from a clone of this repository kept only for releasing, so that a working checkout's untracked files and uncommitted changes can't reach a package. Keep that clone outside any folder with a `node_modules` of its own, which Node and TypeScript would search for packages the clone lacks, and install its dependencies with `npm ci` on npm 11.16 or later, so that the `allowScripts` entry takes effect.
+
+A version is first published as prereleases (`0.1.0-pre1`, `0.1.0-pre2`, …) to a registry on your own machine, and tried from there; the release script refuses to send a prerelease to npmjs. Start the local registry, Verdaccio, with `npm run registry` and leave it running; the first time, create a user on it with `npm adduser --registry http://localhost:4873`. Then, in the release clone:
+
+```bash
+git pull --ff-only
+npm ci
+npm run release -- 0.1.0-pre1 --registry http://localhost:4873
+```
+
+The release goes to npmjs, and only from a commit on GitHub's `main` that was prereleased, which the script tells by the prerelease's tag. Logged in to npmjs (`npm login`) with an account that can publish to `@hhs3`, on that commit:
+
+```bash
+npm ci
+npm run release -- 0.1.0 --dry-run   # every check, and lists the packages it would publish
+npm run release -- 0.1.0             # publishes, tags v0.1.0 and pushes the tag
+```
+
+Each run builds and tests the repository, checks that every published package declares the packages it imports, and checks that each tarball holds only `dist/`, `package.json`, the README and LICENSE. Then it tags the commit (a prerelease's tag stays in the clone) and publishes the packages in dependency order, skipping any the registry already has at that version, so a run that failed midway can be run again. `--otp <code>` passes a one-time password to `npm publish`.
+
+A new version is committed before its prereleases: `npm run release -- set-version 0.2.0` gives every module version 0.2.0 and every dependency between modules the range `^0.2.0`, and regenerates `package-lock.json`, for you to commit and push. A project that links these modules from its own npm workspace moves its ranges at the same time, or npm fetches the modules from the registry instead of linking them. The script is [release/release.mjs](release/release.mjs).

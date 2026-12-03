@@ -1,8 +1,8 @@
 # Publishing the rdb tools to npm
 
-- **Status:** in progress 2026-12-03, in the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`, one step at a time; every decision settled. Steps 1 to 5 are done (see *As done*). better-sqlite3 13, which had to land first, landed in `db1cab2`.
+- **Status:** in progress 2026-12-03, in the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`, one step at a time; every decision settled. Steps 1 to 6 are done (see *As done*); the rehearsal is next. better-sqlite3 13, which had to land first, landed in `db1cab2`.
 - **Written:** 2026-12-02 in the sibling checkout `../hhs3-ts-bettersqlite3-13`, against `65c11ed`. Revised 2026-12-03 and finalized the same day against `e4be982`, where every check below was run again; line numbers are from `e4be982`, and still hold on `247b1a9`, where step 1 was redone.
-- **Modules:** every module (the move to the `@hhs3` scope); the package.json of every published module; mesh_tracker_client, mesh_tracker, rdb_react, rhost_browser, mesh_ws and rhost_client_node (dependencies declared wrong); dag_test, rdb_adapter_test and rdb_adapter_test_gen (marked private); rdb_tools's README and the root README; a new `release/` folder with the release script and a local registry's configuration. Outside the repo: the dev workspace projects mb-user, rhost-ui, mb-chat and memoblocks, after this work lands in main, and the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`.
+- **Modules:** every module (the move to the `@hhs3` scope); the package.json of every published module; mesh_tracker_client, mesh_tracker, rdb_react, rhost_browser, mesh_ws and rhost_client_node (dependencies declared wrong); dag_test, rdb_adapter_test and rdb_adapter_test_gen (marked private); rdb_tools's README and the root README, and new READMEs for rdb_repl, rdb_runtime and util; a new `release/` folder with the release script and a local registry's configuration. Outside the repo: the dev workspace projects mb-user, rhost-ui, mb-chat and memoblocks, after this work lands in main, and the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`.
 
 ## Summary
 
@@ -258,6 +258,11 @@ Each step is made in the release checkout and reported before the next one.
   - Ctrl-C. Node runs a signal handler only when its event loop gets a turn, and the script was synchronous, so a Ctrl-C during the script's own work was lost and the run went on (shown with a probe). Each step, publish and promote now gives the loop a turn, and a command that Ctrl-C ended stops the run as "interrupted". Ctrl-C to the whole process group during the build, and to the script alone, each stop the run with "release: interrupted", and the clone is clean.
   - A dry run of `0.1.0-pre1` again, with the tag moved onto the new commit: the registry already has 44 of them, it would publish none, and the clone is clean.
   - `set-version 0.2.0` in a second throwaway clone: 48 version lines and 289 internal ranges change and nothing else; the regenerated lockfile is the old one with 0.1.0 replaced by 0.2.0, and still says `hhs3-ts`.
+- **Step 6, docs**, 2026-12-03, on `0971d72`: main had gained step 5's commit and six more, among them README rewrites and one sealed keystore for Node and the browser, which moves `@noble/hashes` from rhost_node and rhost_browser into rdb_runtime.
+  - rdb_tools's README gets *Install*, before *Build*: the Node floor, the global install and `npx`, the tools as a devDependency of an app's repository, and the `allowScripts` entry, linking the root README's *Building*. "Not published to npm" and "Run it from anywhere in the repo" go.
+  - The root README gets *Installing*, before *Building*: the global install, and which modules are published under which names. It also gets *Releasing*, after *Tests*: the release clone, the local registry, the prerelease and release commands, what each run checks, and `set-version`.
+  - rdb_repl, rdb_runtime and util get short READMEs, so every published package has one.
+  - `npm ci` and `npm run build` pass on the new commits. The import scan of the 910 built files finds only `react` in rdb_react, the peerDependency the release script exempts. The test suite was not run, since this step changes only docs and every release runs it.
 
 ## Not in this plan
 
