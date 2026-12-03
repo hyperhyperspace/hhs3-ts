@@ -210,7 +210,9 @@ export class BrowserPlatform implements HostPlatform {
         if (existing !== undefined) return existing;
         const call = this.doServe(app, host, options);
         this.serveCalls.set(host, call);
-        void call.finally(() => { if (this.serveCalls.get(host) === call) this.serveCalls.delete(host); });
+        // Not finally(): its promise would reject too, with nobody to catch it.
+        const forget = () => { if (this.serveCalls.get(host) === call) this.serveCalls.delete(host); };
+        call.then(forget, forget);
         return call;
     }
 

@@ -485,6 +485,17 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 assertEquals(await projectionState(), JSON.stringify({ state: 'outdated', format: 0, current: TARGET_FORMAT, pending: 1 }),
                     'the status shows the refused database');
 
+                // serve refuses it too, and leaves no rejection unhandled.
+                const unhandled: unknown[] = [];
+                const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+                process.on('unhandledRejection', onUnhandled);
+                let served: unknown;
+                try { await serve(app, 'default'); } catch (err) { served = err; }
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                process.off('unhandledRejection', onUnhandled);
+                assertTrue(served instanceof OutdatedProjectionError, `serve refuses it too, not ${String(served)}`);
+                assertEquals(unhandled.length, 0, 'and leaves no rejection unhandled');
+
                 await serve(app, 'default', { forceRebuild: true });
                 assertTrue(host.running, 'serve with forceRebuild starts the host');
                 assertEquals(JSON.stringify(await IdbTarget.inspect(name)), JSON.stringify({ format: TARGET_FORMAT, pending: 0 }),
