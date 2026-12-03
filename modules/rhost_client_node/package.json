@@ -32,6 +32,7 @@
     "@hhs3/rdb_adapter": "^0.1.0",
     "@hhs3/rdb_adapter_sqlite": "^0.1.0",
     "@hhs3/rhost_client": "^0.1.0",
+    "@types/better-sqlite3": "^7.6.0",
     "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {

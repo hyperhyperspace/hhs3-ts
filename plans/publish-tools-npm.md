@@ -1,6 +1,6 @@
 # Publishing the rdb tools to npm
 
-- **Status:** in progress 2026-12-03, in the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`, one step at a time; every decision settled. Steps 1 and 2 are done (see *As done*). better-sqlite3 13, which had to land first, landed in `db1cab2`.
+- **Status:** in progress 2026-12-03, in the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`, one step at a time; every decision settled. Steps 1 to 3 are done (see *As done*). better-sqlite3 13, which had to land first, landed in `db1cab2`.
 - **Written:** 2026-12-02 in the sibling checkout `../hhs3-ts-bettersqlite3-13`, against `65c11ed`. Revised 2026-12-03 and finalized the same day against `e4be982`, where every check below was run again; line numbers are from `e4be982`, and still hold on `247b1a9`, where step 1 was redone.
 - **Modules:** every module (the move to the `@hhs3` scope); the package.json of every published module; mesh_tracker_client, mesh_tracker, rdb_react, rhost_browser, mesh_ws and rhost_client_node (dependencies declared wrong); dag_test, rdb_adapter_test and rdb_adapter_test_gen (marked private); rdb_tools's README and the root README; a new `release/` folder with the release script and a local registry's configuration. Outside the repo: the dev workspace projects mb-user, rhost-ui, mb-chat and memoblocks, after this work lands in main, and the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`.
 
@@ -63,7 +63,7 @@ Checked 2026-12-03, with npm 11.16.0, unless it says otherwise:
 
   A scan of every built import of the 44 packages on `13b00ef`, skipping Node builtins and the packages' own names, found no other case, and the imports the four commits since then add are all declared. A text search for imports also matches import-like text in strings and comments (it found 9 such false hits in dag, mvt, rdb and rdb_lang), so the release script's check parses the files instead.
 
-  rdb_react's declarations import `react`, whose types are in `@types/react`, a devDependency only. That stays: an app that uses rdb_react is a React app and installs `@types/react` itself.
+  rdb_react's declarations import `react`, whose types are in `@types/react`, a devDependency only. That stays: `react` is a peerDependency of rdb_react, and an app that uses rdb_react is a React app and installs `@types/react` itself. The release script's check therefore asks for an `@types/` package only for a dependency, never for a peerDependency.
 - **Install scripts.** None of the tools' dependencies has one. The only packages in the lockfile with install scripts, esbuild and fsevents, are dev tooling of rdb_repl_web. The build step npm adds on lockfile installs (see *Background*) reaches an app that has the tools, or any of the five SQLite packages, as a dependency in its own repository.
 - **Docs.** rdb_tools's README says "This is a local workspace bin, not published to npm." (line 59). rdb_repl, rdb_runtime and util have no README, so their npm pages would be empty. No module has its own LICENSE file. There is only the root's.
 - **The release checkout** exists: a clone of GitHub on `main` at `e4be982`. There, `npm ci`, `npm run build` and `npm test` pass as they are (2,594 tests). The repository has no git tags.
@@ -168,8 +168,9 @@ A later release first gets its version in a commit, made in the dev checkout and
      build     npm run build; npm test
      imports   every bare import in each published package's dist is a Node builtin,
                  the package itself, or one of its dependencies or peerDependencies;
-                 in a .d.ts, an imported package that ships no declarations also needs
-                 its @types package among them
+                 in a .d.ts, an imported dependency that ships no declarations also needs
+                 its @types package among the dependencies (not a peerDependency: the app
+                 installs a peer, and its types)
      version   prerelease only, in the working tree: every workspace module gets version <version>,
                  every internal dependency range ^<version>
      license   copy LICENSE into each published package
@@ -239,6 +240,7 @@ Each step is made in the release checkout and reported before the next one.
 - **Before step 1**, at `e4be982`: `npm ci` installs with no build step for better-sqlite3 (it warns once that `fsevents`, an optional dependency of rdb_repl_web's dev tooling, has an install script with no `allowScripts` entry); `npm run build` passes; `npm test` runs 2,594 tests and all succeed.
 - **Step 1, the move to `@hhs3`**, 2026-12-03: first made on `e4be982`, where it passed the same checks. Main then gained `247b1a9`, which edits import lines the rename edits in four files (`rdb_adapter/src/ingest_chain.ts`, and `authz_suggest.ts`, `ref_auto_update.ts` and `test/run_tests.ts` in rdb_runtime), so the rename was made again on `247b1a9` rather than merged. On `247b1a9`: 2,667 occurrences replaced in 659 files; the 48 package.json files name `@hhs3/<folder>`; the only mentions of the old scope left are HIP-5's `@hyper-hyper-space/react` and the comment in `tsconfig.base.json`. No package name is built from parts in code (checked for concatenation and template strings). The root `package.json` is named `hhs3-ts`, and the lockfile, regenerated in the release checkout, still says `hhs3-ts`; its other changes are the rename. `npm ci`, then `node_modules/@hhs3` holds 48 links, all into the checkout's `modules/`. `npm run clean` and `npm run build` pass, and no built file names the old scope. `npm test` runs 2,601 tests, and all succeed: the 2,594 of `e4be982`, with one renamed, and the 7 `247b1a9` adds (`OBSFRAME23` to `25`, `RDB_RT22` to `25`). The memoblocks projects are untouched.
 - **Step 2, package metadata**, 2026-12-03: the 44 published package.json files gain `files`, `homepage`, `repository` and `publishConfig`, 12 lines each. `files` goes after `types`, and the other three after `license`. They are inserted as text, because dag, file_watch, json, rdb_adapter and util write their `exports` entries on one line, which rewriting the files as JSON would expand. The four private packages are untouched. The lockfile does not change, and `npm ci` installs as before. `npm pack --dry-run` of each of the 44 lists only files under `dist/`, `package.json` and the README: 993 entries and 4.7 MB unpacked in all; rdb's goes from 303 files and 3.1 MB to 166 files and 995 kB. Every `main` and every rdb_tools bin is in its tarball. A packed rdb_tools carries the four fields in its package.json. rdb_repl, rdb_runtime and util have no README (step 6). The LICENSE copy belongs to the release script (step 5). The new fields don't touch what builds or runs, so the test suite was not run again.
+- **Step 3, dependency fixes**, 2026-12-03: the six changes as listed, in mesh_tracker_client, mesh_tracker, rdb_react (which gains a `dependencies` field, before its `peerDependencies`), rhost_browser, mesh_ws and rhost_client_node. Dependency lists stay sorted. The lockfile changes only by the same moves, plus a `"dev": true` dropped from a type package that is now a runtime dependency; it still says `hhs3-ts`. A scan of the 908 built `.js` and `.d.ts` files of the 44 packages, parsing them with TypeScript's `preProcessFile` and applying the rule of step 5's import check, finds all six cases against the manifests from before this step and none after it, apart from `react` in rdb_react, a peerDependency (see *What happens today*). `npm ci` and `npm run build` pass, and the tests of the six packages pass (66 tests).
 
 ## Not in this plan
 
@@ -270,7 +272,7 @@ From the user, 2026-12-03:
 - "Let's do the renaming, depenendency fixing, etc there, because the main tree is in use by another change. … Stop after each step and report back."
 - "do not update the memoblocks packages references, we'll do that after this work lands in main."
 
-Worked out in this plan, not by the user: prerelease tags stay in the release checkout; a release needs a prereleased commit; `set-version` for later releases; the `release/` folder and its Verdaccio configuration.
+Worked out in this plan, not by the user: the import check's `@types/` rule skips peerDependencies; prerelease tags stay in the release checkout; a release needs a prereleased commit; `set-version` for later releases; the `release/` folder and its Verdaccio configuration.
 
 ## History
 

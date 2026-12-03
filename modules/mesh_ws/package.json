@@ -29,12 +29,12 @@
   "devDependencies": {
     "@hhs3/util": "^0.1.0",
     "@types/node": "^22.2.0",
-    "@types/ws": "^8.5.0",
     "ts-node": "^10.9.2",
     "typescript": "6.0.3"
   },
   "dependencies": {
     "@hhs3/mesh": "^0.1.0",
+    "@types/ws": "^8.5.0",
     "ws": "^8.18.0"
   }
 }

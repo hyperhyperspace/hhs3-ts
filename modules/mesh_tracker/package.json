@@ -36,6 +36,7 @@
   "dependencies": {
     "@hhs3/crypto": "^0.1.0",
     "@hhs3/mesh": "^0.1.0",
-    "@hhs3/mesh_tracker_client": "^0.1.0"
+    "@hhs3/mesh_tracker_client": "^0.1.0",
+    "@hhs3/mesh_ws": "^0.1.0"
   }
 }

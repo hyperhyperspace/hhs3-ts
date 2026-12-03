@@ -25,11 +25,13 @@
   "publishConfig": {
     "access": "public"
   },
+  "dependencies": {
+    "@hhs3/rdb_adapter": "^0.1.0"
+  },
   "peerDependencies": {
     "react": ">=18"
   },
   "devDependencies": {
-    "@hhs3/rdb_adapter": "^0.1.0",
     "@hhs3/util": "^0.1.0",
     "@types/node": "^22.2.0",
     "@types/react": "^18.3.18",

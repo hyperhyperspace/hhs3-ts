@@ -31,16 +31,16 @@
     "@hhs3/mesh_browser": "^0.1.0",
     "@hhs3/rdb_adapter_idb": "^0.1.0",
     "@hhs3/rdb_files_web": "^0.1.0",
+    "@hhs3/rdb_projection": "^0.1.0",
     "@hhs3/rdb_runtime": "^0.1.0",
     "@hhs3/replica": "^0.1.0",
     "@hhs3/rhost": "^0.1.0",
     "@hhs3/rhost_client": "^0.1.0",
+    "@hhs3/rpack": "^0.1.0",
     "@noble/hashes": "^2.0.1"
   },
   "devDependencies": {
     "@hhs3/rdb": "^0.1.0",
-    "@hhs3/rdb_projection": "^0.1.0",
-    "@hhs3/rpack": "^0.1.0",
     "@hhs3/util": "^0.1.0",
     "@types/node": "^22.2.0",
     "fake-indexeddb": "^6.0.0",
