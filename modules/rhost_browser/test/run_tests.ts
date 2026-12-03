@@ -3,7 +3,7 @@ import "fake-indexeddb/auto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { testing, type IssueReport } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import type { BroadcastChannelCtor } from "@hyper-hyper-space/hhs3_mesh_bc";
 import { createBrowserMesh } from "@hyper-hyper-space/hhs3_mesh_browser";
@@ -419,12 +419,18 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
         },
     },
     {
-        name: '[RHOST_BROWSER05] a projection database in an older format is rebuilt when its outbox is empty, refused before anything starts when it holds changes, and rebuilt anyway by serve with forceRebuild',
+        name: '[RHOST_BROWSER05] a projection database in an older format is rebuilt when its outbox is empty, refused before anything starts when it holds changes, and rebuilt anyway by serve with forceRebuild, as the status shows',
         invoke: async () => {
             await resetDatabases();
             const release = await editor();
             const { files } = memoryFiles();
+            // The status's projection, as JSON: at once, and while a start
+            // runs (its mesh starts after the check, before the projection
+            // opens, and the start waits for the status meanwhile).
+            const projectionState = async (): Promise<string | undefined> =>
+                JSON.stringify((await (await app.host('default')).status()).projection);
             let meshes = 0;
+            let during: string | undefined;
             const platform = browserPlatform({
                 name: 'format',
                 releases: [release],
@@ -435,26 +441,29 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 mesh: { BroadcastChannelCtor: channelCtor },
                 meshFactory: async (config, runtime) => {
                     meshes++;
+                    during = await projectionState();
                     return createBrowserMesh(config, runtime, { BroadcastChannelCtor: channelCtor });
                 },
             });
             await (await platform.keyVault()).create('me', 'pw');
-            const reports: IssueReport[] = [];
-            const app = await Rhost.open(appConfig(), platform, { report: (report) => { reports.push(report); } });
+            const app = await Rhost.open(appConfig(), platform);
             const name = browserProjectionDatabase('format', 'default');
-            const rebuilt = (): IssueReport[] => reports.filter((r) => r.kind === 'projection-rebuilt');
+            const active = JSON.stringify({ state: 'active' });
+            const rebuilding = JSON.stringify({ state: 'rebuilding', from: 0 });
             try {
                 await app.create('default', { key: 'me', passphrase: 'prompt', mesh: quietMesh('b05') });
                 await app.start('default');
                 assertEquals((await IdbTarget.inspect(name))?.format, TARGET_FORMAT, 'a new projection records the format');
+                assertEquals(during, undefined, 'a new database is no rebuild');
+                assertEquals(await projectionState(), active, 'the running host shows its projection active');
                 await app.stop('default');
 
                 await dropFormatRecord(name);
                 await app.start('default');
                 assertEquals((await IdbTarget.inspect(name))?.format, TARGET_FORMAT, 'an older one with nothing pending is rebuilt in this format');
                 assertTrue(await projectionKeyCount('format', 'default') > 0, 'and projected again');
-                assertEquals(rebuilt().map((r) => `${r.severity}: ${r.message}`).join('; '),
-                    `low: projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}`, 'and reported');
+                assertEquals(during, rebuilding, 'the status shows the rebuild while the start runs');
+                assertEquals(await projectionState(), active, 'and the projection active once it has started');
                 await app.stop('default');
 
                 // A tab writes while the host is stopped: the change waits in the outbox.
@@ -463,6 +472,7 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 tab.close();
                 await dropFormatRecord(name);
                 meshes = 0;
+                during = undefined;
                 const host = await app.host('default');
                 let refused: unknown;
                 try { await app.start('default'); } catch (err) { refused = err; }
@@ -472,15 +482,17 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 assertTrue(!host.running, 'the host is not running');
                 assertEquals(meshes, 0, 'no mesh was started');
                 assertEquals(JSON.stringify(await IdbTarget.inspect(name)), JSON.stringify({ format: 0, pending: 1 }), 'the database is left as it was');
+                assertEquals(await projectionState(), JSON.stringify({ state: 'outdated', format: 0, current: TARGET_FORMAT, pending: 1 }),
+                    'the status shows the refused database');
 
                 await serve(app, 'default', { forceRebuild: true });
                 assertTrue(host.running, 'serve with forceRebuild starts the host');
                 assertEquals(JSON.stringify(await IdbTarget.inspect(name)), JSON.stringify({ format: TARGET_FORMAT, pending: 0 }),
                     'in a rebuilt database, without the change');
-                assertEquals(`${rebuilt()[1]?.severity}: ${rebuilt()[1]?.message}`,
-                    `moderate: projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}, 1 local change not yet ingested dropped`,
-                    'and says the change was dropped');
+                assertEquals(during, rebuilding, 'the status shows the forced rebuild while the start runs');
+                assertEquals(await projectionState(), active, 'and the projection active once it has started');
                 await app.stop('default');
+                assertEquals(await projectionState(), undefined, 'and a stopped host shows nothing');
             } finally {
                 await app.close();
                 await platform.close();

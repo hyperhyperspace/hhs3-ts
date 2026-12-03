@@ -14,7 +14,7 @@ import type { Readable } from "node:stream";
 import { parseMeshConfig, type MeshConfig } from "@hyper-hyper-space/hhs3_mesh";
 import { formatOpVoidDetail, type OpVoidDetail } from "@hyper-hyper-space/hhs3_rdb";
 import {
-    DEFAULT_HOST, formatReleases, mergeMeshConfig, parseParamText,
+    DEFAULT_HOST, TARGET_FORMAT, formatReleases, mergeMeshConfig, parseParamText,
     type CreateOptions, type HostSetup, type HostStatus, type ParamsConfig, type Rhost,
     type UpdateReport,
 } from "@hyper-hyper-space/hhs3_rhost";
@@ -606,9 +606,15 @@ async function serveCommand(app: Rhost, args: string[], here?: string): Promise<
         name = parsed.positional[0] ?? here ?? await app.defaultHost();
         const host = await app.host(name);
         let lastError: string | undefined;
+        let rebuilding = false;
         host.onStatus((status) => {
             if (status.lastError !== undefined && status.lastError !== lastError) stderr.write(`${new Date().toISOString()} ${status.lastError}\n`);
             lastError = status.lastError;
+            const projection = status.projection;
+            if (projection?.state === 'rebuilding' && !rebuilding) {
+                stderr.write(`${new Date().toISOString()} rebuilding the projection of '${status.host}' (format ${projection.from} → ${TARGET_FORMAT})\n`);
+            }
+            rebuilding = projection?.state === 'rebuilding';
         });
         await app.start(name);
     } catch (err) {

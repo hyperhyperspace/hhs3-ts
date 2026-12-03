@@ -38,7 +38,7 @@ const gaming = await app.join(databaseId, 'gaming', { key: 'me', mesh: { scope: 
 await editor.start();                                 // or app.start() for every host
 
 const [status] = await app.status('default');
-editor.onStatus((s) => { /* deployed, held, members, peers, bootstrapping, notDeployed, lastError */ });
+editor.onStatus((s) => { /* deployed, held, members, peers, bootstrapping, projection, notDeployed, lastError */ });
 
 await app.update();                                   // install the shipped releases, deploy when due
 await editor.deploy({ params: { moderator: '$me' } }); // deploy now, whatever autoDeploy says
@@ -71,7 +71,7 @@ const gaming = await app.join(databaseId, 'gaming', { key: 'me', mesh: { scope: 
 await editor.start();                                 // or app.start() for every host
 
 const [status] = await app.status('default');
-editor.onStatus((s) => { /* deployed, held, members, peers, bootstrapping, notDeployed, lastError */ });
+editor.onStatus((s) => { /* deployed, held, members, peers, bootstrapping, projection, notDeployed, lastError */ });
 
 await app.update();                                   // install the shipped releases, deploy when due
 await editor.deploy({ params: { moderator: '$me' } }); // deploy now, whatever autoDeploy says
@@ -90,7 +90,7 @@ await app.close();
   - `params` sets every param the release newly declares.
 
   Otherwise the report's `notDeployed` says why, such as `1.1.0 needs a value for :moderator (identity), which params don't set`, and `missingParams` lists the params by name and type. A hold isn't an error: `start()` runs `update()`, and the host still starts and syncs on the release it has.
-- **`status(name?)`** is the database's catalog status plus the shipped release and two flags: `upgradeRequired` (a held release has a higher major than the shipped one) and `hostBehind` (the shipped release is above every deployed one). A host that's behind also gets `notDeployed`, and `missingParams` when params are why. A running host adds its peers and last error, and `bootstrapping` while it is waiting to find its own key on the app's `allow` list (see [Allow lists](#allow-lists)).
+- **`status(name?)`** is the database's catalog status plus the shipped release and two flags: `upgradeRequired` (a held release has a higher major than the shipped one) and `hostBehind` (the shipped release is above every deployed one). A host that's behind also gets `notDeployed`, and `missingParams` when params are why. A running host adds its peers and last error, and `bootstrapping` while it is waiting to find its own key on the app's `allow` list (see [Allow lists](#allow-lists)). `projection` says what its projection target is doing (see [Projection format](#projection-format)).
 - **`deploy({ release?, params? })`** deploys the shipped release, or the one `release` names (`M.m.p`, `M.m.p-<tag>`, `#<hash>`), whatever `autoDeploy` says. It keeps the authority check, and refuses a release that is deployed already or below a deployed one.
   - `params` gives values for the params the release newly declares, in the same forms as `app.json`. A name the release doesn't declare, or one the database already has, is refused. Nothing is written: the database keeps the values.
   - `paramNeeds({ release?, params? })` lists the params such a deploy would still need.
@@ -107,9 +107,20 @@ A host's key is unlocked once per app, by key id: relabeling it in the keystore 
 
 A host's projection target records the format of its storage ([rdb_adapter's Target format](../rdb_adapter#target-format)). `start()` and `project()` check it once they hold the host's lock, before anything else touches the target: before `update()`, sync and the projection.
 
-- A target in an older format with an empty outbox is deleted and projected anew from the replica, since nothing is lost. The app's issue reporter gets a `projection-rebuilt` report, `low`: `projection of host 'default' rebuilt: format 0 → 1`.
+- A target in an older format with an empty outbox is deleted and projected anew from the replica, since nothing is lost.
 - A target in an older format that holds local changes not yet ingested, or one made by newer code, is left as it is, and the start throws `OutdatedProjectionError`. The error carries `format`, `current` and `pending`, and the host's `lastError` is its message. rhost exports it, with `TARGET_FORMAT` and `TargetFormatInfo`.
-- `start(name?, { forceRebuild: true })` rebuilds such a target anyway and drops its pending changes. The report is then `moderate`, and says how many were dropped. The option is for that start only; without a name, it applies to every host. A start that joins one already in flight keeps that one's options. `project()` never forces.
+- `start(name?, { forceRebuild: true })` rebuilds such a target anyway and drops its pending changes. The option is for that start only; without a name, it applies to every host. A start that joins one already in flight keeps that one's options. `project()` never forces.
+
+The host's status shows this in `projection`, and `onStatus` listeners hear each change:
+
+| `projection` | When |
+|---|---|
+| `{ state: 'rebuilding', from }` | From the deletion of a target in format `from` until the new one is projected: the start, or `project()`, is under way. |
+| `{ state: 'active' }` | The host runs. |
+| `{ state: 'outdated', format, current, pending }` | The last start, or `project()`, refused the target: the error's fields. It stays until the next start. |
+| absent | The host is stopped, and nothing was refused. |
+
+A UI can show a rebuild while it lasts, and offer a start with `forceRebuild` once it sees `outdated`, saying that `pending` local changes would be lost, or that the data comes from newer code when `format` is above `current`.
 
 The platform reads and deletes targets through `inspectProjection` and `deleteProjection` (see [Platform](#platform)). A platform without them, like the tests' memory platform, skips the check.
 

@@ -12,6 +12,7 @@ export {
     type ClientUnresolved,
     type FilesMountStatus,
     type HostStatus,
+    type ProjectionState,
     type RhostClient,
     type StoppedStatus,
 } from "./types.js";

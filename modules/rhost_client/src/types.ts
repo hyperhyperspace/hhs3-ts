@@ -41,6 +41,16 @@ export type FilesMountStatus = {
     lastError?: string;
 };
 
+// What a host's projection target is doing: `active` while the host runs,
+// `rebuilding` while a start projects anew a target in an older format
+// (`from`) that it deleted, `outdated` after a start refused the target: its
+// format, the one this code writes, and its local changes not yet ingested
+// (the fields of rhost's OutdatedProjectionError).
+export type ProjectionState =
+    | { state: 'active' }
+    | { state: 'rebuilding'; from: number }
+    | { state: 'outdated'; format: number; current: number; pending: number };
+
 // The status rhost computes from a host's replica. When the host is behind
 // (the app ships a release it hasn't deployed), `notDeployed` says why the
 // next update won't deploy it, if it won't; `missingParams` lists the params
@@ -68,6 +78,7 @@ export type HostStatus = {
     // its allow list yet: it admits any peer and gives entries to none it
     // doesn't find listed.
     bootstrapping?: boolean;
+    projection?: ProjectionState;
     files?: FilesMountStatus[];
     lastError?: string;
 };

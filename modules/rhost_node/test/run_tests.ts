@@ -9,7 +9,7 @@ import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
 import {
     LineDecoder, decodeServerMessage, encodeMessage, type HostStatus, type ServerMessage,
 } from "@hyper-hyper-space/hhs3_rhost_client";
-import { testing, type IssueReport } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hyper-hyper-space/hhs3_util";
 import Database from "better-sqlite3";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import { scrypt } from "@noble/hashes/scrypt.js";
@@ -372,19 +372,29 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
         },
     },
     {
-        name: '[RHOST_NODE08] a projection file in an older format is rebuilt when its outbox is empty, refused before anything starts when it holds changes or is newer, and rebuilt anyway with forceRebuild',
+        name: '[RHOST_NODE08] a projection file in an older format is rebuilt when its outbox is empty, refused before anything starts when it holds changes or is newer, and rebuilt anyway with forceRebuild, as the status shows',
         invoke: async () => {
             const { v100 } = await editorReleases();
             await withDir('rh-format-', async (dir) => {
                 const appDir = await newApp(dir, [v100]);
                 const options = appOptions(dir);
+                // The status's projection, as JSON: at once, and while a start
+                // runs (its mesh starts after the check, before the projection
+                // opens, and the start waits for the status meanwhile).
+                const projectionState = async (): Promise<string | undefined> =>
+                    JSON.stringify((await (await app.host('default')).status()).projection);
                 let meshes = 0;
-                const reports: IssueReport[] = [];
+                let during: string | undefined;
                 const app = await openApp(appDir, {
                     ...options,
-                    meshFactory: (config, runtime) => { meshes++; return options.meshFactory(config, runtime); },
-                    report: (report) => { reports.push(report); },
+                    meshFactory: async (config, runtime) => {
+                        meshes++;
+                        during = await projectionState();
+                        return options.meshFactory(config, runtime);
+                    },
                 });
+                const active = JSON.stringify({ state: 'active' });
+                const rebuilding = JSON.stringify({ state: 'rebuilding', from: 0 });
                 const data = join(appDir, 'hosts', 'default', 'db', 'data.sqlite');
                 const projected = (): boolean => tableHas(data, 'user_identities')
                     && readApp(data, (db) => db.prepare("SELECT 1 FROM user_identities WHERE name = 'Admin'").get() !== undefined);
@@ -393,7 +403,6 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                     const db = new Database(data);
                     try { db.pragma(`user_version = ${value}`); } finally { db.close(); }
                 };
-                const rebuilt = (): IssueReport[] => reports.filter((r) => r.kind === 'projection-rebuilt');
                 const refusedStart = async (): Promise<OutdatedProjectionError> => {
                     try {
                         await app.start('default');
@@ -408,16 +417,17 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                     await app.start('default');
                     await waitFor(projected, 'the first projection');
                     assertEquals(format(), TARGET_FORMAT, 'a new projection file records the format');
-                    assertEquals(rebuilt().length, 0, 'a new file is no rebuild');
+                    assertEquals(during, undefined, 'a new file is no rebuild');
+                    assertEquals(await projectionState(), active, 'the running host shows its projection active');
                     await app.stop('default');
+                    assertEquals(await projectionState(), undefined, 'and a stopped one shows nothing');
 
                     setFormat(0);
                     await app.start('default');
                     await waitFor(projected, 'the rebuilt projection');
                     assertEquals(format(), TARGET_FORMAT, 'an older file with nothing pending is rebuilt in this format');
-                    assertEquals(rebuilt().length, 1, 'and reported');
-                    assertEquals(rebuilt()[0]!.message, `projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}`, 'the report');
-                    assertEquals(rebuilt()[0]!.severity, 'low', 'nothing was lost');
+                    assertEquals(during, rebuilding, 'the status shows the rebuild while the start runs');
+                    assertEquals(await projectionState(), active, 'and the projection active once it has started');
                     await app.stop('default');
 
                     // A client writes while the host is stopped: the change waits in the outbox.
@@ -427,7 +437,10 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                     setFormat(0);
                     const before = await fs.readFile(data);
                     meshes = 0;
+                    during = undefined;
                     const host = await app.host('default');
+                    const heard: HostStatus[] = [];
+                    const unwatch = host.onStatus((status) => { heard.push(status); });
                     const err = await refusedStart();
                     assertEquals(err.format, 0, "the error names the file's format");
                     assertEquals(err.pending, 1, 'and the change not yet ingested');
@@ -435,16 +448,19 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                     assertTrue(!host.running, 'the host is not running');
                     assertEquals(meshes, 0, 'no mesh was started');
                     assertTrue((await fs.readFile(data)).equals(before), 'the file is untouched');
-                    assertEquals(rebuilt().length, 1, 'no rebuild was reported');
+                    const outdated = JSON.stringify({ state: 'outdated', format: 0, current: TARGET_FORMAT, pending: 1 });
+                    assertEquals(await projectionState(), outdated, 'the status shows the refused file');
+                    await waitFor(() => heard.some((status) => JSON.stringify(status.projection) === outdated),
+                        'and a status listener hears it');
+                    unwatch();
 
                     await app.start('default', { forceRebuild: true });
                     await waitFor(projected, 'the forced rebuild');
                     assertEquals(format(), TARGET_FORMAT, 'forceRebuild rebuilds it');
                     assertEquals(readApp(data, (db) => (db.prepare("SELECT COUNT(*) AS n FROM doc_pages WHERE title = 'pending'").get() as { n: number }).n), 0,
                         'without the dropped change');
-                    assertEquals(rebuilt()[1]?.message,
-                        `projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}, 1 local change not yet ingested dropped`, 'and says so');
-                    assertEquals(rebuilt()[1]?.severity, 'moderate', 'a change was lost');
+                    assertEquals(during, rebuilding, 'the status shows the forced rebuild while the start runs');
+                    assertEquals(await projectionState(), active, 'and the projection active once it has started');
                     await app.stop('default');
 
                     setFormat(TARGET_FORMAT + 1);
@@ -452,6 +468,9 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                     assertEquals(newer.format, TARGET_FORMAT + 1, 'a file made by newer code is refused');
                     assertEquals(newer.pending, 0, 'even with nothing pending');
                     assertEquals(format(), TARGET_FORMAT + 1, 'and left as it was');
+                    assertEquals(await projectionState(),
+                        JSON.stringify({ state: 'outdated', format: TARGET_FORMAT + 1, current: TARGET_FORMAT, pending: 0 }),
+                        'the status shows it, newer than this code');
                 } finally {
                     await app.close();
                 }

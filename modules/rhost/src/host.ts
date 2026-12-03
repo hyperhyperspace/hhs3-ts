@@ -10,10 +10,10 @@ import {
     CatalogUpdateError, RDbImpl, catalogStatus, compareSemver, deployCatalogRelease,
     type CatalogParamDecl, type ParamValue, type RCatalogImpl,
 } from "@hyper-hyper-space/hhs3_rdb";
-import { projectionFormatCheck, TARGET_FORMAT } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { OutdatedProjectionError, projectionFormatCheck } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import type { RdbProjection } from "@hyper-hyper-space/hhs3_rdb_projection";
 import { RdbRuntime, type KeyRecord, type KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import type { ClientParam, ClientRelease, HostStatus, RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
+import type { ClientParam, ClientRelease, HostStatus, ProjectionState, RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
 import { installRelease, releaseTag, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
 
 import { inProcessClient } from "./client.js";
@@ -454,7 +454,7 @@ const ALL_PARTS: readonly StatusPart[] = ['database', 'peers', 'files'];
 const STATUS_INTERVAL_MS = 1000;
 // What status() reads from the database. It has `running` in its place, so
 // a status assembled from it keeps the same field order.
-type DatabasePart = Omit<HostStatus, 'peers' | 'bootstrapping' | 'files' | 'lastError'>;
+type DatabasePart = Omit<HostStatus, 'peers' | 'bootstrapping' | 'projection' | 'files' | 'lastError'>;
 type FilesPart = NonNullable<HostStatus['files']>;
 type StatusListener = (status: HostStatus) => void;
 
@@ -499,6 +499,9 @@ export class Host {
     private pendingBootstrap = false;
     private bootstrapRun: object | undefined;
     private listedAtError: string | undefined;
+    // What the projection target is doing, as status().projection gives it:
+    // set by checkProjection and by a start that opens the projection.
+    private projectionState: ProjectionState | undefined;
 
     constructor(app: Rhost, name: string, record: HostRecord, runtime: RdbRuntime, db: RDbImpl) {
         this.app = app;
@@ -799,6 +802,7 @@ export class Host {
         status.running = this.running;
         if (peers !== undefined) status.peers = peers;
         if (this.bootstrapping) status.bootstrapping = true;
+        if (this.projectionState !== undefined) status.projection = this.projectionState;
         if (files.length > 0) status.files = files;
         if (this.lastErrorMessage !== undefined) status.lastError = this.lastErrorMessage;
         return status;
@@ -823,10 +827,10 @@ export class Host {
 
     // Calls `listener` with the status whenever it changes, and only then:
     // after a change to the database or to what it resolves to (its catalog,
-    // schemas, groups and deploy gates), to the peers, to the file mounts, or
-    // to whether the host runs. A lone change is sent at once, and a stream of
-    // them at most once a second. The first call comes with the next change:
-    // status() gives the current one.
+    // schemas, groups and deploy gates), to the peers, to the file mounts, to
+    // its projection's state, or to whether the host runs. A lone change is
+    // sent at once, and a stream of them at most once a second. The first call
+    // comes with the next change: status() gives the current one.
     onStatus(listener: StatusListener): () => void {
         const first = this.listeners.size === 0;
         this.listeners.set(listener, undefined);
@@ -920,6 +924,11 @@ export class Host {
         this.changed();
     }
 
+    private setProjectionState(state: ProjectionState | undefined): void {
+        this.projectionState = state;
+        this.changed();
+    }
+
     // The configured file mounts, each opened through the platform.
     private fileMounts(): { files?: NonNullable<OpenProjectionOptions['files']> } {
         const mounts = this.config.projection.files ?? [];
@@ -953,6 +962,8 @@ export class Host {
             });
             await projection.stop();
         } finally {
+            // Rebuilt, or not: done either way. A refusal stays in the status.
+            if (this.projectionState?.state === 'rebuilding') this.setProjectionState(undefined);
             if (releaseLock !== undefined) {
                 try { await releaseLock(); } catch { /* best-effort */ }
             }
@@ -962,22 +973,25 @@ export class Host {
     // A projection target made by other code: rebuilt when nothing is lost,
     // else refused with OutdatedProjectionError unless `force`. Runs while the
     // host holds its lock and before anything opens the target, so nothing
-    // writes to it meanwhile.
+    // writes to it meanwhile. The status shows a rebuild as `rebuilding` until
+    // the projection is open, and a refusal as `outdated` until the next check.
     private async checkProjection(force: boolean): Promise<void> {
+        this.projectionState = undefined;
         const platform = this.app.platform;
         if (platform.inspectProjection === undefined || platform.deleteProjection === undefined) return;
         const info = await platform.inspectProjection(this.name, this.config.projection);
-        if (projectionFormatCheck(info, force) !== 'rebuild' || info === undefined) return;
+        let action: 'open' | 'rebuild';
+        try {
+            action = projectionFormatCheck(info, force);
+        } catch (err) {
+            if (err instanceof OutdatedProjectionError) {
+                this.setProjectionState({ state: 'outdated', format: err.format, current: err.current, pending: err.pending });
+            }
+            throw err;
+        }
+        if (action !== 'rebuild' || info === undefined) return;
+        this.setProjectionState({ state: 'rebuilding', from: info.format });
         await platform.deleteProjection(this.name, this.config.projection);
-        const dropped = info.pending > 0
-            ? `, ${info.pending} local ${info.pending === 1 ? 'change' : 'changes'} not yet ingested dropped`
-            : '';
-        this.app.report?.({
-            source: 'rhost',
-            kind: 'projection-rebuilt',
-            severity: info.pending > 0 ? 'moderate' : 'low',
-            message: `projection of host '${this.name}' rebuilt: format ${info.format} → ${TARGET_FORMAT}${dropped}`,
-        });
     }
 
     // Takes the host's lock, checks its projection target, updates it, then
@@ -1069,6 +1083,7 @@ export class Host {
             });
             services.projection = projection;
             this.services = services;
+            this.projectionState = { state: 'active' };
 
             if (this.app.platform.listen !== undefined) {
                 services.closeListener = await this.app.platform.listen(this.name, (connection) => serveClient(this, connection));
@@ -1080,6 +1095,9 @@ export class Host {
             this.services = undefined;
             this.bootstrapRun = undefined;
             this.pendingBootstrap = false;
+            // A refused target stays in the status. One deleted for a rebuild
+            // is gone, and the next start projects a new one.
+            if (this.projectionState?.state !== 'outdated') this.projectionState = undefined;
             await stopServices(services);
             this.fail(err);
             throw err;
@@ -1160,6 +1178,7 @@ export class Host {
         this.pendingBootstrap = false;
         if (services === undefined) return;
         this.services = undefined;
+        this.projectionState = undefined;
         await stopServices(services);
         this.changed();
     }
