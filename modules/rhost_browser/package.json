@@ -6,6 +6,9 @@
   "source": "src/index.ts",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "test": "TS_NODE_PROJECT=./tsconfig.test.json node --import ../../register.mjs ./test/run_tests.ts",
     "build": "tsc -p tsconfig.json",
@@ -13,6 +16,15 @@
   },
   "author": "Santiago Bazerque",
   "license": "MIT",
+  "homepage": "https://github.com/hyperhyperspace/hhs3-ts/tree/main/modules/rhost_browser#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hyperhyperspace/hhs3-ts.git",
+    "directory": "modules/rhost_browser"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@hhs3/crypto": "^0.1.0",
     "@hhs3/dag_idb": "^0.1.0",

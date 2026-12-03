@@ -6,6 +6,9 @@
   "source": "src/index.ts",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "test": "node --import ../../register.mjs ./test/run_tests.ts",
     "debug": "node --import ../../register.mjs ./test/run_tests.ts",
@@ -14,6 +17,15 @@
   },
   "author": "Santiago Bazerque",
   "license": "MIT",
+  "homepage": "https://github.com/hyperhyperspace/hhs3-ts/tree/main/modules/mesh_node#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hyperhyperspace/hhs3-ts.git",
+    "directory": "modules/mesh_node"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
     "@hhs3/mesh_signal": "^0.1.0",
     "@types/node": "^22.2.0",

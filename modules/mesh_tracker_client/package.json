@@ -6,6 +6,9 @@
   "source": "src/index.ts",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "test": "node --import ../../register.mjs ./test/run_tests.ts",
     "test:live": "node --import ../../register.mjs ./test/live.ts",
@@ -15,6 +18,15 @@
   },
   "author": "Santiago Bazerque",
   "license": "MIT",
+  "homepage": "https://github.com/hyperhyperspace/hhs3-ts/tree/main/modules/mesh_tracker_client#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hyperhyperspace/hhs3-ts.git",
+    "directory": "modules/mesh_tracker_client"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
     "@hhs3/mesh_ws": "^0.1.0",
     "@types/node": "^22.2.0",

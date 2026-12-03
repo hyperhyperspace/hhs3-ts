@@ -6,6 +6,9 @@
   "source": "src/index.ts",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "bin": {
     "rdb": "./dist/bin/rdb.js",
     "rpack": "./dist/bin/rpack.js",
@@ -20,6 +23,15 @@
   },
   "author": "Santiago Bazerque",
   "license": "MIT",
+  "homepage": "https://github.com/hyperhyperspace/hhs3-ts/tree/main/modules/rdb_tools#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hyperhyperspace/hhs3-ts.git",
+    "directory": "modules/rdb_tools"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": "^22.14.0 || >=23.6.0"
   },
