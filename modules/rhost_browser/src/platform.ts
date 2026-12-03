@@ -17,7 +17,7 @@ import type { KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
 import {
     Rhost,
     type Connection, type FilesMountConfig, type HostKeyConfig, type HostPlatform, type ProjectionConfig,
-    type SyncMeshFactory,
+    type StartOptions, type SyncMeshFactory, type TargetFormatInfo,
 } from "@hyper-hyper-space/hhs3_rhost";
 import {
     browserClientChannel, browserHostsDatabase, browserKeysDatabase, browserLockName, browserProjectionDatabase,
@@ -27,6 +27,7 @@ import type { ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
 
 import { opfsDirectory, removeOpfsHost } from "./files.js";
 import { IdbHosts } from "./hosts.js";
+import { deleteDatabase } from "./idb.js";
 import { IdbKeyStore } from "./keystore.js";
 import { listenOnChannel, type BrowserChannelCtor } from "./listen.js";
 import type { WebLockManager } from "./queue_locks.js";
@@ -154,6 +155,14 @@ export class BrowserPlatform implements HostPlatform {
         return this.options.releases;
     }
 
+    async inspectProjection(host: string, _config: ProjectionConfig): Promise<TargetFormatInfo | undefined> {
+        return IdbTarget.inspect(browserProjectionDatabase(this.appName, host), this.factory);
+    }
+
+    async deleteProjection(host: string, _config: ProjectionConfig): Promise<void> {
+        await deleteDatabase(this.factory, browserProjectionDatabase(this.appName, host));
+    }
+
     async projectionTarget(host: string, _config: ProjectionConfig): Promise<IdbTarget> {
         return IdbTarget.open(browserProjectionDatabase(this.appName, host), {
             captureChanges: true,
@@ -193,17 +202,19 @@ export class BrowserPlatform implements HostPlatform {
     // Resolves when this tab is serving, or when it is queued and the current
     // host has answered status. The queued request stays until the holder
     // closes (this tab starts) or stop() aborts it.
-    serveHost(app: Rhost, host: string): Promise<void> {
+    // `options` apply to a start this call makes at once, not to a takeover
+    // after the current holder closes.
+    serveHost(app: Rhost, host: string, options: StartOptions = {}): Promise<void> {
         if (this.serveHolds.has(host)) return Promise.resolve();
         const existing = this.serveCalls.get(host);
         if (existing !== undefined) return existing;
-        const call = this.doServe(app, host);
+        const call = this.doServe(app, host, options);
         this.serveCalls.set(host, call);
         void call.finally(() => { if (this.serveCalls.get(host) === call) this.serveCalls.delete(host); });
         return call;
     }
 
-    private async doServe(app: Rhost, host: string): Promise<void> {
+    private async doServe(app: Rhost, host: string, options: StartOptions): Promise<void> {
         const name = browserLockName(this.appName, host);
         let decide!: (immediate: boolean) => void;
         const decision = new Promise<boolean>((resolve) => { decide = resolve; });
@@ -242,7 +253,7 @@ export class BrowserPlatform implements HostPlatform {
                     closeRuntime: () => running.runtime.close(),
                     release,
                 });
-                await running.start();
+                await running.start(fresh ? options : {});
                 if (fresh) succeed();
                 await gate;
             } catch (err) {
@@ -372,8 +383,8 @@ export function browserPlatform(options: BrowserPlatformOptions): BrowserPlatfor
     return new BrowserPlatform(options);
 }
 
-export function serve(app: Rhost, host: string): Promise<void> {
+export function serve(app: Rhost, host: string, options: StartOptions = {}): Promise<void> {
     const platform = app.platform;
     if (!(platform instanceof BrowserPlatform)) throw new Error('serve() needs a browser platform');
-    return platform.serveHost(app, host);
+    return platform.serveHost(app, host, options);
 }

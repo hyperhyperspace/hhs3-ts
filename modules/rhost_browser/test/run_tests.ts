@@ -3,15 +3,16 @@ import "fake-indexeddb/auto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing, type IssueReport } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import type { BroadcastChannelCtor } from "@hyper-hyper-space/hhs3_mesh_bc";
 import { createBrowserMesh } from "@hyper-hyper-space/hhs3_mesh_browser";
 import type { RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
 import { MemoryDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
 import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import { CAPTURE_CONFIG, FORMAT_KEY, IdbTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_idb";
 import {
-    Rhost,
+    OutdatedProjectionError, Rhost, TARGET_FORMAT,
     type AppConfig, type FilesMountConfig, type HostKeyConfig, type MeshConfig, type ScopedMeshConfig,
 } from "@hyper-hyper-space/hhs3_rhost";
 import { browserProjectionDatabase, browserReplicaDatabase } from "@hyper-hyper-space/hhs3_rhost_client";
@@ -172,6 +173,25 @@ async function projectionKeyCount(app: string, host: string): Promise<number> {
             req.onerror = () => reject(req.error);
         });
         return keys.length;
+    } finally {
+        db.close();
+    }
+}
+
+// Deletes the format record of a projection database, as a database made
+// before there was one has none.
+async function dropFormatRecord(name: string): Promise<void> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(name);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const req = db.transaction(CAPTURE_CONFIG, 'readwrite').objectStore(CAPTURE_CONFIG).delete(FORMAT_KEY);
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+        });
     } finally {
         db.close();
     }
@@ -396,6 +416,75 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                 restore('isSecureContext', secureWas);
             }
             assertTrue(globalThis.navigator?.locks !== undefined, 'the globals are restored');
+        },
+    },
+    {
+        name: '[RHOST_BROWSER05] a projection database in an older format is rebuilt when its outbox is empty, refused before anything starts when it holds changes, and rebuilt anyway by serve with forceRebuild',
+        invoke: async () => {
+            await resetDatabases();
+            const release = await editor();
+            const { files } = memoryFiles();
+            let meshes = 0;
+            const platform = browserPlatform({
+                name: 'format',
+                releases: [release],
+                passphrase: async () => 'pw',
+                locks: createQueueLocks(),
+                files,
+                BroadcastChannel: FakeBroadcastChannel,
+                mesh: { BroadcastChannelCtor: channelCtor },
+                meshFactory: async (config, runtime) => {
+                    meshes++;
+                    return createBrowserMesh(config, runtime, { BroadcastChannelCtor: channelCtor });
+                },
+            });
+            await (await platform.keyVault()).create('me', 'pw');
+            const reports: IssueReport[] = [];
+            const app = await Rhost.open(appConfig(), platform, { report: (report) => { reports.push(report); } });
+            const name = browserProjectionDatabase('format', 'default');
+            const rebuilt = (): IssueReport[] => reports.filter((r) => r.kind === 'projection-rebuilt');
+            try {
+                await app.create('default', { key: 'me', passphrase: 'prompt', mesh: quietMesh('b05') });
+                await app.start('default');
+                assertEquals((await IdbTarget.inspect(name))?.format, TARGET_FORMAT, 'a new projection records the format');
+                await app.stop('default');
+
+                await dropFormatRecord(name);
+                await app.start('default');
+                assertEquals((await IdbTarget.inspect(name))?.format, TARGET_FORMAT, 'an older one with nothing pending is rebuilt in this format');
+                assertTrue(await projectionKeyCount('format', 'default') > 0, 'and projected again');
+                assertEquals(rebuilt().map((r) => `${r.severity}: ${r.message}`).join('; '),
+                    `low: projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}`, 'and reported');
+                await app.stop('default');
+
+                // A tab writes while the host is stopped: the change waits in the outbox.
+                const tab = await IdbTarget.open(name);
+                await tab.openWriter().insert('doc_pages', { title: 'pending', deleted: false });
+                tab.close();
+                await dropFormatRecord(name);
+                meshes = 0;
+                const host = await app.host('default');
+                let refused: unknown;
+                try { await app.start('default'); } catch (err) { refused = err; }
+                assertTrue(refused instanceof OutdatedProjectionError, `refused with OutdatedProjectionError, not ${String(refused)}`);
+                assertEquals((refused as OutdatedProjectionError).pending, 1, 'the error counts the change');
+                assertEquals(host.lastError, (refused as OutdatedProjectionError).message, 'the host shows it as its last error');
+                assertTrue(!host.running, 'the host is not running');
+                assertEquals(meshes, 0, 'no mesh was started');
+                assertEquals(JSON.stringify(await IdbTarget.inspect(name)), JSON.stringify({ format: 0, pending: 1 }), 'the database is left as it was');
+
+                await serve(app, 'default', { forceRebuild: true });
+                assertTrue(host.running, 'serve with forceRebuild starts the host');
+                assertEquals(JSON.stringify(await IdbTarget.inspect(name)), JSON.stringify({ format: TARGET_FORMAT, pending: 0 }),
+                    'in a rebuilt database, without the change');
+                assertEquals(`${rebuilt()[1]?.severity}: ${rebuilt()[1]?.message}`,
+                    `moderate: projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}, 1 local change not yet ingested dropped`,
+                    'and says the change was dropped');
+                await app.stop('default');
+            } finally {
+                await app.close();
+                await platform.close();
+            }
         },
     },
 ];

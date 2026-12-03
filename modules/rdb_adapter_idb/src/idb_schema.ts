@@ -7,7 +7,7 @@
 
 import type { json } from "@hyper-hyper-space/hhs3_json";
 import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
-import type { ChangeRecord, IndexSpec, OpEvent, SyncStatus } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { TARGET_FORMAT, type ChangeRecord, type IndexSpec, type OpEvent, type SyncStatus, type TargetFormatInfo } from "@hyper-hyper-space/hhs3_rdb_adapter";
 
 export const SCHEMA_VERSION = 1;
 
@@ -37,6 +37,9 @@ export const CAPTURE_KEY = 'capture';
 // The writer record (HIP-20) is a record of the capture config store: in the
 // meta store it would be taken for a table.
 export const WRITER_RECORD_KEY = 'writer';
+// The target's format (rdb_adapter's TARGET_FORMAT), recorded when the
+// database is created: { key, value }. A database without it is format 0.
+export const FORMAT_KEY = 'format';
 
 export type TableMetaRecord = {
     table: string;
@@ -159,11 +162,48 @@ export function openDatabase(name: string, factory: IDBFactory): Promise<IDBData
 
         req.onupgradeneeded = () => {
             createStores(req.result);
+            req.transaction!.objectStore(CAPTURE_CONFIG).put({ key: FORMAT_KEY, value: TARGET_FORMAT });
         };
 
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
         req.onblocked = () => { /* wait for other connections to close */ };
+    });
+}
+
+// What a database says about itself as a target, read without creating or
+// changing anything, whatever code made it: undefined when there is no such
+// database, else its format (0 when it recorded none) and how many changes its
+// outbox holds (rdb_adapter's TARGET_FORMAT and projectionFormatCheck).
+export function inspectDatabase(name: string, factory: IDBFactory): Promise<TargetFormatInfo | undefined> {
+    return new Promise<TargetFormatInfo | undefined>((resolve, reject) => {
+        let absent = false;
+        // No version: an existing database opens as it is, with no upgrade.
+        const req = factory.open(name);
+        req.onupgradeneeded = () => {
+            // Only a database that doesn't exist asks for an upgrade here.
+            // Aborting it creates nothing.
+            absent = true;
+            req.transaction!.abort();
+        };
+        req.onerror = (ev) => {
+            if (absent) { ev.preventDefault(); resolve(undefined); return; }
+            reject(req.error);
+        };
+        req.onsuccess = () => {
+            const db = req.result;
+            const read = async (): Promise<TargetFormatInfo> => {
+                const names = [CAPTURE_CONFIG, OUTBOX].filter((n) => db.objectStoreNames.contains(n));
+                if (names.length === 0) return { format: 0, pending: 0 };
+                const tx = db.transaction(names, 'readonly');
+                const record = names.includes(CAPTURE_CONFIG)
+                    ? await reqToPromise(tx.objectStore(CAPTURE_CONFIG).get(FORMAT_KEY)) as { value?: unknown } | undefined
+                    : undefined;
+                const pending = names.includes(OUTBOX) ? await reqToPromise(tx.objectStore(OUTBOX).count()) : 0;
+                return { format: typeof record?.value === 'number' ? record.value : 0, pending };
+            };
+            read().then((info) => { db.close(); resolve(info); }, (err: unknown) => { db.close(); reject(err); });
+        };
     });
 }
 

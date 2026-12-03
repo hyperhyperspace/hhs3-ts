@@ -16,6 +16,8 @@ my-app/
 
 Each file is opened at a path under the host folder, and its parent folder is created if it's missing, so a configured path such as `custom/app.sqlite` needs no setup.
 
+A projection file made by other code is rebuilt or refused when its host starts, as [rhost's Projection format](../rhost#projection-format) says: the file is read without writing to it, and a rebuild deletes it with its `-wal` and `-shm`. The `rhost` command has no flag for `forceRebuild` yet. To rebuild a file it refuses, delete it by hand, which drops its pending changes.
+
 Keys stay in the user's keystore: `RDB_KEYSTORE`, else `$RDB_HOME/keys.json`, else `~/.rdb/keys.json`, the same file `rdb` and `rkeys` use. An app that keeps its own sets `keystore` in `app.json`, a path relative to the app folder. The app folder holds no keys of its own.
 
 ## Library

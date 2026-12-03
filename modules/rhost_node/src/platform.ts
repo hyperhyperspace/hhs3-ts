@@ -23,7 +23,7 @@ import type { DagBackend } from "@hyper-hyper-space/hhs3_replica";
 import {
     parseHostRecord,
     type Connection, type FilesMountConfig, type HostKeyConfig, type HostPlatform, type HostRecord, type HostStore,
-    type ProjectionConfig, type SyncMeshFactory,
+    type ProjectionConfig, type SyncMeshFactory, type TargetFormatInfo,
 } from "@hyper-hyper-space/hhs3_rhost";
 import { NodeDirectory } from "@hyper-hyper-space/hhs3_rdb_files_node";
 import { socketPathFor } from "@hyper-hyper-space/hhs3_rhost_client";
@@ -281,6 +281,29 @@ export class NodePlatform implements HostPlatform {
         const path = resolve(hostDir(this.dir, host), config.path);
         await fs.mkdir(dirname(path), { recursive: true });
         return new SqliteTarget(new Database(path), { captureChanges: true, dbPath: path });
+    }
+
+    // Reads the projection file without writing to it; undefined when there is
+    // no file, or no target in it yet.
+    async inspectProjection(host: string, config: ProjectionConfig): Promise<TargetFormatInfo | undefined> {
+        const path = resolve(hostDir(this.dir, host), config.path);
+        let db: Database.Database;
+        try {
+            db = new Database(path, { readonly: true, fileMustExist: true });
+        } catch (err) {
+            if ((await fs.stat(path).catch(() => undefined)) === undefined) return undefined;
+            throw err;
+        }
+        try {
+            return SqliteTarget.inspect(db);
+        } finally {
+            db.close();
+        }
+    }
+
+    async deleteProjection(host: string, config: ProjectionConfig): Promise<void> {
+        const path = resolve(hostDir(this.dir, host), config.path);
+        for (const file of [path, `${path}-wal`, `${path}-shm`]) await fs.rm(file, { force: true });
     }
 
     async filesDirectory(host: string, mount: FilesMountConfig): Promise<NodeDirectory> {

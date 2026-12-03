@@ -81,6 +81,18 @@ Two things mean the store is not what a pass assumed: a checkpoint that moved be
 
 The design, and why it holds, is [HIP-29](../../hips/0029-checkpoint-consistency.md).
 
+## Target format
+
+A persistent target records the format of its storage when it creates it: `TARGET_FORMAT`, raised on every change of a target's stored layout or of what it means. SQLite keeps it in `PRAGMA user_version`, and IndexedDB in a `format` record of its `capture_config` store. A target made before the number existed records none, and counts as format 0.
+
+Whoever opens such a target checks it first, without opening it as a target. `SqliteTarget.inspect(db)` and `IdbTarget.inspect(name, factory?)` read the format and how many changes the outbox holds, write nothing, and give `undefined` when there is no target yet. Then `projectionFormatCheck(info, force)` says what to do:
+
+- no target yet, or one in this format: open it;
+- an older one with an empty outbox: rebuild it. A projection can be made again from the replica, except for its outbox, so nothing is lost;
+- an older one whose outbox holds changes not yet ingested, or one made by newer code: throw `OutdatedProjectionError`, which carries both formats and the count. With `force`, rebuild it anyway and drop them.
+
+Rebuilding is the caller's: delete the storage and project anew. [rhost](../rhost#projection-format) does it when a host starts.
+
 ## NULL values
 
 An rdb column can be set to NULL (see [Nulls and defaults](../rdb#nulls-and-defaults) for the rules). This is how a NULL crosses the adapter in each direction.

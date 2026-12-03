@@ -2,7 +2,7 @@
 // keystore, the release files the app ships, the mesh, and the projection
 // target. rhost itself is browser-safe; each platform is not.
 
-import type { BidirectionalTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { BidirectionalTarget, TargetFormatInfo } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import type { FileDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
 import type { KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
 import type { DagBackend } from "@hyper-hyper-space/hhs3_replica";
@@ -40,6 +40,13 @@ export interface HostPlatform {
     hosts: HostStore;
     meshFactory: SyncMeshFactory;
     projectionTarget(host: string, config: ProjectionConfig): Promise<BidirectionalTarget>;
+    // A host's projection target as its storage describes it, without opening
+    // or changing it: undefined when there is none yet, else its format and how
+    // many changes its outbox holds. With deleteProjection, lets a start rebuild
+    // a target made by other code (rdb_adapter's projectionFormatCheck). A
+    // platform whose targets don't outlive a start has neither.
+    inspectProjection?(host: string, config: ProjectionConfig): Promise<TargetFormatInfo | undefined>;
+    deleteProjection?(host: string, config: ProjectionConfig): Promise<void>;
     // The folder of a file mount (`mount.path` resolves in the host folder).
     filesDirectory(host: string, mount: FilesMountConfig): Promise<FileDirectory>;
     // Held while a host runs, so two processes never serve it at once.

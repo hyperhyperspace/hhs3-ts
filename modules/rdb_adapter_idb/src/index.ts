@@ -8,6 +8,6 @@ export {
     FacadeDatabase, FacadeTransaction, FacadeObjectStore, FacadeRequest, FacadeIndex, FacadeCursor,
 } from "./idb_facade.js";
 export {
-    SCHEMA_VERSION, TABLE_META, CHECKPOINT, ROWS, SYNC, KEYS, COUNTERS, OUTBOX, OP_EVENTS, CAPTURE_CONFIG,
+    SCHEMA_VERSION, FORMAT_KEY, TABLE_META, CHECKPOINT, ROWS, SYNC, KEYS, COUNTERS, OUTBOX, OP_EVENTS, CAPTURE_CONFIG,
     INDEX_ENTRIES, INDEX_META, INDEX_SPEC,
 } from "./idb_schema.js";

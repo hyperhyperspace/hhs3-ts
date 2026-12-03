@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import Database from "better-sqlite3";
-import { ingestChanges, projectGroup, QueryEngine, syncGroup, WriteRefusedError, type TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { ingestChanges, projectGroup, QueryEngine, syncGroup, TARGET_FORMAT, WriteRefusedError, type TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
 
 import { SqliteTarget } from "../src/sqlite_target.js";
@@ -330,6 +330,49 @@ export const sqliteWriterTests = {
                     unhandled.stop();
                     engine.close();
                     if (db.open) db.close();
+                }
+            },
+        },
+        {
+            name: '[ADPTS-SQL36] a new file records TARGET_FORMAT once projected, an old one never does, and inspect reads an old file\'s format and pending count without writing',
+            invoke: async () => {
+                const { file, remove } = tempFile();
+                const readOnly = (): Database.Database => new Database(file, { readonly: true, fileMustExist: true });
+                const schemaOf = (db: Database.Database): string => JSON.stringify(db.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY name').all());
+                try {
+                    const empty = new Database(file);
+                    assertEquals(SqliteTarget.inspect(empty), undefined, 'an empty file holds no target');
+                    empty.close();
+
+                    const hostDb = new Database(file);
+                    const host = new SqliteTarget(hostDb, { captureChanges: true, dbPath: file });
+                    const { group, admin } = await createTypedGroup();
+                    await projectGroup(group, host);
+                    await recordWriter(host, 'auto', admin);
+                    assertEquals(hostDb.pragma('user_version', { simple: true }), TARGET_FORMAT, 'a new file records the format');
+                    const writer = host.openWriter();
+                    await writer.insert('things', { label: 'a' });
+                    await writer.insert('things', { label: 'b' });
+                    hostDb.pragma('user_version = 0');
+                    host.close();
+                    if (hostDb.open) hostDb.close();
+
+                    const db = readOnly();
+                    const before = schemaOf(db);
+                    const info = SqliteTarget.inspect(db);
+                    assertEquals(info?.format, 0, 'a file that recorded no format is format 0');
+                    assertEquals(info?.pending, 2, 'two inserts not yet ingested');
+                    assertEquals(schemaOf(db), before, 'inspect changes nothing');
+                    db.close();
+
+                    const again = new SqliteTarget(new Database(file), { captureChanges: true, dbPath: file });
+                    await again.hasPendingChanges();
+                    again.close();
+                    const after = readOnly();
+                    assertEquals(after.pragma('user_version', { simple: true }), 0, 'opening an old file as a target leaves it at 0');
+                    after.close();
+                } finally {
+                    remove();
                 }
             },
         },

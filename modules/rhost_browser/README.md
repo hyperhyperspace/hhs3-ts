@@ -38,7 +38,7 @@ The client channel is not the mesh's BroadcastChannel (`hhs3-mesh-bc`) and not t
 
 ## Serving and standby
 
-`serve(app, host)` is what a tab calls.
+`serve(app, host, options?)` is what a tab calls. `options` are rhost's `StartOptions` (`forceRebuild`, see [rhost's Projection format](../rhost#projection-format)), for the start `serve` makes at once; a takeover later starts without them.
 
 - The tab that gets the lock runs `host.start()`: update, sync from the merged mesh document, projection, file mounts, and the client listener. `serve` resolves once that tab is serving, and holds the lock until `stop` or the tab closes.
 - A tab that finds the lock held stays queued. `serve` resolves once the current host has answered status. When the holder closes, the next queued tab starts the host. A tab that never calls `serve` does not take the lock.

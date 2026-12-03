@@ -29,7 +29,7 @@ import {
     CapturedChangeId, ChangeRecord, mergeChangeRecord, RowRevert, opEventRows, withLocalIds,
     checkWritable, checkWrite, keyLookups, memberTableNames, recordedWriterKeyId, WriteRefusedError,
     type CheckedWrite, type RowValues as WriteValues, type RowWriter, type TableNameIndex, type TableShape,
-    type WritableTarget, type WriteContext,
+    type WritableTarget, type WriteContext, type TargetFormatInfo,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import {
     checkQuery, compareSortTuples, evalWhere, normalizeOrder, projectColumns, queryColumnType, rowOnSide,
@@ -52,7 +52,7 @@ import {
     INDEX_ENTRIES, INDEX_META, INDEX_SPEC, KEYS, OP_EVENTS, OUTBOX, ROWS, SYNC, TABLE_META,
     type CaptureConfigRecord, type CheckpointRecord, type CounterRecord, type IndexEntryRecord,
     type IndexSpecRecord, type KeyRecord, type OpEventRecord, type OutboxRecord, type RowRecord,
-    type SyncRecord, type TableMetaRecord, type WriterRecordRecord, WRITER_RECORD_KEY, reqToPromise,
+    type SyncRecord, type TableMetaRecord, type WriterRecordRecord, WRITER_RECORD_KEY, reqToPromise, inspectDatabase,
 } from "./idb_schema.js";
 
 // Runs one of the facade's write steps on a request of its own: resolves with
@@ -154,6 +154,16 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
         this.ensureOpen();
         if (this._database === undefined) this._database = new FacadeDatabase(this);
         return this._database;
+    }
+
+    // What a database says about itself as a target, without creating or
+    // changing anything: undefined when it doesn't exist, else its format and
+    // how many changes its outbox holds (rdb_adapter's projectionFormatCheck).
+    static async inspect(name: string, factory: IDBFactory | undefined = globalThis.indexedDB): Promise<TargetFormatInfo | undefined> {
+        if (factory === undefined) {
+            throw new Error('No IndexedDB factory available; pass one in non-browser environments');
+        }
+        return inspectDatabase(name, factory);
     }
 
     static async open(name: string, opts: IdbTargetOptions = {}): Promise<IdbTarget> {

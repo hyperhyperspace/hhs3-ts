@@ -5,10 +5,11 @@
 import "fake-indexeddb/auto";
 
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { projectGroup, QueryEngine, syncGroup, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { projectGroup, QueryEngine, syncGroup, TARGET_FORMAT, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
 
 import { IdbTarget } from "../src/idb_target.js";
+import { CAPTURE_CONFIG, FORMAT_KEY } from "../src/idb_schema.js";
 
 let counter = 0;
 const uniqueDbName = (label: string): string => `writer-${label}-${Date.now()}-${counter++}`;
@@ -185,7 +186,57 @@ const closedTargetCase = {
     },
 };
 
+const request = <T>(req: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+});
+
+// Runs `step` on the capture config store of an existing database, over a
+// connection of its own.
+async function withCaptureConfig<T>(name: string, mode: IDBTransactionMode, step: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    const db = await request(indexedDB.open(name));
+    try {
+        return await request(step(db.transaction(CAPTURE_CONFIG, mode).objectStore(CAPTURE_CONFIG)));
+    } finally {
+        db.close();
+    }
+}
+
+const targetFormatCase = {
+    name: '[ADPTI-18] a new database records TARGET_FORMAT, inspect reads a database\'s format and pending count and creates none that is missing, and an open target lets a delete through',
+    invoke: async () => {
+        const missing = uniqueDbName('format-missing');
+        assertEquals(await IdbTarget.inspect(missing), undefined, 'no such database');
+        assertTrue(!(await indexedDB.databases()).some((d) => d.name === missing), 'and inspect created none');
+
+        const name = uniqueDbName('format');
+        const host = await IdbTarget.open(name, { captureChanges: true });
+        const { group, admin } = await createTypedGroup();
+        try {
+            const record = await withCaptureConfig(name, 'readonly', (store) => store.get(FORMAT_KEY)) as { value: number } | undefined;
+            assertEquals(record?.value, TARGET_FORMAT, 'a new database records the format');
+            assertEquals((await IdbTarget.inspect(name))?.format, TARGET_FORMAT, 'which inspect reads');
+
+            await projectGroup(group, host);
+            await recordWriter(host, 'auto', admin);
+            const writer = host.openWriter();
+            await writer.insert('things', { label: 'a' });
+            await writer.insert('things', { label: 'b' });
+            await withCaptureConfig(name, 'readwrite', (store) => store.delete(FORMAT_KEY));
+            const info = await IdbTarget.inspect(name);
+            assertEquals(info?.format, 0, 'a database that recorded no format is format 0');
+            assertEquals(info?.pending, 2, 'two inserts not yet ingested');
+
+            // A rebuild deletes the database while targets have it open.
+            await request(indexedDB.deleteDatabase(name) as IDBRequest<unknown>);
+            assertEquals(await IdbTarget.inspect(name), undefined, 'the delete went through');
+        } finally {
+            host.close();
+        }
+    },
+};
+
 export const idbWriterTests = {
     title: '[ADPTI] IndexedDB: HIP-20 writer on a second target',
-    tests: [observerCase(true), observerCase(false), rowHashCase, canWriteCase, opEventsCase, closedTargetCase],
+    tests: [observerCase(true), observerCase(false), rowHashCase, canWriteCase, opEventsCase, closedTargetCase, targetFormatCase],
 };

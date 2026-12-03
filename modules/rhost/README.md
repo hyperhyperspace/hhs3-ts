@@ -95,13 +95,23 @@ await app.close();
   - `params` gives values for the params the release newly declares, in the same forms as `app.json`. A name the release doesn't declare, or one the database already has, is refused. Nothing is written: the database keeps the values.
   - `paramNeeds({ release?, params? })` lists the params such a deploy would still need.
 - **`project()`** brings the host's projection up to date and stops it again, so the target is current without the host running. A running host already projects, so it does nothing.
-- **`start(name?)` and `stop(name?)`** start and stop hosts one by one; without a name they act on every host.
-  - A started host holds the platform's lock for it, updates, checks the app's `allow` entries, starts sync with its `sync` settings and the authorizer from `allow`, and opens its projection with the host's key as writer.
+- **`start(name?, { forceRebuild? })` and `stop(name?)`** start and stop hosts one by one; without a name they act on every host.
+  - A started host holds the platform's lock for it, checks its projection target (see [Projection format](#projection-format)), updates, checks the app's `allow` entries, starts sync with its `sync` settings and the authorizer from `allow`, and opens its projection with the host's key as writer.
   - Last, it listens for clients when the platform can (`run/rhost.sock` on Node).
   - Neither `create` nor `join` starts a host.
 - **`remove(name)`** stops the host, closes its replica and deletes it.
 
 A host's key is unlocked once per app, by key id: relabeling it in the keystore changes nothing, and the public key `host.json` records must match. When the keystore has no such key, the error names the host, the label, the short key id and the keystore (`platform.keystoreLocation`).
+
+## Projection format
+
+A host's projection target records the format of its storage ([rdb_adapter's Target format](../rdb_adapter#target-format)). `start()` and `project()` check it once they hold the host's lock, before anything else touches the target: before `update()`, sync and the projection.
+
+- A target in an older format with an empty outbox is deleted and projected anew from the replica, since nothing is lost. The app's issue reporter gets a `projection-rebuilt` report, `low`: `projection of host 'default' rebuilt: format 0 → 1`.
+- A target in an older format that holds local changes not yet ingested, or one made by newer code, is left as it is, and the start throws `OutdatedProjectionError`. The error carries `format`, `current` and `pending`, and the host's `lastError` is its message. rhost exports it, with `TARGET_FORMAT` and `TargetFormatInfo`.
+- `start(name?, { forceRebuild: true })` rebuilds such a target anyway and drops its pending changes. The report is then `moderate`, and says how many were dropped. The option is for that start only; without a name, it applies to every host. A start that joins one already in flight keeps that one's options. `project()` never forces.
+
+The platform reads and deletes targets through `inspectProjection` and `deleteProjection` (see [Platform](#platform)). A platform without them, like the tests' memory platform, skips the check.
 
 ## Clients
 
@@ -275,6 +285,8 @@ interface HostPlatform {
     hosts: HostStore;   // list, read, create(name, build), update(name, record), openReplica(name), remove
     meshFactory: SyncMeshFactory;
     projectionTarget(host: string, config: ProjectionConfig): Promise<BidirectionalTarget>;
+    inspectProjection?(host: string, config: ProjectionConfig): Promise<TargetFormatInfo | undefined>; // read-only
+    deleteProjection?(host: string, config: ProjectionConfig): Promise<void>;
     filesDirectory(host: string, mount: FilesMountConfig): Promise<FileDirectory>;
     acquireLock?(host: string): Promise<() => Promise<void>>;
     listen?(host: string, onConnection: (connection: Connection) => void): Promise<() => Promise<void>>;

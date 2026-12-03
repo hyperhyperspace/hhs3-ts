@@ -3,12 +3,14 @@ import { connect } from "node:net";
 import { join } from "node:path";
 
 import { chacha20Poly1305, createIdentity, random, SIGNING_ED25519, type PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { formatReleases } from "@hyper-hyper-space/hhs3_rhost";
+import { formatReleases, OutdatedProjectionError, TARGET_FORMAT } from "@hyper-hyper-space/hhs3_rhost";
+import { SqliteTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_sqlite";
 import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
 import {
     LineDecoder, decodeServerMessage, encodeMessage, type HostStatus, type ServerMessage,
 } from "@hyper-hyper-space/hhs3_rhost_client";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing, type IssueReport } from "@hyper-hyper-space/hhs3_util";
+import Database from "better-sqlite3";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import { scrypt } from "@noble/hashes/scrypt.js";
 
@@ -363,6 +365,93 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
                     assertTrue(refused.includes("no host 'default'"), `a host that was removed is not updated (${refused})`);
                     assertTrue(!existsSync(folder), 'and its folder is not made again');
                     assertEquals((await hosts.list()).length, 0, 'no host is left');
+                } finally {
+                    await app.close();
+                }
+            });
+        },
+    },
+    {
+        name: '[RHOST_NODE08] a projection file in an older format is rebuilt when its outbox is empty, refused before anything starts when it holds changes or is newer, and rebuilt anyway with forceRebuild',
+        invoke: async () => {
+            const { v100 } = await editorReleases();
+            await withDir('rh-format-', async (dir) => {
+                const appDir = await newApp(dir, [v100]);
+                const options = appOptions(dir);
+                let meshes = 0;
+                const reports: IssueReport[] = [];
+                const app = await openApp(appDir, {
+                    ...options,
+                    meshFactory: (config, runtime) => { meshes++; return options.meshFactory(config, runtime); },
+                    report: (report) => { reports.push(report); },
+                });
+                const data = join(appDir, 'hosts', 'default', 'db', 'data.sqlite');
+                const projected = (): boolean => tableHas(data, 'user_identities')
+                    && readApp(data, (db) => db.prepare("SELECT 1 FROM user_identities WHERE name = 'Admin'").get() !== undefined);
+                const format = (): unknown => readApp(data, (db) => db.pragma('user_version', { simple: true }));
+                const setFormat = (value: number): void => {
+                    const db = new Database(data);
+                    try { db.pragma(`user_version = ${value}`); } finally { db.close(); }
+                };
+                const rebuilt = (): IssueReport[] => reports.filter((r) => r.kind === 'projection-rebuilt');
+                const refusedStart = async (): Promise<OutdatedProjectionError> => {
+                    try {
+                        await app.start('default');
+                    } catch (e) {
+                        assertTrue(e instanceof OutdatedProjectionError, `refused with OutdatedProjectionError, not ${String(e)}`);
+                        return e as OutdatedProjectionError;
+                    }
+                    throw new Error('the start was not refused');
+                };
+                try {
+                    await app.create(undefined, hostSetup());
+                    await app.start('default');
+                    await waitFor(projected, 'the first projection');
+                    assertEquals(format(), TARGET_FORMAT, 'a new projection file records the format');
+                    assertEquals(rebuilt().length, 0, 'a new file is no rebuild');
+                    await app.stop('default');
+
+                    setFormat(0);
+                    await app.start('default');
+                    await waitFor(projected, 'the rebuilt projection');
+                    assertEquals(format(), TARGET_FORMAT, 'an older file with nothing pending is rebuilt in this format');
+                    assertEquals(rebuilt().length, 1, 'and reported');
+                    assertEquals(rebuilt()[0]!.message, `projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}`, 'the report');
+                    assertEquals(rebuilt()[0]!.severity, 'low', 'nothing was lost');
+                    await app.stop('default');
+
+                    // A client writes while the host is stopped: the change waits in the outbox.
+                    const client = new SqliteTarget(new Database(data), { dbPath: data });
+                    await client.openWriter().insert('doc_pages', { title: 'pending', deleted: false });
+                    client.close();
+                    setFormat(0);
+                    const before = await fs.readFile(data);
+                    meshes = 0;
+                    const host = await app.host('default');
+                    const err = await refusedStart();
+                    assertEquals(err.format, 0, "the error names the file's format");
+                    assertEquals(err.pending, 1, 'and the change not yet ingested');
+                    assertEquals(host.lastError, err.message, 'the host shows it as its last error');
+                    assertTrue(!host.running, 'the host is not running');
+                    assertEquals(meshes, 0, 'no mesh was started');
+                    assertTrue((await fs.readFile(data)).equals(before), 'the file is untouched');
+                    assertEquals(rebuilt().length, 1, 'no rebuild was reported');
+
+                    await app.start('default', { forceRebuild: true });
+                    await waitFor(projected, 'the forced rebuild');
+                    assertEquals(format(), TARGET_FORMAT, 'forceRebuild rebuilds it');
+                    assertEquals(readApp(data, (db) => (db.prepare("SELECT COUNT(*) AS n FROM doc_pages WHERE title = 'pending'").get() as { n: number }).n), 0,
+                        'without the dropped change');
+                    assertEquals(rebuilt()[1]?.message,
+                        `projection of host 'default' rebuilt: format 0 → ${TARGET_FORMAT}, 1 local change not yet ingested dropped`, 'and says so');
+                    assertEquals(rebuilt()[1]?.severity, 'moderate', 'a change was lost');
+                    await app.stop('default');
+
+                    setFormat(TARGET_FORMAT + 1);
+                    const newer = await refusedStart();
+                    assertEquals(newer.format, TARGET_FORMAT + 1, 'a file made by newer code is refused');
+                    assertEquals(newer.pending, 0, 'even with nothing pending');
+                    assertEquals(format(), TARGET_FORMAT + 1, 'and left as it was');
                 } finally {
                     await app.close();
                 }

@@ -25,6 +25,9 @@ export class IdbEnv {
     constructor(db: IDBDatabase, factory: IDBFactory) {
         this.db = db;
         this.factory = factory;
+        // Another connection is upgrading or deleting the database, as a
+        // rebuild of an outdated target does: let it, instead of blocking it.
+        db.onversionchange = () => { db.close(); };
     }
 
     static async open(name: string, factory: IDBFactory): Promise<IdbEnv> {

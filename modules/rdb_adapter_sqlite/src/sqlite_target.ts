@@ -52,7 +52,7 @@ import {
     BoundWhereExpr, BoundOperand, CapturedBatch, CapturedChange, OrderBySpec, ProjectedRow,
     QueryableTarget, ReactiveChangeTarget, SingleTableQueryPlan,
     TargetCommitEvent, TargetCommitListener, TargetRowChange,
-    CheckpointMovedError, PendingChangesError, DEFAULT_KEY_TABLE, IndexDecl, IndexSpec, IndexState, IndexTarget, IngestSettle,
+    CheckpointMovedError, PendingChangesError, DEFAULT_KEY_TABLE, TARGET_FORMAT, type TargetFormatInfo, IndexDecl, IndexSpec, IndexState, IndexTarget, IngestSettle,
     KeyIndex, MaterializationTarget, MaterializedChangeSource, OpEvent, OpEventQuery, OpEventReason,
     ResolvedIndex, resolveOpEventQuery, RowAction, RowIdentityIndex, SchemaAction, StoredOpEvent, SyncMapping,
     type SyncStatus, versionsEqual, WriterRecord, WriterRecordStore,
@@ -346,6 +346,21 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         return this.readCheckpoint(groupId);
     }
 
+    // What a database says about itself as a target, read without writing
+    // anything, whatever code made it: undefined when no target was made in it
+    // yet, else its format (PRAGMA user_version, 0 when none was recorded) and
+    // how many changes its outbox holds (TARGET_FORMAT, projectionFormatCheck).
+    static inspect(db: Database.Database): TargetFormatInfo | undefined {
+        const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'rdb\\_%' ESCAPE '\\'")
+            .all() as { name: string }[]).map((r) => r.name));
+        if (tables.size === 0) return undefined;
+        const format = db.pragma('user_version', { simple: true }) as number;
+        const pending = tables.has('rdb_outbox')
+            ? (db.prepare('SELECT COUNT(*) AS n FROM rdb_outbox').get() as { n: number }).n
+            : 0;
+        return { format, pending };
+    }
+
     // Release this connection: disarm the WAL/poll monitor and close the
     // better-sqlite3 handle (checkpoints and drops -wal/-shm when this is
     // the last connection). Idempotent. RdbProjection.stop() calls this.
@@ -477,6 +492,10 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         // journal, which never creates a `-wal` file). Enabling it here keeps the
         // caller from having to know about the change-signal strategy.
         if (this.walPath !== undefined) this.db.pragma('journal_mode = WAL');
+        // A database with no target in it yet gets this code's format. One made
+        // earlier keeps what it recorded: 0 when it recorded none.
+        const fresh = this.db.prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rdb_checkpoint'").get() === undefined;
         this.db.exec(
             // `end_observes`: the observes an end of a pass recorded beside the
             // checkpoint, a json array, cleared by every settle (HIP-29). A
@@ -509,6 +528,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             + 'CREATE TABLE IF NOT EXISTS rdb_index_meta ('
             + '"table" TEXT NOT NULL, name TEXT NOT NULL, group_id TEXT NOT NULL, def TEXT NOT NULL, '
             + 'fingerprint TEXT NOT NULL, PRIMARY KEY ("table", name));');
+        if (fresh) this.db.pragma(`user_version = ${TARGET_FORMAT}`);
 
         // Migration: older sync tables predate the `status` column. Add it where
         // missing so upsert/delete/reserve can record lifecycle status.

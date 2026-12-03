@@ -10,6 +10,7 @@ import {
     CatalogUpdateError, RDbImpl, catalogStatus, compareSemver, deployCatalogRelease,
     type CatalogParamDecl, type ParamValue, type RCatalogImpl,
 } from "@hyper-hyper-space/hhs3_rdb";
+import { projectionFormatCheck, TARGET_FORMAT } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import type { RdbProjection } from "@hyper-hyper-space/hhs3_rdb_projection";
 import { RdbRuntime, type KeyRecord, type KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
 import type { ClientParam, ClientRelease, HostStatus, RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
@@ -52,6 +53,12 @@ export type UpdateReport = {
 export type DeployReport = { host: string; deployed: ShippedInfo };
 
 export type StartResult = { host: string; error?: string };
+
+// `forceRebuild`: a projection target that can't be rebuilt without losing
+// something (local changes not yet ingested, or a target made by newer code)
+// is rebuilt anyway, dropping them. Without it, start refuses with
+// OutdatedProjectionError. For this start only; never a setting.
+export type StartOptions = { forceRebuild?: boolean };
 
 export type RhostOptions = { report?: IssueReporter };
 
@@ -399,15 +406,15 @@ export class Rhost {
 
     // A named host that fails to start throws; with no name, each failure is
     // recorded and the other hosts still start.
-    async start(name?: string): Promise<StartResult[]> {
+    async start(name?: string, options: StartOptions = {}): Promise<StartResult[]> {
         if (name !== undefined) {
-            await (await this.host(name)).start();
+            await (await this.host(name)).start(options);
             return [{ host: name }];
         }
         const results: StartResult[] = [];
         for (const n of await this.hosts()) {
             try {
-                await (await this.host(n)).start();
+                await (await this.host(n)).start(options);
                 results.push({ host: n });
             } catch (err) {
                 results.push({ host: n, error: errorMessage(err) });
@@ -932,6 +939,7 @@ export class Host {
                 releaseLock = await this.app.platform.acquireLock(this.name);
             }
             const identity = await this.identity();
+            await this.checkProjection(false);
             const target = await this.app.platform.projectionTarget(this.name, this.config.projection);
             const indexSpec = projectionIndexSpec(this.config.projection);
             const { projection } = await openProjection({
@@ -951,13 +959,35 @@ export class Host {
         }
     }
 
-    // Takes the host's lock, updates it, then starts its sync and its
-    // projection. On failure, whatever started is stopped again.
-    async start(): Promise<void> {
+    // A projection target made by other code: rebuilt when nothing is lost,
+    // else refused with OutdatedProjectionError unless `force`. Runs while the
+    // host holds its lock and before anything opens the target, so nothing
+    // writes to it meanwhile.
+    private async checkProjection(force: boolean): Promise<void> {
+        const platform = this.app.platform;
+        if (platform.inspectProjection === undefined || platform.deleteProjection === undefined) return;
+        const info = await platform.inspectProjection(this.name, this.config.projection);
+        if (projectionFormatCheck(info, force) !== 'rebuild' || info === undefined) return;
+        await platform.deleteProjection(this.name, this.config.projection);
+        const dropped = info.pending > 0
+            ? `, ${info.pending} local ${info.pending === 1 ? 'change' : 'changes'} not yet ingested dropped`
+            : '';
+        this.app.report?.({
+            source: 'rhost',
+            kind: 'projection-rebuilt',
+            severity: info.pending > 0 ? 'moderate' : 'low',
+            message: `projection of host '${this.name}' rebuilt: format ${info.format} → ${TARGET_FORMAT}${dropped}`,
+        });
+    }
+
+    // Takes the host's lock, checks its projection target, updates it, then
+    // starts its sync and its projection. On failure, whatever started is
+    // stopped again. A start that joins one in flight keeps that one's options.
+    async start(options: StartOptions = {}): Promise<void> {
         if (this.closed) throw new Error(`host '${this.name}' is closed`);
         if (this.services !== undefined) return;
         if (this.starting !== undefined) return this.starting;
-        this.starting = this.runStart();
+        this.starting = this.runStart(options);
         try {
             await this.starting;
         } finally {
@@ -965,13 +995,14 @@ export class Host {
         }
     }
 
-    private async runStart(): Promise<void> {
+    private async runStart(options: StartOptions): Promise<void> {
         const services: Services = {};
         try {
             if (this.app.platform.acquireLock !== undefined) {
                 services.releaseLock = await this.app.platform.acquireLock(this.name);
             }
             const identity = await this.identity();
+            await this.checkProjection(options.forceRebuild === true);
             await this.update();
 
             const lookup = columnLookup(this.runtime.session);
