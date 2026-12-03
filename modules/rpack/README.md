@@ -14,7 +14,7 @@ Three decisions have to be made, by three different parties, before a device sta
 
 A single migration, applied because the developer published it, would change every instance at once. That includes instances whose admin has not accepted the new shape, and devices whose installed software has no code for the new columns and rules. Reading those columns with old code, or enforcing new rules the user interface was not built for, is how a replica corrupts its own view of data it is supposed to keep.
 
-So the three decisions stay separate, and each one is a different verb in [Rdb](../rdb#databases-catalogs-and-releases).
+So the three decisions stay separate, and each one is a different verb in [Rdb](../rdb/INTERNALS.md#databases-catalogs-and-releases).
 
 **Release** is the developer's. A catalog is a signed history of versions. Each version records what changed from its parents: group definitions it adds, and the schema version it sets for groups that already exist. Every replica checks that signature from the file itself. The developer can be offline, and the peer that delivered the file is not the authority.
 

@@ -22,7 +22,7 @@ An entry is VOID when a row op it carries fails its restriction predicate or
 makes an FK reference whose target is not live, evaluated at-use at the op's own
 position observed from the view's `from`. (Which references an op makes, and
 what its checks read after a concurrent re-add of its column or table, is in
-the README, under *What an operation answers for*.) That computation recurses, and the
+[INTERNALS.md](./INTERNALS.md#what-an-operation-answers-for), under *What an operation answers for*.) That computation recurses, and the
 recursion is exactly a **normal logic program** (Datalog with negation):
 
 - **Facts.** The genesis create entry is fiat — never voided. Ref-advances

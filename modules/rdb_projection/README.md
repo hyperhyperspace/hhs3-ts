@@ -91,7 +91,7 @@ A query runs only while something uses it, as [rdb_adapter's Subscriptions and s
 
 ## File mounts
 
-`projection.reconcileFiles(mounts, open, opts?)` keeps each `{ name, path }` FILES member (an [RBlobStore and an RFileMap](../rdb#files)) in sync with a folder. `open(mount)` returns the folder as a `FileDirectory`: `list`, `stat`, `read` (streamed chunks), `write` (atomic replace, creating parents), `remove`, `rename`, `ensureDir`, `preserve` (folders that stay when they empty), and an optional `watch` hint. `MemoryDirectory` is here for tests; [rdb_files_node](../rdb_files_node) and [rdb_files_web](../rdb_files_web) are the real ones.
+`projection.reconcileFiles(mounts, open, opts?)` keeps each `{ name, path }` FILES member (an [RBlobStore and an RFileMap](../rdb/INTERNALS.md#files)) in sync with a folder. `open(mount)` returns the folder as a `FileDirectory`: `list`, `stat`, `read` (streamed chunks), `write` (atomic replace, creating parents), `remove`, `rename`, `ensureDir`, `preserve` (folders that stay when they empty), and an optional `watch` hint. `MemoryDirectory` is here for tests; [rdb_files_node](../rdb_files_node) and [rdb_files_web](../rdb_files_web) are the real ones.
 
 ```typescript
 const report = await projection.reconcileFiles([{ name: 'media', path: 'media' }], (m) => NodeDirectory.open(join(dir, m.path)));

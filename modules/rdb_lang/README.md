@@ -139,7 +139,7 @@ USE DATABASE store_prod;
 
 ### Catalog FILES
 
-A `FILES` item defines a file store for every database that deploys it (an RBlobStore and an RFileMap, see [rdb](../rdb#files)), bound to one table group of the catalog:
+A `FILES` item defines a file store for every database that deploys it (an RBlobStore and an RFileMap, see [rdb](../rdb/INTERNALS.md#files)), bound to one table group of the catalog:
 
 ```sql
 FILES name [BIND alias => group] USING IDENTITIES alias.table ALLOW WRITE IF predicate
@@ -160,7 +160,7 @@ ALTER CATALOG editor VERSION '1.1.0' AS (
 
 - Without `BIND`, the alias is the group name, taken from the qualifier of `USING IDENTITIES` and resolved like a `BIND` target. `BIND` is only needed when that name is ambiguous (`'user' names several catalog groups; use #hash`): `BIND u => #ab12cd34 USING IDENTITIES u.identities`.
 - A FILES has no tables of its own, so the identity table and every table `ALLOW WRITE IF` reads are qualified with its one alias, and must exist in the bound group's schema at its version in the release (the identity table as an `IDENTITY PROVIDER`). Each column an `EXISTS ... WHERE` filters on must exist and be `PUB` (`ALLOW WRITE IF reads user.caps.memo, which isn't PUB in caps`). `$author` is the op's author; there is no subject row. `ALLOW WRITE IF true` still needs the author's key in the identity table, since every op is signed.
-- These checks apply when the FILES is added. A later `UPDATE SCHEMA` of its group that drops a table or column it reads is accepted, and the FILES becomes read-only (see [rdb](../rdb#files)).
+- These checks apply when the FILES is added. A later `UPDATE SCHEMA` of its group that drops a table or column it reads is accepted, and the FILES becomes read-only (see [rdb](../rdb/INTERNALS.md#files)).
 - The name shares the release's namespace with its groups. A FILES definition never changes: publish a new name instead. The dump renders `BIND` only when it is needed.
 - `FILES` (at the start of a catalog item or after `ADD`) and `WRITE` (after `ALLOW` in a FILES item) are contextual keywords; `files` and `write` stay valid names.
 
@@ -203,7 +203,7 @@ BUNDLE ON shop_prod (
 );
 ```
 
-- `NULL` as a column's value sets the column to NULL, in `INSERT` and in `UPDATE ... SET col = NULL`, alone or inside a `BUNDLE`: `INSERT INTO shop_prod.products (sku, name, memo) VALUES ('C', 'Gizmo', NULL);`. The column must be nullable. As in SQL, an explicit `NULL` wins over the column's `DEFAULT`, and a column left out of an `INSERT` gets the `DEFAULT`. See [Nulls and defaults](../rdb#nulls-and-defaults) for what a NULL does under concurrency.
+- `NULL` as a column's value sets the column to NULL, in `INSERT` and in `UPDATE ... SET col = NULL`, alone or inside a `BUNDLE`: `INSERT INTO shop_prod.products (sku, name, memo) VALUES ('C', 'Gizmo', NULL);`. The column must be nullable. As in SQL, an explicit `NULL` wins over the column's `DEFAULT`, and a column left out of an `INSERT` gets the `DEFAULT`. See [Nulls and defaults](../rdb/INTERNALS.md#nulls-and-defaults) for what a NULL does under concurrency.
 - `NULL` is an error everywhere else a value goes: the `uuid` pseudo-column, a `rowId`, a `:param`, a catalog's `WITH ROWS`, and a `DEFAULT`.
 
 Queries and history:
@@ -308,7 +308,7 @@ ALTER SCHEMA shop AS (
 );
 ```
 
-Deploying an FK never fails on existing data: the deploy deletes the rows that don't honor it (a value that isn't the `rowId` of a live target), along with rows that point at them through other FKs the same deploy adds. See [rdb](../rdb#schema-evolution-and-incarnations).
+Deploying an FK never fails on existing data: the deploy deletes the rows that don't honor it (a value that isn't the `rowId` of a live target), along with rows that point at them through other FKs the same deploy adds. See [rdb](../rdb/INTERNALS.md#schema-evolution-and-incarnations).
 
 ## Allow Rules
 
@@ -357,7 +357,7 @@ ALLOW UPDATE REF users IF EXISTS (users.caps
 
 `ALLOW DEPLOY IF ...` is evaluated when a schema version is deployed to the group (by the catalog planner, for `UPDATE CATALOG`). Without it, the group of a database with creators accepts deploys from those creators only, whose keys the group embeds for verification, with or without `USING IDENTITIES`. `ALLOW UPDATE REF <binding> IF ...` gates who may advance the observed version of a bound foreign group via `UPDATE REF`. Both use object context: `$author` is available, but there is no subject row, and a gate that reads it needs `USING IDENTITIES`.
 
-Both gates name tables in the group's scope (see [Allow-rule column references](#allow-rule-column-references)). `ALLOW UPDATE REF users IF EXISTS (users.caps ...)` reads the version of `users` being imported, so an author may import a version in which they hold the capability. When `users` also holds the group's identities, the author's key is verified against that version too, so an identity just registered in `users` may import the version that registers it (see rdb's [Identities](../rdb#identities)). A gate on one binding may also read another binding, or the group's own tables: those it reads as a row's `ALLOW` rule does, at the position of the update. Gates may not read each other's bindings in a cycle: a gate on `a` that reads `b.caps` and a gate on `b` that reads `a.caps` are rejected when the group is created.
+Both gates name tables in the group's scope (see [Allow-rule column references](#allow-rule-column-references)). `ALLOW UPDATE REF users IF EXISTS (users.caps ...)` reads the version of `users` being imported, so an author may import a version in which they hold the capability. When `users` also holds the group's identities, the author's key is verified against that version too, so an identity just registered in `users` may import the version that registers it (see rdb's [Identities](../rdb/INTERNALS.md#identities)). A gate on one binding may also read another binding, or the group's own tables: those it reads as a row's `ALLOW` rule does, at the position of the update. Gates may not read each other's bindings in a cycle: a gate on `a` that reads `b.caps` and a gate on `b` that reads `a.caps` are rejected when the group is created.
 
 A deploy or ref update is signed only when its gate reads `$author`. The planner signs such deploys with the statement's author. `UPDATE REF` without `BY` signs with the default author when the binding's gate reads `$author`, and is unauthored otherwise. A gate that reads `$author` requires an authored `UPDATE REF`; the other bindings accept `BY NOBODY`.
 

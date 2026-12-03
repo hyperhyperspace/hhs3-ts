@@ -1,92 +1,112 @@
 # Hyper Hyper Space Sync Engine 3.0 (TypeScript)
 
-This is the monorepo for the TypeScript version of [Hyper Hyper Space](https://www.hyperhyperspace.org), version 3.0 [(roadmap)](https://www.hyperhyperspace.org/work-plan-2025.html).
+This is the monorepo for version 3.0 (TypeScript) of [Hyper Hyper Space](https://www.hyperhyperspace.org).
 
 Hyper Hyper Space is a data sync engine focused on **Authority Decentralization**. It enables applications to run locally with full autonomy, and to sync their state securely over the open Internet even in the presence of malfunctioning or adversarial peers. Furthermore, it provides support for sophisticated behavioral rules, intended to enable applications that foster cooperative and productive interactions.
 
-This new version has three main goals:
+This version is built around three main goals:
 
-- **Greater modularization**. Previous versions of Hyper Hyper Space were bundled as a monolithic JavaScript app for usage in web browsers. While we still see the browser as a possible target, we're now trying to build a collection of modules that can be re-used on any platform. See below for the modules that have been ported to v3 so far.
-- **A new data model**. We've developed a new formalism for coordination-free replication, **Monotone View Types**, in which observations are monotonic but explicitly version-scoped, allowing historical views to be refined as additional information becomes available. MVTs are a powerful *monotonic transformation* mechanism, that helps application developers create coordination-free approximations for applications in any domain. Learn more in the **[mvt** module](modules/mvt).
-- **Database integration**. HHSv3 can be used as a secure, self-verifying bi-directional database replication protocol through the **[Rdb](modules/rdb)** co-transactional database engine and its **[projection](modules/rdb_projection)** mechanism, with **[adapters](modules/rdb_adapter/)** for [SQLite](modules/rdb_adapter_sqlite/) and [IndexedDb](modules/rdb_adapter_idb/).
+- **Greater modularization**. Previous versions of Hyper Hyper Space were bundled as a monolithic JavaScript framework for web browsers. Version 3 is architected as a composable collection of TypeScript modules targeting both **Node.js** and **web browsers** as first-class platforms, from low-level storage and transports up to turnkey application hosts.
+- **A new data model**. We developed a formalism for coordination-free replication, **Monotone View Types**, in which observations are monotonic but explicitly version-scoped, allowing historical views to be refined as additional information becomes available. MVTs act as a *monotonic transformation* mechanism that helps application developers create coordination-free approximations for applications in any domain. Learn more in the **[mvt](modules/mvt)** module.
+- **Database integration**. HHSv3 provides a secure, self-verifying, bi-directional database replication stack centered on the **[Rdb](modules/rdb)** causal/relational engine and **[C-SQL](modules/rdb_lang)**, paired with **[projections](modules/rdb_projection)** and **[adapters](modules/rdb_adapter)** for [SQLite](modules/rdb_adapter_sqlite) and [IndexedDB](modules/rdb_adapter_idb), portable reactive queries and [React bindings](modules/rdb_react), and release/host tooling ([rpack](modules/rpack), [rhost](modules/rhost)).
 
 ### Current status
 
-The core sync engine is complete: the `dag` storage layer, `mvt` (Monotone View Types), `replica`, `sync` (synchronizer), and `mesh` (networking, plus transports and tracker) layers are all implemented and working together to enable live peer-to-peer state synchronization. A formal [protocol specification](modules/replica/SPECS.md) covers the full architecture — from authenticated mesh channels through DAG exchange to type-level validation. Standard replicable types (**RSet** and **RCap**, with permissioned RSet composition) are available in the `std_types` module. The **Causal/Relational database** modules `rdb`, `rdb_lang`, `rdb_runtime`, `rdb_repl`, and `rdb_tools` are implemented (causal relational MVT model, C-SQL, browser-safe runtime, portable REPL tooling, and Node CLI). `rdb_repl_web` is an ephemeral browser REPL; try the live [Causal DB demo](https://www.hyperhyperspace.org/db-demo/). The `rdb_adapter` family (`rdb_adapter`, `rdb_adapter_sqlite`, `rdb_adapter_idb`, `rdb_adapter_test`, `rdb_adapter_test_gen`, and `rdb_projection`) projects an RDb into a regular relational database (SQLite, IndexedDB, or in-memory) and ingests local edits back, with `rdb_projection` supervising replica-wide, reactive bidirectional sync and mounting catalog FILES members as folders through `rdb_files_node` (local filesystem) and `rdb_files_web` (OPFS or a picked folder). `rpack` turns a catalog repository into signed release files (a catalog release and its past) that install and verify offline. `rhost` runs an app's databases on a device, one host per database, each with its own key and network settings: it installs those releases, deploys, syncs, and projects. It is browser-safe; `rhost_node` is the Node platform, `rhost_client` is the dependency-free client interface, and `rhost_client_node` reaches a running host over `rhost.sock` and its projected database. The `rdb`, `rpack`, `rhost`, and `rkeys` commands are the `rdb_tools` CLIs. Please see the individual module specs / README files for details.
+- **Core replication & protocol spec** — The `dag` storage layer (SQLite, IndexedDB, and in-memory), `mvt` (Monotone View Types), `std_types` (**RSet**, **RCap**, and permissioned RSet composition), `replica`, and `sync` layers are complete and covered by a formal [protocol specification](modules/replica/SPECS.md) spanning authenticated channels, DAG exchange, and type-level validation.
+- **Peer-to-peer networking** — `mesh` provides peer discovery, authenticated connection pooling, topic multiplexing, swarm management, and per-swarm authorization across WebSocket (`ws` / `wss`), WebRTC (`rtc://` in browsers and Node, paired with `mesh_signal`), cross-tab `BroadcastChannel`, local folder presence, and `mesh_tracker` discovery servers.
+- **Causal/Relational database & C-SQL** — `rdb` and `rdb_lang` implement schemas, catalogs, table groups, co-transactional conflict resolution, replicated `FILES` stores, and **C-SQL**, alongside a browser-safe runtime (`rdb_runtime`), CLI tooling (`rdb_tools`), and an ephemeral [browser REPL demo](https://www.hyperhyperspace.org/db-demo/) (`rdb_repl_web`).
+- **Bi-directional projections & reactive UI** — `rdb_adapter` and `rdb_projection` materialize an `RDb` into SQLite, IndexedDB, or memory, ingest local edits back into Rdb, mount catalog `FILES` stores as local folders (`rdb_files_node`, `rdb_files_web`), and expose a target-agnostic reactive query and write engine with React 18+ hooks (`rdb_react`).
+- **Packaging & application hosting** — `rpack` compiles reusable schema and application catalog repositories into signed, offline-verifiable release files; `rhost` (with `rhost_node`, `rhost_browser`, and `rhost_client*` SDKs) runs an app's databases on a device — managing keys, mesh sync, upgrade gating, projections, and file mounts; and `rdb_tools` provides the `rdb`, `rpack`, `rhost`, and `rkeys` CLIs.
 
 ### Organization
 
-This monorepo is organized as a collection of modules. This is of course WIP.
+This monorepo is organized into focused modules across four layers, plus design proposals:
 
-**Data**
+**Data & Replication**
 
-- [modules/mvt](modules/mvt) Monotone-View Types: DAG-based replicable object type system with nesting support
-- [modules/replica](modules/replica) A replica that orchestrates Monotone View Type instances for synchronization
-- [modules/dag](modules/dag) A DAG-based append-only log with fast fork/merge & covering operations
-- [modules/dag_sql](modules/dag_sql) SQL-backed storage for DAG entries and indices, using an abstract SQL connection interface
-- [modules/dag_sqlite](modules/dag_sqlite) SQLite bindings for the SQL DAG storage layer
-- [modules/dag_idb](modules/dag_idb) IndexedDB storage backend for DAG entries and indices
-- [modules/dag_test](modules/dag_test) Shared test suites (backend parity, DAG creation helpers) reusable across DAG storage backends
-- [modules/std_types](modules/std_types) Standard replicable types (**RSet**, **RCap**, and permissioned RSet) built on the MVT framework
+- [modules/mvt](modules/mvt) Monotone View Types: DAG-based replicable object type system with nesting and version-scoped views
+- [modules/replica](modules/replica) Replica orchestrating Monotone View Type instances for validation and synchronization
+- [modules/sync](modules/sync) Session-based DAG synchronizer for replicas over the mesh layer
+- [modules/dag](modules/dag) Append-only hash-linked DAG log with fast fork/merge and minimal cover operations
+- [modules/dag_sql](modules/dag_sql) SQL-backed storage for DAG entries and indices over an abstract SQL connection interface
+- [modules/dag_sqlite](modules/dag_sqlite) SQLite bindings (`better-sqlite3`) for the SQL DAG storage layer
+- [modules/dag_idb](modules/dag_idb) Browser-native IndexedDB storage backend for DAG entries and indices
+- [modules/dag_test](modules/dag_test) Shared backend parity and conformance suites reusable across DAG storage backends
+- [modules/std_types](modules/std_types) Standard replicable types (**RSet**, **RCap**, and permissioned RSet) built on MVTs
 
-**Causal/Relational database**
+**Causal/Relational Database**
 
-- [modules/rdb](modules/rdb) Causal/Relational database engine MVTs: RSchema, RTableGroup, RTable, RDb, and the RBlobStore and RFileMap behind catalog FILES
-- [modules/rpack](modules/rpack) Catalog releases: planned from a catalog repository's source and signed, as release files (a signed catalog release and its past) that install and verify offline
-- [modules/rhost](modules/rhost) Runs an app's databases on a device, one host each: installs releases, deploys, syncs and projects (browser-safe)
-- [modules/rhost_node](modules/rhost_node) The Node platform for rhost: app and host folders, SQLite stores, the user's keystore, node mesh, `run/rhost.sock`
-- [modules/rhost_client](modules/rhost_client) The client interface of an rhost host and its wire protocol, with no dependencies
-- [modules/rhost_client_node](modules/rhost_client_node) Reaches an rhost host from a Node app, over `run/rhost.sock` and its projected database
-- [modules/rhost_browser](modules/rhost_browser) The browser platform for rhost: IndexedDB stores, the browser mesh, OPFS file mounts, a Web Lock and a BroadcastChannel
-- [modules/rhost_client_browser](modules/rhost_client_browser) Reaches an rhost host from another browser tab
-- [modules/rdb_lang](modules/rdb_lang) C-SQL: SQL-like language to parse, bind, compile, execute, and reverse-render RDb operations
-- [modules/rdb_runtime](modules/rdb_runtime) Browser-safe runtime: workspace, session, and C-SQL execution
-- [modules/rdb_repl](modules/rdb_repl) Portable presentation and command tooling for RDb
-- [modules/rdb_tools](modules/rdb_tools) Node REPL and CLIs (`rdb`, `rpack`, `rhost`, `rkeys`), script runner
+*Engine, C-SQL & CLI*
+
+- [modules/rdb](modules/rdb) Causal/Relational database engine MVTs: `RSchema`, `RCatalog`, `RTableGroup`, `RTable`, `RDb`, `RDeployGate`, and `RBlobStore` / `RFileMap` behind catalog `FILES`
+- [modules/rdb_lang](modules/rdb_lang) C-SQL: parser, binder, compiler, executor, and reverse renderer for Rdb operations
+- [modules/rdb_runtime](modules/rdb_runtime) Browser-safe runtime: workspace, session, keystore integration, and C-SQL execution
+- [modules/rdb_repl](modules/rdb_repl) Portable interactive presentation, formatting, and meta-command tooling for Rdb
 - [modules/rdb_repl_web](modules/rdb_repl_web) Ephemeral browser REPL ([live demo](https://www.hyperhyperspace.org/db-demo/))
-- [modules/rdb_adapter](modules/rdb_adapter) Engine-agnostic projection/ingestion core (Rdb ⇄ relational database)
-- [modules/rdb_adapter_sqlite](modules/rdb_adapter_sqlite) SQLite `MaterializationTarget` for rdb_adapter
-- [modules/rdb_adapter_idb](modules/rdb_adapter_idb) IndexedDB `MaterializationTarget` for rdb_adapter
-- [modules/rdb_adapter_test](modules/rdb_adapter_test) Backend-agnostic conformance suites + fixtures for rdb_adapter targets
-- [modules/rdb_adapter_test_gen](modules/rdb_adapter_test_gen) Shared pseudo-random RDb history generator for adapter fuzzers
-- [modules/rdb_projection](modules/rdb_projection) Reactive supervisor for replica-wide, bidirectional projection of an RDb, and file mounts of its FILES members
-- [modules/rdb_files_node](modules/rdb_files_node) A file mount's folder on the local filesystem (`NodeDirectory`)
-- [modules/rdb_files_web](modules/rdb_files_web) A file mount's folder in the browser, over OPFS or a picked folder (`HandleDirectory`)
+- [modules/rdb_tools](modules/rdb_tools) Node REPL, script runner, and CLIs (`rdb`, `rpack`, `rhost`, `rkeys`)
 
-**Synchronization**
+*Projections, File Mounts & UI*
 
-- [modules/sync](modules/sync) Synchronizer for the replica module, using the mesh
+- [modules/rdb_adapter](modules/rdb_adapter) Engine-agnostic bi-directional projection/ingestion core, plus the portable reactive `QueryEngine` and diff-aware `RowWriter`
+- [modules/rdb_adapter_sqlite](modules/rdb_adapter_sqlite) SQLite `MaterializationTarget` and outbox capture backend for `rdb_adapter`
+- [modules/rdb_adapter_idb](modules/rdb_adapter_idb) IndexedDB `MaterializationTarget` and outbox capture backend for `rdb_adapter`
+- [modules/rdb_projection](modules/rdb_projection) Reactive supervisor for replica-wide bi-directional projection of an `RDb` and folder mounts of its `FILES` members
+- [modules/rdb_react](modules/rdb_react) React 18+ bindings (`ProjectionProvider`, `useProjection`, `useQuery`, `useWriter`) for reactive projection queries and portable writes
+- [modules/rdb_files_node](modules/rdb_files_node) Local filesystem folder adapter (`NodeDirectory`) for `FILES` mounts
+- [modules/rdb_files_web](modules/rdb_files_web) Browser folder adapter (`HandleDirectory`, over OPFS or a picked directory) for `FILES` mounts
+- [modules/rdb_adapter_test](modules/rdb_adapter_test) Backend-agnostic conformance suites and fixtures for `rdb_adapter` targets
+- [modules/rdb_adapter_test_gen](modules/rdb_adapter_test_gen) Shared pseudo-random Rdb history generator for adapter parity fuzzers
+
+*Packaging & Hosting*
+
+- [modules/rpack](modules/rpack) Declarative versioning and release packaging for reusable schemas and application catalogs into offline-verifiable `.rpack` files
+- [modules/rhost](modules/rhost) Browser-safe host manager: runs an app's databases on a device (one host each), handling releases, deploys, upgrade gating, sync, projections, and file mounts
+- [modules/rhost_node](modules/rhost_node) Node platform for `rhost`: app and host folders, SQLite stores, keystore, Node mesh, and `run/rhost.sock`
+- [modules/rhost_browser](modules/rhost_browser) Browser platform for `rhost`: IndexedDB stores, browser mesh, OPFS file mounts, Web Locks, and `BroadcastChannel`
+- [modules/rhost_client](modules/rhost_client) Dependency-free client interface and wire protocol for communicating with an `rhost` host
+- [modules/rhost_client_node](modules/rhost_client_node) Connects a Node app to a running `rhost` host over `run/rhost.sock` and its projected SQLite database
+- [modules/rhost_client_browser](modules/rhost_client_browser) Connects another browser tab to an `rhost` host and its projected IndexedDB database
 
 **Networking**
 
-- [modules/mesh](modules/mesh) Peer discovery, authentication, connection pooling, topic multiplexing, swarm management, incoming connection handling with topic negotiation, and per-swarm authorization
-- [modules/mesh_ws](modules/mesh_ws) WebSocket transport implementation for the mesh module
-- [modules/mesh_ws_browser](modules/mesh_ws_browser) Outbound-only browser WebSocket transport for the mesh module
-- [modules/mesh_bc](modules/mesh_bc) BroadcastChannel transport and peer discovery for cross-tab mesh
-- [modules/mesh_folder_discovery](modules/mesh_folder_discovery) Node-only peer discovery via presence files in a shared directory
-- [modules/mesh_tracker_client](modules/mesh_tracker_client) Tracker-based peer discovery client (PeerDiscovery implementation)
-- [modules/mesh_tracker](modules/mesh_tracker) Tracker server for peer discovery with identity management
-- [modules/mesh_node](modules/mesh_node) Node mesh factory (WebSocket, folder discovery, optional tracker)
-- [modules/mesh_browser](modules/mesh_browser) Browser mesh factory (dial-only WebSocket, BroadcastChannel, optional tracker)
+- [modules/mesh](modules/mesh) Peer discovery, Noise authentication, connection pooling, topic multiplexing, swarm management, and per-swarm authorization
+- [modules/mesh_node](modules/mesh_node) Node mesh factory (WebSocket, WebRTC via `werift`, folder discovery, and trackers)
+- [modules/mesh_browser](modules/mesh_browser) Browser mesh factory (dial-only WebSocket, WebRTC, `BroadcastChannel`, and trackers)
+- [modules/mesh_ws](modules/mesh_ws) Node WebSocket (`ws` / `wss`) transport implementation for `mesh`
+- [modules/mesh_ws_browser](modules/mesh_ws_browser) Outbound-only browser WebSocket transport for `mesh`
+- [modules/mesh_rtc](modules/mesh_rtc) Shared WebRTC (`rtc://`) protocol pieces: addresses, listener delegations, signaling codec, and data-channel transport
+- [modules/mesh_rtc_node](modules/mesh_rtc_node) Node `rtc://` WebRTC `TransportProvider` (`werift`)
+- [modules/mesh_rtc_browser](modules/mesh_rtc_browser) Browser `rtc://` WebRTC `TransportProvider` (`RTCPeerConnection`)
+- [modules/mesh_signal](modules/mesh_signal) Reference signaling server for the `rtc://` WebRTC mesh transport
+- [modules/mesh_bc](modules/mesh_bc) `BroadcastChannel` transport and peer discovery for cross-tab mesh sync
+- [modules/mesh_folder_discovery](modules/mesh_folder_discovery) Node-only peer discovery via lease-based presence files in a shared directory
+- [modules/mesh_tracker_client](modules/mesh_tracker_client) Authenticated tracker-based `PeerDiscovery` client
+- [modules/mesh_tracker](modules/mesh_tracker) Tracker server for topic-based peer discovery with TTL expiry
 
 **Libraries**
 
-- [modules/crypto](modules/crypto) Cryptographic primitives: hashing, signing, KEM, AEAD, KDF with classical, hybrid and post-quantum suites
-- [modules/json](modules/json) JSON module for content-based addressing data structures
-- [modules/file_watch](modules/file_watch) Kernel-driven file change watcher (`fs.watch` with rearm)
-- [modules/util](modules/util) Collection of helper utilities used across HHS v3.0
+- [modules/crypto](modules/crypto) Cryptographic primitives: hashing, signing, KEM, AEAD, and KDF with classical, hybrid, and post-quantum suites
+- [modules/json](modules/json) Deterministic JSON canonicalization and hashing for content-addressed data structures
+- [modules/file_watch](modules/file_watch) Dependency-free, kernel-driven file change watcher (`fs.watch` with recreate rearm)
+- [modules/util](modules/util) Shared helper utilities used across HHS v3.0
 
 **Proposals**
 
-- [hips](hips) Hyper Improvement Proposals: numbered design, implementation and process changes, each argued for and recorded. [HIP-1](hips/0001-hips.md) is the process, [hips/README.md](hips/README.md) the index
+- [hips](hips) Hyper Improvement Proposals: numbered design, implementation, and process changes, each argued for and recorded. [HIP-1](hips/0001-hips.md) is the process, [hips/README.md](hips/README.md) the index
 
 ### Building
 
-To build the system, run
+To install dependencies and build every workspace module:
 
-```
+```bash
 npm install
 npm run build
+```
+
+To expose the `rdb`, `rpack`, `rhost`, and `rkeys` CLI tools globally from your local checkout:
+
+```bash
+npm link --workspace=@hyper-hyper-space/hhs3_rdb_tools
 ```
 
 `npm run clean` removes the build output. `npm run clean:all` also removes `node_modules`.
@@ -103,10 +123,15 @@ An app that depends on these modules needs the same entry in its own `package.js
 
 ### Tests
 
-To run all the test suites, run
+To run all standard test suites across the monorepo:
 
-```
+```bash
 npm run test
 ```
 
-This automatically excludes the large tests cases from the DAG module, that take a significant amount of time / memory to run (but it does run the same tests on smaller instances).
+This excludes the largest synthetic DAG cases that require significant time and memory (running the same assertions on smaller instances instead). Two opt-in suites cover heavier and networked scenarios:
+
+```bash
+npm run test:gen   # large DAG suites + generative parity fuzzers for std_types, rdb, and rdb_adapter
+npm run test:live  # live tracker, WebRTC signaling, and STUN integration tests
+```
