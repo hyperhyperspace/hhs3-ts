@@ -311,7 +311,7 @@ The engine handles the three commit streams differently:
 
 An `apply` or `settle` commit also carries the op-events it logged, which reach the monitors as [Events in a snapshot](#events-in-a-snapshot) describes.
 
-Predicates agree on Memory, SQLite, and IndexedDB: SQL three-valued `NULL`, case-sensitive `LIKE` through `likeMatch` from `hhs3_rdb` (false for a value or pattern that isn't text, so `NOT LIKE` keeps its row), Unicode code-point order for text-stored values (`string`, `bigint`, `decimal`, `bytes`), and canonical json text for a json column, which is compared but never ordered ([Json columns](#json-columns)). Sort order places `NULL` below every non-null value. Memory and IndexedDB use that order for the `before` / `after` bound. SQLite's bound is a SQL tuple comparison, `(columns) < (anchor)` or `>`, so a `NULL` in the tuple matches neither side. SQLite `ORDER BY` still sorts `NULL` first.
+Predicates agree on Memory, SQLite, and IndexedDB: SQL three-valued `NULL`, case-sensitive `LIKE` through `likeMatch` from `@hhs3/rdb` (false for a value or pattern that isn't text, so `NOT LIKE` keeps its row), Unicode code-point order for text-stored values (`string`, `bigint`, `decimal`, `bytes`), and canonical json text for a json column, which is compared but never ordered ([Json columns](#json-columns)). Sort order places `NULL` below every non-null value. Memory and IndexedDB use that order for the `before` / `after` bound. SQLite's bound is a SQL tuple comparison, `(columns) < (anchor)` or `>`, so a `NULL` in the tuple matches neither side. SQLite `ORDER BY` still sorts `NULL` first.
 
 ### At-least-once local wake: the drain rule
 

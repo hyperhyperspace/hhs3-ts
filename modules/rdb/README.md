@@ -255,7 +255,7 @@ Rdb's CLI tools require **Node.js 22.14.0+** (or 23.6.0+ / 24 LTS). Standalone n
 ```bash
 npm install
 npm run build
-npm link --workspace=@hyper-hyper-space/hhs3_rdb_tools
+npm link --workspace=@hhs3/rdb_tools
 ```
 
 This makes four commands available: **`rdb`**, **`rpack`**, **`rhost`**, and **`rkeys`** (documented in full in [`rdb_tools`](../rdb_tools)).
@@ -307,7 +307,7 @@ Because desktop/server targets project into SQLite while browser tabs project in
 - **React bindings ([`rdb_react`](../rdb_react))** — `<ProjectionProvider>`, `useProjection`, `useQuery`, and `useWriter` connect components directly to an `RdbProjection` or standalone `QueryEngine` via `useSyncExternalStore`, with referentially stable row and array snapshots so unaffected components never re-render:
 
 ```tsx
-import { useProjection, useQuery, useWriter } from '@hyper-hyper-space/hhs3_rdb_react';
+import { useProjection, useQuery, useWriter } from '@hhs3/rdb_react';
 
 function PageList() {
   const source = useProjection();

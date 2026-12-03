@@ -106,7 +106,7 @@ npm run build
 To expose the `rdb`, `rpack`, `rhost`, and `rkeys` CLI tools globally from your local checkout:
 
 ```bash
-npm link --workspace=@hyper-hyper-space/hhs3_rdb_tools
+npm link --workspace=@hhs3/rdb_tools
 ```
 
 `npm run clean` removes the build output. `npm run clean:all` also removes `node_modules`.
