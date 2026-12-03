@@ -2,6 +2,7 @@
   "name": "@hhs3/rdb_adapter_test_gen",
   "version": "0.1.0",
   "description": "Shared pseudo-random rdb history generator for HHSv3 adapter fuzzers",
+  "private": true,
   "type": "module",
   "source": "src/index.ts",
   "main": "dist/index.js",

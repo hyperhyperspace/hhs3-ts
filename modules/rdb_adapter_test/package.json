@@ -2,6 +2,7 @@
   "name": "@hhs3/rdb_adapter_test",
   "version": "0.1.0",
   "description": "Shared rdb_adapter projection-target conformance suite for HHSv3",
+  "private": true,
   "type": "module",
   "source": "src/index.ts",
   "main": "dist/index.js",
