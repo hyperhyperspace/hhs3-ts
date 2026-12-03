@@ -40,7 +40,7 @@ import { versionKey } from "../rcatalog/resolve.js";
 import type { MemberFiles, MemberGroup } from "./instantiate.js";
 import type { ParamValue } from "./payload.js";
 import type { RDbImpl } from "./rdb.js";
-import { gateGraph, gateGraphOrder } from "../rtable_group/gate_graph.js";
+import { observeOrder } from "../rtable_group/gate_graph.js";
 
 export type PlannedDeploy = {
     member: MemberGroup;
@@ -216,13 +216,14 @@ export async function applyCatalogPlan(plan: CatalogPlan, author?: OwnIdentity):
 
         // advance this group's refs to the bound groups deployed in this plan,
         // in gate-graph order: a group a gate reads is observed before the
-        // binding that gate guards, so the gate sees its new version
+        // binding that gate guards, so the gate sees its new version, and the
+        // group that holds the identities before a binding it signs for
         const bindings = group.getBindings();
         const firstAlias = new Map<B64Hash, string>();
         for (const [alias, boundId] of Object.entries(bindings)) {
             if (!firstAlias.has(boundId)) firstAlias.set(boundId, alias);
         }
-        for (const boundId of gateGraphOrder(gateGraph(bindings, group.getCanObserve() ?? {}))) {
+        for (const boundId of observeOrder(bindings, group.getCanObserve() ?? {}, group.getIdProvider())) {
             if (!deployedIds.has(boundId)) continue;
             const binding = firstAlias.get(boundId)!;
             try {

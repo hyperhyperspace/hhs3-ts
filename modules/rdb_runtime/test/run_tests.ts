@@ -1,9 +1,10 @@
 import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519, type OwnIdentity, type SigningName } from "@hyper-hyper-space/hhs3_crypto";
-import { RSchemaImpl, RTableGroupImpl, type RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import { IDENTITIES_TABLE, identityRow, RSchemaImpl, RTableGroupImpl, usersSchemaTables, type RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
 import { version } from "@hyper-hyper-space/hhs3_mvt";
 import { testing } from "@hyper-hyper-space/hhs3_util";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
 import {
+    evaluateObserveGateKey,
     evaluateRowRestrictionKey,
     executeText,
     LanguageError,
@@ -403,7 +404,7 @@ CREATE CATALOG stock_catalog VERSION '1.0.0' PARAMS (:qty integer) AS (
         },
     },
     {
-        name: '[RDB_RT15] author suggestion evaluates restrictions with the group\'s schema params',
+        name: '[RDB_RT15] author suggestion evaluates restrictions with the group\'s schema params, and accepts no key in a group without identities',
         invoke: async () => {
             const runtime = await RdbRuntime.openMemory();
             try {
@@ -413,41 +414,42 @@ CREATE CATALOG stock_catalog VERSION '1.0.0' PARAMS (:qty integer) AS (
                     version: '1.0.0',
                     creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
                     params: [{ name: 'max_qty', type: 'integer', default: 5 }],
-                    tables: [{
-                        name: 'orders',
-                        columns: { qty: { type: 'integer', readonly: true } },
-                        restrictions: [{
-                            on: 'insert',
-                            rule: { p: 'cmp', cmp: 'le', left: { col: 'qty' }, right: { param: 'max_qty' } },
-                        }],
-                    }],
+                    tables: [
+                        usersSchemaTables().find((t) => t.name === IDENTITIES_TABLE)!,
+                        {
+                            name: 'orders',
+                            columns: { qty: { type: 'integer', readonly: true } },
+                            restrictions: [{
+                                on: 'insert',
+                                rule: { p: 'cmp', cmp: 'le', left: { col: 'qty' }, right: { param: 'max_qty' } },
+                            }],
+                        },
+                    ],
                 }))) as RSchemaImpl;
                 const pin = version(...await (await schema.getScopedDag()).getFrontier());
-                const group = (await runtime.workspace.replica.createObject(await RTableGroupImpl.create({
-                    name: 'orders',
-                    seed: 'rt15',
+                const createGroup = async (name: string, provided: boolean) => (await runtime.workspace.replica.createObject(await RTableGroupImpl.create({
+                    name,
+                    seed: `rt15-${name}`,
                     schemaRef: schema.getId(),
                     schemaVersion: pin,
+                    ...(provided ? { idProvider: IDENTITIES_TABLE, initialRows: { [IDENTITIES_TABLE]: [identityRow('id-admin', admin)] } } : {}),
                 }))) as RTableGroupImpl;
-                const at = version(...await (await group.getScopedDag()).getFrontier());
-                const allowed = await evaluateRowRestrictionKey({
+                const check = async (group: RTableGroupImpl, qty: number) => evaluateRowRestrictionKey({
                     kind: 'insert',
                     ast: {} as never,
                     table: { group, tableName: 'orders' } as never,
-                    values: { qty: 4 },
-                    at,
-                    uuid: 'row-1',
+                    values: { qty },
+                    at: version(...await (await group.getScopedDag()).getFrontier()),
+                    uuid: `row-${qty}`,
                 }, admin.keyId);
-                assertTrue(allowed, 'qty 4 passes against the schema default :max_qty = 5');
-                const rejected = await evaluateRowRestrictionKey({
-                    kind: 'insert',
-                    ast: {} as never,
-                    table: { group, tableName: 'orders' } as never,
-                    values: { qty: 9 },
-                    at,
-                    uuid: 'row-2',
-                }, admin.keyId);
-                assertTrue(!rejected, 'qty 9 fails against :max_qty = 5');
+
+                const group = await createGroup('orders', true);
+                assertEquals(await check(group, 4), 'accepted', 'qty 4 passes against the schema default :max_qty = 5');
+                assertEquals(await check(group, 9), 'not-permitted', 'qty 9 fails against :max_qty = 5');
+
+                // validation refuses every authored write of a group without an identity provider
+                const anonymous = await createGroup('anonymous_orders', false);
+                assertEquals(await check(anonymous, 4), 'unverifiable', 'a key that passes the restriction still cannot sign');
             } finally {
                 await runtime.close();
             }
@@ -623,7 +625,215 @@ ALTER CATALOG gate_catalog VERSION '1.1.0' AS (UPDATE SCHEMA k_schema TO LATEST 
             }
         },
     },
+    {
+        name: '[RDB_RT22] an automatic ref update of the group that holds the identities is signed by a key registered only in the version it imports',
+        invoke: async () => {
+            for (const mode of ['auto', 'self'] as const) {
+                const runtime = await newMemberRuntime(mode);
+                try {
+                    const { users, chat, bob } = await newMemberWritesUsers(runtime, { registered: true });
+                    const outcomes = await refUpdatesOn(runtime, chat, "INSERT INTO users.caps (grantee) VALUES ('x');");
+                    assertEquals(outcomes.map((e) => e.kind).join(','), 'updated',
+                        `${mode}: chat observes users, and nothing fails: ${outcomes.map((e) => e.message).join('; ')}`);
+                    assertTrue(await observes(chat, users), `${mode}: chat is at the frontier of users`);
+                    const entry = await (await chat.getScopedDag()).loadEntry(outcomes[0]!.entryHash!);
+                    assertEquals((entry?.payload as { author?: string } | undefined)?.author, bob.keyId,
+                        `${mode}: the observe is signed by bob, the statement's author, whom it brings into chat's identities`);
+                    await runtime.execute("INSERT INTO chat.messages (body) VALUES ('hi');");
+                } finally {
+                    await runtime.close();
+                }
+            }
+        },
+    },
+    {
+        name: '[RDB_RT23] an automatic ref update does not sign with a key the imported version does not register: auto observes with another key, self skips and says why',
+        invoke: async () => {
+            // bob holds a cap in users and is not in its identities, so the write to users is anonymous
+            const auto = await newMemberRuntime('auto');
+            try {
+                const { users, chat, alice } = await newMemberWritesUsers(auto, { registered: false });
+                const outcomes = await refUpdatesOn(auto, chat, "INSERT INTO users.caps (grantee) VALUES ('x') BY NOBODY;");
+                assertEquals(outcomes.map((e) => e.kind).join(','), 'updated',
+                    `chat observes users, and nothing fails: ${outcomes.map((e) => e.message).join('; ')}`);
+                assertTrue(await observes(chat, users), 'chat is at the frontier of users');
+                const entry = await (await chat.getScopedDag()).loadEntry(outcomes[0]!.entryHash!);
+                assertEquals((entry?.payload as { author?: string } | undefined)?.author, alice.keyId,
+                    'the observe is signed by alice, whom chat can verify, not by bob');
+            } finally {
+                await auto.close();
+            }
+
+            const self = await newMemberRuntime('self');
+            try {
+                const { users, chat, bob } = await newMemberWritesUsers(self, { registered: false });
+                const outcomes = await refUpdatesOn(self, chat, "INSERT INTO users.caps (grantee) VALUES ('x') BY NOBODY;");
+                assertEquals(outcomes.map((e) => e.kind).join(','), 'skipped', outcomes.map((e) => e.message).join('; '));
+                assertEquals(outcomes[0]!.message, "ref update on chat skipped: $bob not in chat's identities", 'the skip names the reason');
+                assertTrue(!await observes(chat, users), 'chat stays behind');
+
+                const opPos = version(...await (await chat.getScopedDag()).getFrontier());
+                const imported = version(...await (await users.getScopedDag()).getFrontier());
+                const check = (keyId: string) => evaluateObserveGateKey(chat, users.getId(), { opPos, imported, fold: 'admission' }, keyId);
+                assertEquals(await check(bob.keyId), 'unverifiable', 'bob passes the gate and is not registered in the imported version');
+                const carol = await self.session.createKey('carol', 'correct');
+                assertEquals(await check(carol.keyId), 'not-permitted', 'carol holds no cap');
+            } finally {
+                await self.close();
+            }
+        },
+    },
+    {
+        name: '[RDB_RT24] a refused write\'s hint and sign-and-retry offer only keys the group can verify',
+        invoke: async () => {
+            const runtime = await RdbRuntime.openMemory({ keyVault: new FakeKeyVault() });
+            try {
+                // bob comes first in the keystore, so a scan that ignored the identities would meet him first
+                const bob = await runtime.session.createKey('bob', 'correct');
+                const alice = await runtime.session.createKey('alice', 'correct');
+                const carol = await runtime.session.createKey('carol', 'correct');
+                runtime.session.selectAuthor('alice');
+                await runtime.execute(`
+CREATE SCHEMA club_schema CREATORS ($me) AS (
+  TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
+  TABLE members (keyId string PUB) ALLOW all IF true,
+  TABLE posts (body string) ALLOW insert IF EXISTS (members WHERE keyId = $author)
+);
+CREATE CATALOG club_catalog VERSION '1.0.0' AS (
+  TABLEGROUP club USING SCHEMA club_schema USING IDENTITIES identities
+    WITH ROWS (
+      identities (keyId = $alice, publicKey = publicKey($alice)),
+      identities (keyId = $carol, publicKey = publicKey($carol)),
+      members (keyId = $alice),
+      members (keyId = $bob)
+    )
+);
+CREATE DATABASE club_db USING CATALOG club_catalog;
+`);
+                // bob is a member but not in club's identities; carol is in its identities but not a member
+                runtime.session.selectAuthor('carol');
+                const offered: string[] = [];
+                let error: unknown;
+                try {
+                    await runtime.execute("INSERT INTO club.posts (body) VALUES ('hi');", {
+                        canPrompt: () => true,
+                        confirmSignRetry: async (label) => { offered.push(label); return false; },
+                    });
+                } catch (e) {
+                    error = e;
+                }
+                assertTrue(error instanceof LanguageError, `the insert is refused: ${String(error)}`);
+                assertEquals(offered.join(','), '$alice', 'sign-and-retry offers alice, not bob');
+                assertEquals((error as LanguageError).hints.join('\n'), 'hint: BY $alice', 'the hint names alice only');
+
+                const club = groupNamed(runtime, 'club');
+                const at = version(...await (await club.getScopedDag()).getFrontier());
+                const check = (keyId: string) => evaluateRowRestrictionKey({
+                    kind: 'insert',
+                    ast: {} as never,
+                    table: { group: club, tableName: 'posts' } as never,
+                    values: { body: 'hi' },
+                    at,
+                    uuid: 'row-1',
+                }, keyId);
+                assertEquals(await check(alice.keyId), 'accepted', 'alice is a member club can verify');
+                assertEquals(await check(bob.keyId), 'unverifiable', 'bob is a member club cannot verify');
+                assertEquals(await check(carol.keyId), 'not-permitted', 'carol is not a member');
+            } finally {
+                await runtime.close();
+            }
+        },
+    },
+    {
+        name: '[RDB_RT25] one check observes the group that holds the identities before a binding the new key signs for',
+        invoke: async () => {
+            const runtime = await RdbRuntime.openMemory({ keyVault: new FakeKeyVault(), refAutoUpdate: 'auto' });
+            try {
+                await runtime.session.createKey('alice', 'correct');
+                const bob = await runtime.session.createKey('bob', 'correct');
+                runtime.session.selectAuthor('alice');
+                // room's gate on data reads its own members, so the gate graph does not order users and data
+                await runtime.execute(`
+CREATE SCHEMA users_schema CREATORS ($me) AS (
+  TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
+);
+CREATE SCHEMA data_schema CREATORS ($me) AS (TABLE items (body string) ALLOW all IF true);
+CREATE SCHEMA room_schema CREATORS ($me) AS (TABLE members (keyId string PUB) ALLOW all IF true);
+CREATE CATALOG room_catalog VERSION '1.0.0' AS (
+  TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
+    WITH ROWS (identities (keyId = $alice, publicKey = publicKey($alice))),
+  TABLEGROUP data USING SCHEMA data_schema,
+  TABLEGROUP room USING SCHEMA room_schema BIND users => users, data => data USING IDENTITIES users.identities
+    ALLOW UPDATE REF data IF EXISTS (members WHERE keyId = $author)
+    WITH ROWS (members (keyId = $bob))
+);
+CREATE DATABASE room_db USING CATALOG room_catalog;
+`);
+                const users = groupNamed(runtime, 'users');
+                const data = groupNamed(runtime, 'data');
+                const room = groupNamed(runtime, 'room');
+                // bob is registered in users, and an item reaches data, with no statement
+                await (await users.getTable(IDENTITIES_TABLE)).insert('id-bob', identityRow('id-bob', bob).values);
+                await (await data.getTable('items')).insert('item-1', { body: 'x' });
+                runtime.session.selectAuthor('bob');
+
+                const outcomes = await refUpdatesOn(runtime, room, "INSERT INTO data.items (body) VALUES ('y');");
+                assertEquals(outcomes.map((e) => e.kind).join(','), 'updated,updated',
+                    `room observes users and then data: ${outcomes.map((e) => e.message).join('; ')}`);
+                assertTrue(await observes(room, users) && await observes(room, data),
+                    'bob, the only member, signs the observe of data once room has observed his registration');
+            } finally {
+                await runtime.close();
+            }
+        },
+    },
 ];
+
+// users holds identities and caps; chat takes its identities from users, and
+// its gate on users reads users.caps at the version being imported. alice is
+// registered and capped at creation.
+async function newMemberRuntime(mode: 'auto' | 'self'): Promise<RdbRuntime> {
+    const runtime = await RdbRuntime.openMemory({ keyVault: new FakeKeyVault(), refAutoUpdate: mode });
+    await runtime.session.createKey('alice', 'correct');
+    await runtime.session.createKey('bob', 'correct');
+    runtime.session.selectAuthor('alice');
+    await runtime.execute(`
+CREATE SCHEMA users_schema CREATORS ($me) AS (
+  TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
+  TABLE caps (grantee string PUB) ALLOW all IF true
+);
+CREATE SCHEMA chat_schema CREATORS ($me) AS (TABLE messages (body string) ALLOW all IF true);
+CREATE CATALOG chat_catalog VERSION '1.0.0' AS (
+  TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
+    WITH ROWS (identities (keyId = $alice, publicKey = publicKey($alice)), caps (grantee = $alice)),
+  TABLEGROUP chat USING SCHEMA chat_schema BIND users => users USING IDENTITIES users.identities
+    ALLOW UPDATE REF users IF EXISTS (users.caps WHERE grantee = $author)
+);
+CREATE DATABASE chat_db USING CATALOG chat_catalog;
+`);
+    return runtime;
+}
+
+// bob is capped in users, and registered there when `registered`, with no
+// statement, so chat's view of users doesn't hold him, and bob becomes the
+// current author.
+async function newMemberWritesUsers(runtime: RdbRuntime, opts: { registered: boolean }): Promise<{ users: RTableGroupImpl; chat: RTableGroupImpl; alice: OwnIdentity; bob: OwnIdentity }> {
+    const users = groupNamed(runtime, 'users');
+    const chat = groupNamed(runtime, 'chat');
+    const alice = runtime.session.resolveIdentity('alice')!;
+    const bob = runtime.session.resolveIdentity('bob')!;
+    assertTrue(await observes(chat, users), "chat's view of users holds alice");
+    if (opts.registered) await (await users.getTable(IDENTITIES_TABLE)).insert('id-bob', identityRow('id-bob', bob).values);
+    await (await users.getTable('caps')).insert('cap-bob', { grantee: bob.keyId });
+    assertTrue(!await observes(chat, users), "chat's view of users lacks bob");
+    runtime.session.selectAuthor('bob');
+    return { users, chat, alice, bob };
+}
+
+async function refUpdatesOn(runtime: RdbRuntime, observer: RTableGroupImpl, sql: string) {
+    const result = await runtime.execute(sql);
+    return (result.results[0]?.refUpdates ?? []).filter((e) => e.observerGroupId === observer.getId());
+}
 
 class FakeKeyVault implements KeyVault {
     private keys: StoredKeyRecord[] = [];

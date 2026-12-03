@@ -1,4 +1,4 @@
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
 import type { Version } from "@hyper-hyper-space/hhs3_mvt";
 import {
     deriveRowId,
@@ -34,10 +34,19 @@ export type AuthRetryBound =
 
 export type BindAuthorRetryStatement = AlterSchemaStatement | AlterCatalogStatement | UpdateCatalogStatement;
 
+// What validation would say about a write signed by a key: accepted, or
+// refused because the gate or restriction refuses the key (not-permitted), or
+// because the group can't verify the key's signature at the write's position
+// (unverifiable: its identity provider doesn't hold the key there, or the
+// group has none).
+export type AuthorCheck = 'accepted' | 'not-permitted' | 'unverifiable';
+
 export type AuthorCandidate = {
     keyId: KeyId;
     label: string;
     unlocked: boolean;
+    // why the key was refused; set on the entries of AuthorResolution.rejected
+    reason?: Exclude<AuthorCheck, 'accepted'>;
 };
 
 export type AuthorResolution = {
@@ -109,21 +118,22 @@ function candidateFromIdentity(session: RdbSession, identity: OwnIdentity): Auth
     };
 }
 
+// The keys of the keystore that `test` accepts, in keystore order.
 export async function scanKeystore(
     session: RdbSession,
-    test: (keyId: KeyId) => Promise<boolean>,
+    test: (keyId: KeyId) => Promise<AuthorCheck>,
 ): Promise<AuthorCandidate[]> {
     if (session.keyVault === undefined) return [];
     const out: AuthorCandidate[] = [];
     for (const record of session.keyVault.list()) {
-        if (await test(record.keyId)) out.push(toCandidate(session, record));
+        if (await test(record.keyId) === 'accepted') out.push(toCandidate(session, record));
     }
     return out;
 }
 
 export async function resolveAuthorForGate(
     session: RdbSession,
-    test: (keyId: KeyId) => Promise<boolean>,
+    test: (keyId: KeyId) => Promise<AuthorCheck>,
     preferred: (OwnIdentity | undefined)[],
     options?: ResolveAuthorOptions,
 ): Promise<AuthorResolution> {
@@ -136,8 +146,9 @@ export async function resolveAuthorForGate(
         seen.add(identity.keyId);
         const candidate = candidateFromIdentity(session, identity);
 
-        if (!await test(identity.keyId)) {
-            rejected.push(candidate);
+        const check = await test(identity.keyId);
+        if (check !== 'accepted') {
+            rejected.push({ ...candidate, reason: check });
             continue;
         }
 
@@ -171,16 +182,39 @@ export async function resolveAuthorForGate(
     return { locked, candidates };
 }
 
-// Whether `keyId` passes the gate on the observer's binding of
-// `foreignGroupId`, for an observe at `gate.opPos` (a position of the
-// observer) importing `gate.imported` (a version of the bound group).
+// Whether validation would accept a write signed by a key. `permitted` is
+// the gate or restriction the write must pass. `resolveKey` looks the key up
+// where validation will when it checks the signature (verifyOpAuthorship),
+// and gives undefined when the group can't verify the key there. Permission
+// is checked first, so a key that fails both is not-permitted, since
+// registering it wouldn't help. Resolving a key whose provider is in a bound
+// group missing from the replica throws, as it does in validation.
+export async function checkAuthor(
+    permitted: () => Promise<boolean>,
+    resolveKey: () => Promise<PublicKey | undefined>,
+): Promise<AuthorCheck> {
+    if (!await permitted()) return 'not-permitted';
+    if (await resolveKey() === undefined) return 'unverifiable';
+    return 'accepted';
+}
+
+// Whether validation would accept an observe signed by `keyId`, on the
+// observer's binding of `foreignGroupId`, written at `gate.opPos` (a position
+// of the observer) and importing `gate.imported` (a version of the bound
+// group): the binding's gate, and the observer's identities. Those are read
+// at `gate.opPos`, or at `gate.imported` when the bound group is the one that
+// holds them, so a key that group has just registered can sign the observe
+// that brings it in (resolveObserveAuthorKey).
 export async function evaluateObserveGateKey(
     observer: RTableGroupImpl,
     foreignGroupId: B64Hash,
     gate: ObserveGateOptions,
     keyId: KeyId,
-): Promise<boolean> {
-    return observer.evaluateObserveGate(foreignGroupId, keyId, gate);
+): Promise<AuthorCheck> {
+    return checkAuthor(
+        () => observer.evaluateObserveGate(foreignGroupId, keyId, gate),
+        () => observer.resolveObserveAuthorKey(foreignGroupId, keyId, gate.opPos, gate.imported),
+    );
 }
 
 function rowOpFromBound(bound: BoundInsert | BoundUpdate | BoundDelete, keyId: KeyId): RowOpPayload {
@@ -200,26 +234,32 @@ function rowOpFromBound(bound: BoundInsert | BoundUpdate | BoundDelete, keyId: K
     }
 }
 
+// Whether validation would accept the bound row write signed by `keyId`, at
+// the statement's bound version: the table's restriction, and the group's
+// identities there.
 export async function evaluateRowRestrictionKey(
     bound: BoundInsert | BoundUpdate | BoundDelete,
     keyId: KeyId,
-): Promise<boolean> {
+): Promise<AuthorCheck> {
     const group = bound.table.group as RTableGroupImpl;
     const at = bound.at;
-    const groupView = await group.getView(at, at);
-    const schemaView = groupView.getSchemaView();
-    const table = bound.table.tableName;
-    const op = rowOpFromBound(bound, keyId);
 
-    return evaluateRowOpRestriction(
-        op,
-        table,
-        schemaView,
-        group.getIdProvider() !== undefined,
-        (name) => groupView.getTableView(name),
-        (groupName, name) => group.resolveSchemaForeignTableView(groupName, name, at, at),
-        await group.resolveEffectiveParams(at, at),
-    );
+    return checkAuthor(async () => {
+        const groupView = await group.getView(at, at);
+        const schemaView = groupView.getSchemaView();
+        const table = bound.table.tableName;
+        const op = rowOpFromBound(bound, keyId);
+
+        return evaluateRowOpRestriction(
+            op,
+            table,
+            schemaView,
+            group.getIdProvider() !== undefined,
+            (name) => groupView.getTableView(name),
+            (groupName, name) => group.resolveSchemaForeignTableView(groupName, name, at, at),
+            await group.resolveEffectiveParams(at, at),
+        );
+    }, () => group.resolveAuthorKey(keyId, at));
 }
 
 export async function resolveObserveAuthor(
@@ -272,7 +312,7 @@ export function boundWithAuthor(bound: AuthRetryBound, author: OwnIdentity): Aut
     return { ...bound, author };
 }
 
-async function gateTestForBound(bound: AuthRetryBound): Promise<(keyId: KeyId) => Promise<boolean>> {
+async function gateTestForBound(bound: AuthRetryBound): Promise<(keyId: KeyId) => Promise<AuthorCheck>> {
     switch (bound.kind) {
         case 'insert':
         case 'update':
@@ -342,6 +382,12 @@ export async function suggestAuthorsForFailure(
     return formatAuthorHint(candidates);
 }
 
+// The check for the statements a creator signs. A creator's key always
+// verifies: schema, catalog and database creators carry their public keys.
+function creatorCheck(isCreator: boolean): Promise<AuthorCheck> {
+    return Promise.resolve(isCreator ? 'accepted' : 'not-permitted');
+}
+
 export async function resolveAuthorsForAlterSchema(
     session: RdbSession,
     stmt: AlterSchemaStatement,
@@ -353,7 +399,7 @@ export async function resolveAuthorsForAlterSchema(
     const view = await schema.schema.getView(at, at);
     return resolveAuthorForGate(
         session,
-        (keyId) => Promise.resolve(view.isCreator(keyId)),
+        (keyId) => creatorCheck(view.isCreator(keyId)),
         [await session.currentAuthor()],
     );
 }
@@ -368,7 +414,7 @@ export async function resolveAuthorsForAlterCatalog(
     if (catalog.catalog === undefined) return { candidates: [] };
     return resolveAuthorForGate(
         session,
-        (keyId) => Promise.resolve(catalog.catalog!.isCreator(keyId)),
+        (keyId) => creatorCheck(catalog.catalog!.isCreator(keyId)),
         [await session.currentAuthor()],
     );
 }
@@ -383,7 +429,7 @@ export async function resolveAuthorsForUpdateCatalog(
     if (database.db === undefined || database.db.getCreators().length === 0) return { candidates: [] };
     return resolveAuthorForGate(
         session,
-        (keyId) => Promise.resolve(database.db!.isCreator(keyId)),
+        (keyId) => creatorCheck(database.db!.isCreator(keyId)),
         [await session.currentAuthor()],
     );
 }

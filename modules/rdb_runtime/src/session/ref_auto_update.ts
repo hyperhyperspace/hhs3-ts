@@ -1,7 +1,7 @@
 import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
 import { refVersionAtOrAbove } from "@hyper-hyper-space/hhs3_mvt";
 import type { RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { RTableGroupImpl, gateGraph, gateGraphOrder } from "@hyper-hyper-space/hhs3_rdb";
+import { RTableGroupImpl, observeOrder } from "@hyper-hyper-space/hhs3_rdb";
 import type { BoundStatement } from "@hyper-hyper-space/hhs3_rdb_lang";
 
 import {
@@ -101,6 +101,9 @@ export function formatRefAutoUpdateFailure(
     return `ref update on ${group} failed: ${message}`;
 }
 
+// Names each tested author with why the observe can't be signed with it: the
+// gate refuses it (not authorized), or the observer can't verify its signature
+// (not in the observer's identities).
 export function formatRefAutoUpdateSkipped(
     session: RdbSession,
     observerGroupId: B64Hash,
@@ -108,8 +111,17 @@ export function formatRefAutoUpdateSkipped(
 ): string {
     const group = observerDisplayName(session, observerGroupId);
     if (rejected.length === 0) return `ref update on ${group} skipped: no author configured`;
-    const labels = rejected.map((c) => `$${c.label}`).join(', ');
-    return `ref update on ${group} skipped: ${labels} not authorized`;
+    const labels = (reason: AuthorCandidate['reason']) => rejected
+        .filter((c) => (c.reason ?? 'not-permitted') === reason)
+        .map((c) => `$${c.label}`)
+        .join(', ');
+    const notPermitted = labels('not-permitted');
+    const unverifiable = labels('unverifiable');
+    const reasons = [
+        ...(notPermitted.length > 0 ? [`${notPermitted} not authorized`] : []),
+        ...(unverifiable.length > 0 ? [`${unverifiable} not in ${group}'s identities`] : []),
+    ];
+    return `ref update on ${group} skipped: ${reasons.join('; ')}`;
 }
 
 async function loadForeignGroup(session: RdbSession, foreignGroupId: B64Hash): Promise<RTableGroupImpl> {
@@ -217,7 +229,8 @@ function groupsInBindingOrder(session: RdbSession): { id: B64Hash; group: RTable
 // after a local statement that wrote to a group. Every group of the workspace
 // that binds another is checked, bound groups first, and each group's
 // bindings in gate-graph order, so a group a gate reads is observed before
-// the binding the gate guards. A binding is behind when the observer's
+// the binding the gate guards, and the group that holds its identities before
+// a binding whose observe is signed (observeOrder). A binding is behind when the observer's
 // (geometric) fold at its frontier is below the bound group's frontier; it is
 // then observed with an author who passes the gate. What sync brought is thus
 // caught up at the next local statement; the check never runs on sync.
@@ -245,7 +258,7 @@ export async function propagateRefUpdates(
             if (!firstAlias.has(boundId)) firstAlias.set(boundId, alias);
         }
 
-        for (const foreignGroupId of gateGraphOrder(gateGraph(bindings, observer.getCanObserve() ?? {}))) {
+        for (const foreignGroupId of observeOrder(bindings, observer.getCanObserve() ?? {}, observer.getIdProvider())) {
             const bindingName = firstAlias.get(foreignGroupId)!;
             let foreignGroup: RTableGroupImpl;
             try {

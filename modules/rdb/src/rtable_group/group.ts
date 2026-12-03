@@ -816,6 +816,22 @@ export class RTableGroupImpl implements RTableGroupContract {
     // The verdict is monotone: registration is causal-permanent and read past
     // liveness, so a key resolvable at `at` stays resolvable.
     async resolveAuthorKey(keyId: KeyId, at: Version): Promise<PublicKey | undefined> {
+        return this.authorKeyAt(keyId, at);
+    }
+
+    // KeyLookup for an observe of bound group `refId`, written at group
+    // position `at` and importing `imported`. When `refId` is the group that
+    // holds the identity provider, the key is read at `imported`, as the
+    // observe's gate reads that group: a key it has just registered can sign
+    // the observe that brings it in. An observe of any other group resolves as
+    // resolveAuthorKey does. Validation requires `imported` to be at or above
+    // what this group observes at `at`, so a key resolveAuthorKey finds there
+    // is found here too (unless the provider table is gone at `imported`).
+    async resolveObserveAuthorKey(refId: B64Hash, keyId: KeyId, at: Version, imported: Version): Promise<PublicKey | undefined> {
+        return this.authorKeyAt(keyId, at, { refId, imported });
+    }
+
+    private async authorKeyAt(keyId: KeyId, at: Version, observe?: { refId: B64Hash; imported: Version }): Promise<PublicKey | undefined> {
         const providerRef = this.getIdProvider();
         if (providerRef === undefined) return undefined;
 
@@ -825,7 +841,10 @@ export class RTableGroupImpl implements RTableGroupContract {
         const groupId = this.getBindings()[groupName];
         if (groupId === undefined) return undefined;   // unbound (create-time validated; defensive)
         const foreign = await this.loadForeignGroup(groupId, groupName);   // missing object -> throw -> defer
-        const foreignAt = await this.resolveObservedForeignVersion(groupId, at, at);
+        // ids are compared, not aliases: several aliases can name one group
+        const foreignAt = observe !== undefined && observe.refId === groupId
+            ? await canonicalVersion(await foreign.getCausalDag(), observe.imported)
+            : await this.resolveObservedForeignVersion(groupId, at, at);
         return foreign.providerPublicKeyAt(this.resolveForeignTableName(groupName, table), keyId, foreignAt);
     }
 

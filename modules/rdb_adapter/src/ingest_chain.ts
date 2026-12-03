@@ -31,7 +31,7 @@ import {
     canonicalVersion, formatValidationFailure, refVersionAtOrAbove, ValidationRejectedError,
 } from "@hyper-hyper-space/hhs3_mvt";
 import type { CausalDag, ValidationFailure, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { deriveRowId, gateGraph, gateGraphOrder } from "@hyper-hyper-space/hhs3_rdb";
+import { deriveRowId, observeOrder } from "@hyper-hyper-space/hhs3_rdb";
 import type { BundleWrite, PreparedEntry, RowEnvelopePayload, RowOpPayload, RSchemaView, RTableGroup, RTableGroupDelta } from "@hyper-hyper-space/hhs3_rdb";
 
 import {
@@ -134,9 +134,10 @@ export async function readingsDiffer(group: RTableGroup, at: Version): Promise<b
 
 // The member's bindings to other members, once per bound group, in gate-graph
 // order: a group an observe gate reads is observed before the binding that
-// gate guards, so the gate sees its new version.
+// gate guards, so the gate sees its new version, and the group that holds the
+// member's identities before a binding the writer signs for.
 function boundMembers(m: PassMember, members: Map<B64Hash, PassMember>): { binding: string; foreign: PassMember }[] {
-    const order = gateGraphOrder(gateGraph(m.group.getBindings(), m.group.getCanObserve() ?? {}));
+    const order = observeOrder(m.group.getBindings(), m.group.getCanObserve() ?? {}, m.group.getIdProvider());
     const rank = (id: B64Hash): number => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
     const seen = new Set<B64Hash>();
     const out: { binding: string; foreign: PassMember }[] = [];

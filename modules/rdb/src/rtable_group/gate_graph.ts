@@ -7,7 +7,8 @@
 // The graph must be a DAG, which creation checks. Observes of different
 // bindings then never read each other's verdicts in a loop: every loop
 // through an observe passes through G's own rows. And the graph orders the
-// bindings to observe in: K before an H whose gate reads it.
+// bindings to observe in: K before an H whose gate reads it (observeOrder,
+// which also puts the group that holds G's identities first where it can).
 //
 // Edges compare bound ids, not alias names: several aliases can name one
 // group, and an atom on any alias bound to H is a read of the binding being
@@ -17,7 +18,7 @@ import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
 
 import type { Predicate } from "../rschema/payload.js";
 import { splitTableRef } from "../rschema/payload.js";
-import { collectExistsAtoms } from "../rschema/validate.js";
+import { collectExistsAtoms, predicateReferencesAuthor } from "../rschema/validate.js";
 
 export type GateGraph = Map<B64Hash, Set<B64Hash>>;
 
@@ -81,6 +82,42 @@ export function gateGraphOrder(graph: GateGraph): B64Hash[] {
     };
     for (const node of [...graph.keys()].sort()) place(node);
     return order;
+}
+
+// The bound ids in the order to observe them when catching a group up: the
+// gate-graph order, with the group that holds the identity provider
+// (`idProvider`, 'alias.table') before every binding whose gate reads $author.
+// An observe of such a binding is signed, and its author's key is looked up
+// in what the group observes of the provider's group, so a key that group has
+// just registered signs only after the observe that brings it in. The gate
+// graph comes first: a binding the provider's group's own gate reads, directly
+// or through other gates, stays before it.
+export function observeOrder(
+    bindings: { [alias: string]: B64Hash },
+    canObserve: { [alias: string]: Predicate },
+    idProvider: string | undefined,
+): B64Hash[] {
+    const graph = gateGraph(bindings, canObserve);
+    const [providerAlias] = idProvider === undefined ? [undefined] : splitTableRef(idProvider);
+    const provider = providerAlias === undefined ? undefined : bindings[providerAlias];
+    if (provider === undefined) return gateGraphOrder(graph);
+
+    // what the provider's group must come after; an edge into it adds nothing
+    // to this set, so one pass over the gates can't close a cycle
+    const before = new Set<B64Hash>();
+    const collect = (node: B64Hash): void => {
+        for (const read of graph.get(node) ?? []) {
+            if (!before.has(read)) { before.add(read); collect(read); }
+        }
+    };
+    collect(provider);
+
+    for (const [alias, gate] of Object.entries(canObserve)) {
+        const gated = bindings[alias];
+        if (gated === undefined || gated === provider || before.has(gated)) continue;
+        if (predicateReferencesAuthor(gate)) graph.get(gated)!.add(provider);
+    }
+    return gateGraphOrder(graph);
 }
 
 // The aliases bound to each id, for messages.

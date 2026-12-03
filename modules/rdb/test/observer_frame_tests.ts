@@ -15,6 +15,7 @@ import { formatValidationFailure, ValidationRejectedError, version } from "@hype
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
 import { RTableGroupImpl, rTableGroupFactory } from "../src/rtable_group/group.js";
+import { observeOrder } from "../src/rtable_group/gate_graph.js";
 import type { TableMaps } from "../src/rtable_group/payload.js";
 import { deriveRowId } from "../src/rtable/hash.js";
 import { formatOpVoidDetail } from "../src/rtable_group/op_void.js";
@@ -841,6 +842,111 @@ export const observerFrameTests = {
                 assertTrue(await verdict(G, y) === 'live', 'alice is authenticated through u.people and authorized through u.grants');
                 await expectRejected(() => G.observe('u', k, bob), "canObserve predicate rejected observation of 'u'",
                     'bob holds no manager cap in u.grants');
+            }
+        },
+        {
+            name: '[OBSFRAME23] an observe of the group that holds the identities is signed by a key registered only in the version it imports',
+            invoke: async () => {
+                const ctx = newCtx();
+                const admin = await makeIdentity();
+                const alice = await makeIdentity();     // registered and capped after G's view of K
+                const bob = await makeIdentity();       // registered, no cap
+                const mallory = await makeIdentity();   // capped, never registered
+                const K = await makeUsers(ctx, 'of23-k', { identities: [admin], managers: [admin] });
+                const v0 = await frontier(K);
+                await registerIdentity(K, alice);
+                await registerIdentity(K, bob);
+                await grantCap(K, admin, alice.keyId, USERS_MANAGER_LABEL);
+                await grantCap(K, admin, mallory.keyId, USERS_MANAGER_LABEL);
+                const v1 = await frontier(K);
+
+                const gated = (seed: string) => makeObserver(ctx, seed, {
+                    creator: admin, bindings: { auth: K.getId() }, canObserve: { auth: MANAGER_IN_AUTH }, idProvider: 'auth.identities',
+                });
+                const note = async (G: RTableGroupImpl, who: OwnIdentity) => (await G.getTable('notes')).insert(`note-${who.keyId}`, { body: 'x' }, who);
+
+                const G = await gated('of23-g');
+                await expectRejected(() => note(G, alice), 'could not be verified', "G's view of K is its genesis, which lacks alice");
+                await expectRejected(() => G.observe('auth', v1, bob), "canObserve predicate rejected observation of 'auth'",
+                    'bob verifies at v1 and holds no cap there');
+                await expectRejected(() => G.observe('auth', v1, mallory), 'observation has invalid authorship',
+                    'mallory holds a cap at v1 and is not registered there');
+                await expectRejected(() => G.observe('auth', v0, alice), 'observation has invalid authorship',
+                    'alice is not registered in the version she imports');
+                const y = await G.observe('auth', v1, alice);
+                assertTrue(await verdict(G, y) === 'live', 'alice signs the observe that brings her key in');
+                await note(G, alice);
+
+                // the provider table through a table map, on an ungated binding
+                const M = await makeObserver(ctx, 'of23-m', {
+                    creator: admin, bindings: { u: K.getId() },
+                    tableMaps: { u: { people: IDENTITIES_TABLE, grants: CAPS_TABLE } }, idProvider: 'u.people',
+                });
+                await expectRejected(() => M.observe('u', v1, mallory), 'observation has invalid authorship',
+                    'an ungated observe still verifies the author it claims');
+                await M.observe('u', v1, bob);
+
+                // an observe of another group reads the identities G has observed
+                const H = await makeData(ctx, 'of23-h', admin);
+                const T = await makeObserver(ctx, 'of23-t', {
+                    creator: admin, bindings: { target: H.getId(), auth: K.getId() },
+                    canObserve: { target: MANAGER_IN_AUTH }, idProvider: 'auth.identities',
+                });
+                const h = await frontier(H);
+                await expectRejected(() => T.observe('target', h, alice), 'observation has invalid authorship',
+                    "an observe of the data group is checked against T's view of K, which lacks alice");
+                await T.observe('auth', v1, alice);
+                await T.observe('target', h, alice);
+            }
+        },
+        {
+            name: '[OBSFRAME24] a new key\'s import of the version that caps it, raced by an import of its revoke, is admitted and void at use',
+            invoke: async () => {
+                const ctx = newCtx();
+                const admin = await makeIdentity();
+                const alice = await makeIdentity();
+                const K = await makeUsers(ctx, 'of24-k', { identities: [admin], managers: [admin] });
+                await registerIdentity(K, alice);
+                await grantCap(K, admin, alice.keyId, USERS_MANAGER_LABEL);
+                const v1 = await frontier(K);
+                assertTrue(await revokeCap(K, admin, alice.keyId, USERS_MANAGER_LABEL) !== undefined, 'admin revokes alice');
+                const v2 = await frontier(K);
+
+                const G = await makeObserver(ctx, 'of24-g', {
+                    creator: admin, bindings: { auth: K.getId() }, canObserve: { auth: MANAGER_IN_AUTH }, idProvider: 'auth.identities',
+                });
+                const base = await frontier(G);
+                await expectRejected(() => G.observe('auth', v2, alice, base), "canObserve predicate rejected observation of 'auth'",
+                    'alice cannot import the version that revokes her');
+                await G.observe('auth', v2, admin, base);
+                const y = await G.observe('auth', v1, alice, base);
+                assertTrue(await verdict(G, y) === 'observe-gate', "the revoke, imported concurrently, voids alice's observe");
+                const live = await G.resolveLiveObservedForeignVersion(K.getId(), await frontier(G));
+                assertTrue([...live].sort().join() === [...v2].sort().join(), "G's live view of K is the version with the revoke");
+            }
+        },
+        {
+            name: '[OBSFRAME25] the observe order puts the identities group before a binding whose gate reads $author, where the gate graph allows',
+            invoke: async () => {
+                const author: Predicate = { p: 'exists', table: 'admins', where: { key: '$author' } };
+                const open: Predicate = { p: 'exists', table: 'admins', where: { key: 'x' } };
+                const reads = (alias: string): Predicate => ({ p: 'exists', table: `${alias}.t`, where: { key: 'x' } });
+                // ids sort a < b < z: without a rule, z (the identities) comes last
+                const bindings = { data: 'a', other: 'b', users: 'z' };
+
+                assertTrue(observeOrder(bindings, { data: author }, 'users.identities').join() === 'z,a,b',
+                    'the identities group is observed before the binding that signs');
+                assertTrue(observeOrder(bindings, { data: open }, 'users.identities').join() === 'a,b,z',
+                    'a gate that does not read $author needs no identities');
+                assertTrue(observeOrder(bindings, { data: author }, 'identities').join() === 'a,b,z',
+                    "the group's own identities table needs no observe");
+                assertTrue(observeOrder(bindings, { data: author }, undefined).join() === 'a,b,z', 'no identity provider');
+                assertTrue(observeOrder(bindings, { data: author, users: reads('data') }, 'users.identities').join() === 'a,b,z',
+                    "the gate on users reads data, so data stays first");
+                assertTrue(observeOrder(bindings, { data: author, other: reads('data'), users: reads('other') }, 'users.identities').join() === 'a,b,z',
+                    'also when the gate on users reads data through another gate');
+                assertTrue(observeOrder(bindings, { data: author, other: { p: 'and', args: [author, reads('data')] } }, 'users.identities').join() === 'z,a,b',
+                    'every signing binding comes after the identities group');
             }
         },
     ],

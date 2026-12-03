@@ -115,6 +115,10 @@ export type GroupOpHost = {
     // liveness-bypassed. undefined = unresolvable (reject); throws on a missing
     // bound provider object (defer).
     resolveAuthorKey(keyId: KeyId, at: Version): Promise<PublicKey | undefined>;
+    // KeyLookup for an observe of bound group `refId` at `at` importing
+    // `imported`: at `imported` when `refId` holds the identity provider, as
+    // resolveAuthorKey otherwise.
+    resolveObserveAuthorKey(refId: B64Hash, keyId: KeyId, at: Version, imported: Version): Promise<PublicKey | undefined>;
     makeTable(name: string): RTable;
     // A bound foreign group's member-table view at the resolved foreign
     // version. undefined = unbound name or table absent at that version (the
@@ -363,16 +367,23 @@ function anonymousGroupReason(canObserve: { [binding: string]: Predicate }, sche
 // so every op it admits is anonymous. Verdict is monotone, so the view-time
 // `from` never refines it (isEntryVoided then TRUSTS op.author).
 //
+// `lookup` is where the author's key is read: through the group's provider at
+// `at`, unless the caller gives another (an observation, see
+// validateObserveGate).
+//
 // `scope` is the signing scope the op was signed in: [tableSigningContext(t)]
 // for a single row op (signed by its RTable), [] for group-level ops (bundles,
 // observations). Groups are always root objects.
-async function verifyOpAuthorship(op: json.Literal, group: GroupOpHost, at: Version, scope: SigningScope): Promise<ValidationResult> {
+async function verifyOpAuthorship(
+    op: json.Literal, group: GroupOpHost, at: Version, scope: SigningScope,
+    lookup: (keyId: KeyId) => Promise<PublicKey | undefined> = (keyId) => group.resolveAuthorKey(keyId, at),
+): Promise<ValidationResult> {
     const author = extractAuthor(op);
     if (author === undefined) return validationOk();
     if (group.getIdProvider() === undefined) {
         return validationFailure(`author '${author}' cannot be verified: the group has no identity provider, so its ops must be anonymous`);
     }
-    return await verifyPayloadSignature(op as json.LiteralMap, at, (keyId) => group.resolveAuthorKey(keyId, at), scope)
+    return await verifyPayloadSignature(op as json.LiteralMap, at, lookup, scope)
         ? validationOk()
         : validationFailure(`signature from author '${author}' could not be verified`);
 }
@@ -615,10 +626,14 @@ async function validateRefAdvance(payload: RefAdvancePayload, group: GroupOpHost
 }
 
 // Observation authorship and the canObserve gate at write-admission (mirrors
-// validateDeploy's canDeploy block). A claimed author is authenticated at the
-// op's own position through the group's OWN provider, gated binding or not. A
-// gate that reads $author requires an author. The gate is read in the
-// observer's frame, and admission is mixed: the gated binding at the IMPORTED
+// validateDeploy's canDeploy block). A claimed author is authenticated through
+// the group's OWN provider, gated binding or not: at the op's own position,
+// or, when the observed group is the one that holds the provider, at the
+// IMPORTED version, as the gate reads that group (resolveObserveAuthorKey).
+// So a key the provider's group has just registered can sign the observation
+// that brings it in, and no key already known has to. A gate that reads
+// $author requires an author. The gate is read in the observer's frame, and
+// admission is mixed: the gated binding at the IMPORTED
 // version (refAt = refFrom = newRefVersion), "was the author authorized in
 // the observed group at the version they import", and everything else at the
 // op's own position `at`, as a row op's admission reads it: other bindings
@@ -630,7 +645,8 @@ async function validateObserveGate(
     payload: RefAdvancePayload, group: GroupOpHost, at: Version, newRefVersion: Version,
 ): Promise<ValidationResult> {
     const p = payload as unknown as json.LiteralMap;
-    const authorship = await verifyOpAuthorship(p, group, at, []);
+    const authorship = await verifyOpAuthorship(p, group, at, [],
+        (keyId) => group.resolveObserveAuthorKey(payload.refId, keyId, at, newRefVersion));
     if (!authorship.valid) return wrapValidationFailure('observation has invalid authorship', authorship);
 
     const gate = group.observeGateFor(payload.refId);

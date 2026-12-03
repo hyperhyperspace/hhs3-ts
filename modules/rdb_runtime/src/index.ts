@@ -98,6 +98,8 @@ export {
     resolveObserveAuthor,
     evaluateObserveGateKey,
     evaluateRowRestrictionKey,
+    checkAuthor,
+    type AuthorCheck,
     type AuthRetryBound,
     type BindAuthorRetryStatement,
     type AuthorCandidate,
