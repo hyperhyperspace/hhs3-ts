@@ -1,5 +1,5 @@
 import type { Interface } from "node:readline/promises";
-import type { AuthInteractionContext } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { AuthInteractionContext } from "@hhs3/rdb_runtime";
 
 import { confirmRefUpdateUnlock, confirmSignRetry, fulfillKeyPassphrase } from "../repl/passphrase.js";
 import { canPromptForKeys } from "../repl/prompt_tty.js";

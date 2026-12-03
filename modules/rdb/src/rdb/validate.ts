@@ -1,7 +1,7 @@
 // Format-level validation for RDb payloads.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { validationFailure, validationOk, ValidationResult } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { validationFailure, validationOk, ValidationResult } from "@hhs3/mvt";
 
 import { isValidName } from "../rschema/validate.js";
 import { createRDbFormat, updateCatalogFormat, ParamValue } from "./payload.js";

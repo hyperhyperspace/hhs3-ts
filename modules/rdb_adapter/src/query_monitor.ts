@@ -4,8 +4,8 @@
 // monitor when a row it names, by table and local id, is in the result just
 // before its commit or just after.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
+import type { json } from "@hhs3/json";
+import type { ColumnType } from "@hhs3/rdb";
 
 import {
     ColumnSetRef, TableQuery, type QuerySnapshot, type QuerySource, type QuerySubscription, type WatchRowHashOptions,

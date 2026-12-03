@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto";
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { ResolvedIndex, SchemaAction } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { json } from "@hhs3/json";
+import type { ResolvedIndex, SchemaAction } from "@hhs3/rdb_adapter";
 
 import { IdbTarget } from "../src/idb_target.js";
 import { INDEX_ENTRIES, OUTBOX, ROWS, TABLE_META } from "../src/idb_schema.js";

@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-hyper-space/hhs3_mesh_signal",
+  "name": "@hhs3/mesh_signal",
   "version": "0.1.0",
   "description": "Reference WebRTC signaling server for HHSv3 mesh",
   "type": "module",
@@ -16,12 +16,12 @@
   "author": "Santiago Bazerque",
   "license": "MIT",
   "dependencies": {
-    "@hyper-hyper-space/hhs3_crypto": "^0.1.0",
-    "@hyper-hyper-space/hhs3_mesh_rtc": "^0.1.0",
+    "@hhs3/crypto": "^0.1.0",
+    "@hhs3/mesh_rtc": "^0.1.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "@hyper-hyper-space/hhs3_util": "^0.1.0",
+    "@hhs3/util": "^0.1.0",
     "@types/node": "^22.2.0",
     "@types/ws": "^8.5.0",
     "ts-node": "^10.9.2",

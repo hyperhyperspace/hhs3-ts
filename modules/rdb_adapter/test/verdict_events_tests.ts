@@ -5,8 +5,8 @@
 // the (rename-mapped) table travel through. A non-flip is never emitted. A
 // target fills in the local ids of the rows an event names (withLocalIds).
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { OpVerdictChange } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { OpVerdictChange } from "@hhs3/rdb";
 
 import { opVerdictEvents } from "../src/project.js";
 import { withLocalIds, type OpEvent } from "../src/types.js";

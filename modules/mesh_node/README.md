@@ -5,7 +5,7 @@ Node mesh factory for HHSv3. Builds a `Mesh` for one network environment (`MeshS
 ## `createNodeMesh(config, runtime, options?)`
 
 ```typescript
-import { createNodeMesh } from '@hyper-hyper-space/hhs3_mesh_node';
+import { createNodeMesh } from '@hhs3/mesh_node';
 
 const built = await createNodeMesh(
     { scope: 'internet' },

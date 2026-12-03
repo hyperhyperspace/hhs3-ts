@@ -1,12 +1,12 @@
 import { createServer } from 'node:net';
 import WebSocket from 'ws';
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import {
     createIdentity,
     sha256,
     SIGNING_ED25519,
     type OwnIdentity,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 import {
     delegationToWire,
     encodeSignalMessage,
@@ -14,8 +14,8 @@ import {
     RtcTransportProvider,
     signDelegation,
     type SignalSocket,
-} from '@hyper-hyper-space/hhs3_mesh_rtc';
-import type { Transport } from '@hyper-hyper-space/hhs3_mesh';
+} from '@hhs3/mesh_rtc';
+import type { Transport } from '@hhs3/mesh';
 import { publicOriginFor, SignalServer } from '../src/index.js';
 import { FakePeer, hungPeer, resetFakePeers } from './fake_peer.js';
 

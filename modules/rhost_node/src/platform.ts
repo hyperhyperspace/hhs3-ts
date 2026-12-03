@@ -16,18 +16,18 @@ import { dirname, join, resolve } from "node:path";
 import { stdin } from "node:process";
 import Database from "better-sqlite3";
 
-import { createBasicCrypto, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import { SqliteDagDb } from "@hyper-hyper-space/hhs3_dag_sqlite";
-import { SqliteTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_sqlite";
-import type { DagBackend } from "@hyper-hyper-space/hhs3_replica";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import { SqliteDagDb } from "@hhs3/dag_sqlite";
+import { SqliteTarget } from "@hhs3/rdb_adapter_sqlite";
+import type { DagBackend } from "@hhs3/replica";
 import {
     parseHostRecord,
     type Connection, type FilesMountConfig, type HostKeyConfig, type HostPlatform, type HostRecord, type HostStore,
     type ProjectionConfig, type SyncMeshFactory, type TargetFormatInfo,
-} from "@hyper-hyper-space/hhs3_rhost";
-import { NodeDirectory } from "@hyper-hyper-space/hhs3_rdb_files_node";
-import { socketPathFor } from "@hyper-hyper-space/hhs3_rhost_client";
-import { parseReleaseFile, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rhost";
+import { NodeDirectory } from "@hhs3/rdb_files_node";
+import { socketPathFor } from "@hhs3/rhost_client";
+import { parseReleaseFile, type ReleaseFile } from "@hhs3/rpack";
 
 import { defaultKeystorePath, KeyStore } from "./keystore.js";
 import { acquireLock, lockHolder } from "./lock.js";

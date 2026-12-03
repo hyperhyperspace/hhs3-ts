@@ -7,7 +7,7 @@
 // (`crashBefore`). The same works for any object the orchestrator calls, such
 // as a group, so a hook can also make one append throw.
 
-import type { ReactiveChangeTarget, TargetCommitListener } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { ReactiveChangeTarget, TargetCommitListener } from "@hhs3/rdb_adapter";
 
 export type Hook = (...args: unknown[]) => void | Promise<void>;
 

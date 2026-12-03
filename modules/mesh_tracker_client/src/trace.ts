@@ -1,3 +1,3 @@
-export { trace } from '@hyper-hyper-space/hhs3_util';
+export { trace } from '@hhs3/util';
 
 export const TRACE_TRACKER = false;

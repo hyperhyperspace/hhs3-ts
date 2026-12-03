@@ -15,12 +15,12 @@
 // exactly the header's. Chunks reuse the header's verdict and key, memoized by
 // header entry hash, instead of resolving the observation again.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import type { B64Hash, PublicKey } from "@hhs3/crypto";
 import {
     ScopedDag, Version, ValidationResult, RefAdvancePayload,
     validationFailure, validationOk, wrapValidationFailure, verifyPayloadSignature,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import type { FilesAccessControl } from "../rfiles/access.js";
 import { END_LINK, chunkLink } from "../rfiles/hashes.js";

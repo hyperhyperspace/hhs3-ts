@@ -11,11 +11,11 @@
 // reader cap in K, and concurrently root revoked Bob's manager cap, which
 // voids the grant. Alice observed M after G observed K at the grant.
 
-import { assertTrue, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RContext, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { ValidationRejectedError } from "@hyper-hyper-space/hhs3_mvt";
+import { assertTrue, assertEquals } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { RContext, Version } from "@hhs3/mvt";
+import { ValidationRejectedError } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";

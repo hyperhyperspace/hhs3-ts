@@ -2,7 +2,7 @@
 // defines only the interfaces; concrete implementations (WebSocket, WebRTC,
 // etc.) live in separate modules and are injected by the application.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
 
 export type NetworkAddress = string;
 

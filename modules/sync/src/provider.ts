@@ -1,7 +1,7 @@
-import type { B64Hash } from '@hyper-hyper-space/hhs3_crypto';
-import type { Dag, Header } from '@hyper-hyper-space/hhs3_dag';
-import { json } from '@hyper-hyper-space/hhs3_json';
-import type { TopicChannel } from '@hyper-hyper-space/hhs3_mesh';
+import type { B64Hash } from '@hhs3/crypto';
+import type { Dag, Header } from '@hhs3/dag';
+import { json } from '@hhs3/json';
+import type { TopicChannel } from '@hhs3/mesh';
 
 import { encode } from './codec.js';
 import type {

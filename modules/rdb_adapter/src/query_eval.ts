@@ -3,9 +3,9 @@
 // BINARY on text (Unicode code points) and treats NULL as smaller than every
 // other value.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { likeMatch } from "@hyper-hyper-space/hhs3_rdb";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import { likeMatch } from "@hhs3/rdb";
+import type { ColumnType } from "@hhs3/rdb";
 
 import type { BoundOperand, BoundValue, BoundWhereExpr, OrderBySpec, ProjectedRow } from "./types.js";
 

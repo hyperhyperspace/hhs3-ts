@@ -11,14 +11,14 @@
 // A release file holds only schemas and one catalog, so any other object type
 // is refused before anything is written.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { B64Hash } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
+import type { json } from "@hhs3/json";
 import {
     extractCreatePayloadType, formatValidationFailure, ValidationRejectedError,
     type RContext, type RObject, type ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/mvt";
+import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl } from "@hhs3/rdb";
 
 import type { ReleaseFile, ReleaseObject } from "./format.js";
 

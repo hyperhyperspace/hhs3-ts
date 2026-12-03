@@ -1,5 +1,5 @@
-import { Dag, position } from "@hyper-hyper-space/hhs3_dag";
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { Dag, position } from "@hhs3/dag";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 
 import { DagFactory } from "./backend_tests.js";
 

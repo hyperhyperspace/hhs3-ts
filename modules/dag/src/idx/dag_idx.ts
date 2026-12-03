@@ -1,6 +1,6 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { B64Hash } from "@hhs3/crypto";
 import { FindForkPositionFn, FindMinimalCoverFn, FindCoverWithFilterFn, FindConcurrentCoverWithFilterFn, Position, EntryMetaFilter, MetaProps, MetaContainsValues } from "../dag_defs.js";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
 export type DagIndex<Tx = void> = {
 

@@ -1,9 +1,9 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
 import {
     MemoryKeyVault,
     openMemWorkspace,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 import {
     MemoryTarget,
     type BidirectionalTarget,
@@ -21,11 +21,11 @@ import {
     type SyncMapping,
     type CapturedChangeId,
     type ChangeRecord,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 import {
     KEM_X25519_HKDF,
     SIGNING_ED25519,
-} from "@hyper-hyper-space/hhs3_crypto";
+} from "@hhs3/crypto";
 import {
     Mesh,
     MemTransportProvider,
@@ -37,8 +37,8 @@ import {
     type TopicId,
     type Transport,
     type TransportProvider,
-} from "@hyper-hyper-space/hhs3_mesh";
-import { MemoryDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
+} from "@hhs3/mesh";
+import { MemoryDirectory } from "@hhs3/rdb_projection";
 import {
     ReplSession,
     formatRows,
@@ -49,7 +49,7 @@ import {
     stopAllProjections,
     stopAllSyncs,
 } from "../src/index.js";
-import type { SyncMeshFactory } from "@hyper-hyper-space/hhs3_rhost";
+import type { SyncMeshFactory } from "@hhs3/rhost";
 import { runProjectParseTests } from "./project_parse_tests.js";
 import { runSyncParseTests } from "./sync_parse_tests.js";
 

@@ -13,9 +13,9 @@ import {
     random,
     SIGNING_ED25519,
     SigningName,
-} from "@hyper-hyper-space/hhs3_crypto";
+} from "@hhs3/crypto";
 import { scrypt } from "@noble/hashes/scrypt.js";
-import type { KeyRecord, KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { KeyRecord, KeyVault } from "@hhs3/rdb_runtime";
 
 import {
     base64ToBytes,

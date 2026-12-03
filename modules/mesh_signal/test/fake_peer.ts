@@ -2,7 +2,7 @@ import type {
     RtcDataChannelLike,
     RtcDescription,
     RtcPeerLike,
-} from '@hyper-hyper-space/hhs3_mesh_rtc';
+} from '@hhs3/mesh_rtc';
 
 const offers = new Map<string, FakePeer>();
 let seq = 0;

@@ -1,7 +1,7 @@
 // Public RDeployGate interfaces.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { RObject, Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import type { RObject, Version } from "@hhs3/mvt";
 
 export interface RDeployGate extends RObject {
     getGroupId(): B64Hash;

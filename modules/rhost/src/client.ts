@@ -1,9 +1,9 @@
 // The client interface in process: straight calls on a Host. Key and event
 // calls go through the running projection, so they need the host started.
 
-import { publicKeyHash, type StoredOpEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import type { RdbProjection } from "@hyper-hyper-space/hhs3_rdb_projection";
-import type { ClientEvent, ClientEvents, ClientKey, ClientStatus, RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
+import { publicKeyHash, type StoredOpEvent } from "@hhs3/rdb_adapter";
+import type { RdbProjection } from "@hhs3/rdb_projection";
+import type { ClientEvent, ClientEvents, ClientKey, ClientStatus, RhostClient } from "@hhs3/rhost_client";
 
 import type { Host } from "./host.js";
 

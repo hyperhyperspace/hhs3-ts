@@ -41,12 +41,12 @@
 // throw rolls the whole batch back, so the target never claims a checkpoint
 // it does not reflect.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { likeMatch, type ColumnDef, type ColumnType } from "@hyper-hyper-space/hhs3_rdb";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import { watchFile, FileWatchHandle } from "@hyper-hyper-space/hhs3_file_watch";
-import { LruMap } from "@hyper-hyper-space/hhs3_util";
+import { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
+import { likeMatch, type ColumnDef, type ColumnType } from "@hhs3/rdb";
+import type { Version } from "@hhs3/mvt";
+import { watchFile, FileWatchHandle } from "@hhs3/file_watch";
+import { LruMap } from "@hhs3/util";
 import Database from "better-sqlite3";
 
 import {
@@ -61,8 +61,8 @@ import {
     checkWritable, checkWrite, memberTableNames, recordedWriterKeyId, WriteRefusedError,
     type CheckedWrite, type RowValues as WriteValues, type RowWriter, type TableNameIndex, type TableShape,
     type WritableTarget, type WriteContext,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { checkQuery, normalizeOrder, type QueryShapeIndex, type QueryShape } from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
+import { checkQuery, normalizeOrder, type QueryShapeIndex, type QueryShape } from "@hhs3/rdb_adapter";
 
 // Per-table bookkeeping, mirrored in rdb_table_meta. Cached in memory within a
 // process; lazily reloaded from the table after a restart. `fkColumns` maps each

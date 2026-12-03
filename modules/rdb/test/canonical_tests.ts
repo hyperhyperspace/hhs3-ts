@@ -1,4 +1,4 @@
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
 
 import {
     isCanonicalBigint, normalizeBigint,

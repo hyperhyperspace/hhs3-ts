@@ -1,22 +1,22 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import type { OwnIdentity, KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import { testing } from '@hhs3/util';
+import type { OwnIdentity, KeyId } from '@hhs3/crypto';
 import {
     sha256,
     SIGNING_ED25519, KEM_X25519_HKDF, createIdentity,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 import type {
     Transport, TransportProvider, NetworkAddress,
     PeerAuthenticator, AuthenticatedChannel, PeerInfo, TopicId,
-} from '@hyper-hyper-space/hhs3_mesh';
-import { createAuthenticator } from '@hyper-hyper-space/hhs3_mesh';
+} from '@hhs3/mesh';
+import { createAuthenticator } from '@hhs3/mesh';
 import {
     TrackerClient,
     encodeMessage, decodeResponse,
     type AnnounceRequest, type LeaveRequest, type TrackerResponse,
-} from '@hyper-hyper-space/hhs3_mesh_tracker_client';
+} from '@hhs3/mesh_tracker_client';
 import { TrackerServer } from '../src/tracker_server.js';
 import {
     generateIdentity, saveIdentity, loadIdentity, loadOrCreateIdentity, identityKeyId,

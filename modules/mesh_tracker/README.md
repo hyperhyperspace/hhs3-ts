@@ -36,7 +36,7 @@ node --import ../../register.mjs ./src/main.ts \
 The server is also usable as a library:
 
 ```typescript
-import { TrackerServer } from '@hyper-hyper-space/hhs3_mesh_tracker';
+import { TrackerServer } from '@hhs3/mesh_tracker';
 
 const server = new TrackerServer({
     transportProvider: wsProvider,

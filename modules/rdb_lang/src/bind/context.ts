@@ -1,7 +1,7 @@
-import type { B64Hash, HashSuite, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { RObject, ScopedDag, Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { FileSource, RBlobStore, RCatalogImpl, RDbImpl, RFileMap, RSchema, RTable, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash, HashSuite, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import type { RObject, ScopedDag, Version } from "@hhs3/mvt";
+import type { FileSource, RBlobStore, RCatalogImpl, RDbImpl, RFileMap, RSchema, RTable, RTableGroup } from "@hhs3/rdb";
 
 import type { HashRef, NameOrHashRef, NameRef, TableRef, VersionExpr } from "../syntax/ast.js";
 

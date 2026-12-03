@@ -2,10 +2,10 @@
 // passphrase), and the stand-ins that sign in the scratch runtime that
 // evaluates target-catalog.sql.
 
-import type { KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import type { SourceKeyLabels } from "@hyper-hyper-space/hhs3_rdb_lang";
-import { decodePublicKey, MemoryKeyVault, type KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { KeyId, OwnIdentity } from "@hhs3/crypto";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
+import type { SourceKeyLabels } from "@hhs3/rdb_lang";
+import { decodePublicKey, MemoryKeyVault, type KeyVault } from "@hhs3/rdb_runtime";
 
 // A public key as creators and rows carry it: base64 of the serialized key.
 export type DevKey = { label: string; keyId: KeyId; publicKey: string };

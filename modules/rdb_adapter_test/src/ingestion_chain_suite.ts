@@ -5,13 +5,13 @@
 // the outbox applied on top (assertAtCheckpoints). Joined into
 // createIngestionSuite.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { deriveRowId, PreparedHashMismatchError, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { deriveRowId, PreparedHashMismatchError, RTableGroup } from "@hhs3/rdb";
 import {
     BidirectionalTarget, DEFAULT_KEY_DOMAIN, IngestSettle, ingestChanges, ingestDatabaseChanges, KeyIndex, projectGroup, QueryEngine, syncGroup,
     type RowIdentityIndex,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { refVersionAtOrAbove, serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/rdb_adapter";
+import { refVersionAtOrAbove, serializePublicKeyToBase64 } from "@hhs3/mvt";
 
 import { createAnonymousGroup, createFkGroup, createGroup, createTypedGroup, makeIdentity, sameVersion } from "./group_fixture.js";
 import { beforeSettle, hooked, SimulatedCrash, throwOnCall } from "./target_hooks.js";

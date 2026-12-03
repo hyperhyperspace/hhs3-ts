@@ -1,6 +1,6 @@
-import type { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import type { BidirectionalTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import type { FileDirectory, FilesMountSpec, RdbProjection } from "@hyper-hyper-space/hhs3_rdb_projection";
+import type { B64Hash, KeyId } from "@hhs3/crypto";
+import type { BidirectionalTarget } from "@hhs3/rdb_adapter";
+import type { FileDirectory, FilesMountSpec, RdbProjection } from "@hhs3/rdb_projection";
 
 // Host-injected factory for the relational projection backend. The core repl is
 // browser-safe and engine-agnostic, so a host that wants `\project` commands

@@ -3,7 +3,7 @@
 // which is a Uint8Array subclass but may carry extra Node.js semantics).
 
 import WebSocket from 'ws';
-import type { Transport } from '@hyper-hyper-space/hhs3_mesh';
+import type { Transport } from '@hhs3/mesh';
 
 export class WsTransport implements Transport {
 

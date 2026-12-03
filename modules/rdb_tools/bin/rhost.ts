@@ -11,22 +11,22 @@ import { basename, dirname, join, resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";
 import type { Readable } from "node:stream";
 
-import { parseMeshConfig, type MeshConfig } from "@hyper-hyper-space/hhs3_mesh";
-import { formatOpVoidDetail, type OpVoidDetail } from "@hyper-hyper-space/hhs3_rdb";
+import { parseMeshConfig, type MeshConfig } from "@hhs3/mesh";
+import { formatOpVoidDetail, type OpVoidDetail } from "@hhs3/rdb";
 import {
     DEFAULT_HOST, TARGET_FORMAT, formatReleases, mergeMeshConfig, parseParamText,
     type CreateOptions, type HostSetup, type HostStatus, type ParamsConfig, type Rhost,
     type UpdateReport,
-} from "@hyper-hyper-space/hhs3_rhost";
-import { formatFilesMount } from "@hyper-hyper-space/hhs3_rdb_repl";
-import { isHostStatus, type ClientEvent, type ClientParam } from "@hyper-hyper-space/hhs3_rhost_client";
-import { hostKey, openClient } from "@hyper-hyper-space/hhs3_rhost_client_node";
+} from "@hhs3/rhost";
+import { formatFilesMount } from "@hhs3/rdb_repl";
+import { isHostStatus, type ClientEvent, type ClientParam } from "@hhs3/rhost_client";
+import { hostKey, openClient } from "@hhs3/rhost_client_node";
 import {
     APP_CONFIG_FILE, HOST_FILE, LOG_FILE, NON_INTERACTIVE, NodePlatform,
     askParam, checkHostName, chooseKey, chooseScope, hostDir, initApp, nodePlatform, openApp, readAppConfig, readLock,
     type Prompter,
-} from "@hyper-hyper-space/hhs3_rhost_node";
-import { parseReleaseFile, registryPath, releaseTag, resolveCatalogInRegistry } from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rhost_node";
+import { parseReleaseFile, registryPath, releaseTag, resolveCatalogInRegistry } from "@hhs3/rpack";
 
 import { ttyPrompter } from "../src/host/tty_prompter.js";
 import { NodeProject } from "../src/rpack/node_project.js";

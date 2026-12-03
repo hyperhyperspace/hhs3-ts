@@ -20,15 +20,15 @@
 // membership at a horizon changes only through a new entry for it or an
 // authorization flip of an old one, and the walk reaches both.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
 import {
     version, Version, Delta, DeltaChanges, DeltaAccumulator,
     RObject, ScopedDag,
     walkDelta, requireExtendingFork, walkRevisionBound, isRefAdvancePayload,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { Reference, RevisionBoundHost, RevisionBoundVisitor } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { Reference, RevisionBoundHost, RevisionBoundVisitor } from "@hhs3/mvt";
 
 import { isAuthoredPayload, extractAuthor } from "../../authorship.js";
 

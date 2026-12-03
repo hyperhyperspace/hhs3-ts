@@ -1,11 +1,11 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import type { IssueReport } from '@hyper-hyper-space/hhs3_util';
-import { B64Hash, sha256, stringToUint8Array } from '@hyper-hyper-space/hhs3_crypto';
-import { dag, Position, Header, Entry } from '@hyper-hyper-space/hhs3_dag';
-import { json } from '@hyper-hyper-space/hhs3_json';
-import type { TopicChannel } from '@hyper-hyper-space/hhs3_mesh';
-import type { RObject, Version, Payload, View, ForeignDep, Delta, DeltaAccumulator, RContext } from '@hyper-hyper-space/hhs3_mvt';
-import { RootScopedDag, ScopedDagSubscription, validationOk, validationFailure } from '@hyper-hyper-space/hhs3_mvt';
+import { testing } from '@hhs3/util';
+import type { IssueReport } from '@hhs3/util';
+import { B64Hash, sha256, stringToUint8Array } from '@hhs3/crypto';
+import { dag, Position, Header, Entry } from '@hhs3/dag';
+import { json } from '@hhs3/json';
+import type { TopicChannel } from '@hhs3/mesh';
+import type { RObject, Version, Payload, View, ForeignDep, Delta, DeltaAccumulator, RContext } from '@hhs3/mvt';
+import { RootScopedDag, ScopedDagSubscription, validationOk, validationFailure } from '@hhs3/mvt';
 
 import { createDagProvider } from '../src/provider.js';
 import { createDagSynchronizer, REJECTED_ENTRIES_CAP } from '../src/synchronizer.js';
@@ -16,7 +16,7 @@ import type {
     SyncMsg, NewFrontierMsg, InitResponse, HeaderRequest,
     HeaderResponseMeta, HeaderBatch, PayloadRequest, PayloadResponseMeta, PayloadMsg,
 } from '../src/protocol.js';
-import type { Swarm, SwarmPeer } from '@hyper-hyper-space/hhs3_mesh';
+import type { Swarm, SwarmPeer } from '@hhs3/mesh';
 
 // --- Helpers ---
 

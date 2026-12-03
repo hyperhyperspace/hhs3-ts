@@ -2,8 +2,8 @@
 // one bus channel; connections are multiplexed by cid. listen() accepts
 // inbound connect envelopes; connect() waits for accept with a bounded timeout.
 
-import type { Transport, TransportProvider, NetworkAddress } from '@hyper-hyper-space/hhs3_mesh';
-import { random } from '@hyper-hyper-space/hhs3_crypto';
+import type { Transport, TransportProvider, NetworkAddress } from '@hhs3/mesh';
+import { random } from '@hhs3/crypto';
 import {
     BroadcastChannelCtor, BroadcastChannelLike,
     defaultBroadcastChannelCtor, DEFAULT_BC_BASE,

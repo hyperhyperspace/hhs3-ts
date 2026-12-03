@@ -2,15 +2,15 @@
 // one in-memory replica, the release DAG, and the merged state of a set of
 // parents, which is where the next release starts.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import { version, type Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import { version, type Version } from "@hhs3/mvt";
 import {
     compareSemver, filesSchemaReason,
     type CatalogFilesDef, type CatalogGroupDef, type CatalogGroupState, type CreateRCatalogPayload, type ParentFold,
     type RCatalogImpl, type RSchemaImpl, type RSchemaView, type SchemaCreator, type SchemaParamDecl, type TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
-import type { Replica } from "@hyper-hyper-space/hhs3_replica";
+} from "@hhs3/rdb";
+import type { Replica } from "@hhs3/replica";
 
 import { releaseName, releaseTag, sanitizedReleasePrefix, type ReleaseFile } from "./format.js";
 import { installRelease } from "./install.js";

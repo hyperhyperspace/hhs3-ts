@@ -1,6 +1,6 @@
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { json } from "@hhs3/json";
 
-import type { ColumnDef } from "@hyper-hyper-space/hhs3_rdb";
+import type { ColumnDef } from "@hhs3/rdb";
 import type { ResolvedIndex, RowAction, SchemaAction, SchemaActionColumn } from "../../src/types.js";
 
 import {

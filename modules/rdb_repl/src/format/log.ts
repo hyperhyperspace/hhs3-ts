@@ -1,4 +1,4 @@
-import { renderLogOpLine, type LogLangResult } from "@hyper-hyper-space/hhs3_rdb_lang";
+import { renderLogOpLine, type LogLangResult } from "@hhs3/rdb_lang";
 import type { OutputMode, ReplSession } from "../session.js";
 import { collectTruncatableFromResult, createDisplayContext } from "./display.js";
 import { formatRows, formatRowsVertical } from "./rows.js";

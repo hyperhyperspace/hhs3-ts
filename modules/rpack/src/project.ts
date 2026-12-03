@@ -15,8 +15,8 @@
 // A folder is named by its version (2.0.4), or by its version and a suffix
 // (2.0.4-b3c1) when two folders prepare the same version.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { compareSemver, isValidSemver } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import { compareSemver, isValidSemver } from "@hhs3/rdb";
 
 export const CONFIG_FILE = 'rpack.json';
 export const SOURCE_FILE = 'target-catalog.sql';

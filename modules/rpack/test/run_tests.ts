@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertFalse, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
+import type { json } from "@hhs3/json";
+import type { RCatalogImpl } from "@hhs3/rdb";
+import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertFalse, assertTrue } from "@hhs3/util/dist/test.js";
 
 import {
     canonicalEntryOrder, exportRelease, installRelease, parseReleaseFile, releaseFileName, releaseTag,

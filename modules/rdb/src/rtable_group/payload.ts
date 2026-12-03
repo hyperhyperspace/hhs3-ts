@@ -15,9 +15,9 @@
 // non-strictly to allow this). Like bindings, canDeploy is fixed at creation
 // in v1; rotating deploy authority = granting/revoking cap rows it points at.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import {
     Predicate, SchemaCreator, schemaCreatorFormat,

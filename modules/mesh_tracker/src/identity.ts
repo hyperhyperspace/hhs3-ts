@@ -4,8 +4,8 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import type { PublicKey, SigningName, OwnIdentity } from '@hyper-hyper-space/hhs3_crypto';
-import { getSigningSuite, keyIdFromPublicKey, sha256 } from '@hyper-hyper-space/hhs3_crypto';
+import type { PublicKey, SigningName, OwnIdentity } from '@hhs3/crypto';
+import { getSigningSuite, keyIdFromPublicKey, sha256 } from '@hhs3/crypto';
 
 export type TrackerIdentity = OwnIdentity;
 

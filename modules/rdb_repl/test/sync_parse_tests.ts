@@ -1,4 +1,4 @@
-import { allowIsEveryone, formatAllow } from "@hyper-hyper-space/hhs3_rhost";
+import { allowIsEveryone, formatAllow } from "@hhs3/rhost";
 
 import { parseSyncCommand } from "../src/sync/parse.js";
 

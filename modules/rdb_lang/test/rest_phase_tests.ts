@@ -1,11 +1,11 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { B64Hash } from "@hhs3/crypto";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 import {
     CatalogReleasePayload, RDbImpl, RSchemaImpl, RTableGroupImpl,
     SchemaUpdatePayload, deriveRowId, rowWriteParts,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { bind, BoundStatement } from "../src/bind/bind.js";
 import { execute } from "../src/exec/execute.js";

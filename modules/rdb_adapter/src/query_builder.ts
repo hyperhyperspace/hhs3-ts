@@ -1,7 +1,7 @@
 // Immutable single-table query descriptors. A ColumnSetRef parameter is a
 // dependency edge, not a literal, so it stays out of the fingerprint.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { json } from "@hhs3/json";
 
 import {
     ID_COLUMN, QueryRefusedError,

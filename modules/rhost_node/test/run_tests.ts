@@ -2,16 +2,16 @@ import { existsSync, promises as fs } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 
-import { chacha20Poly1305, createIdentity, random, SIGNING_ED25519, type PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { formatReleases, OutdatedProjectionError, TARGET_FORMAT } from "@hyper-hyper-space/hhs3_rhost";
-import { SqliteTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_sqlite";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+import { chacha20Poly1305, createIdentity, random, SIGNING_ED25519, type PublicKey } from "@hhs3/crypto";
+import { formatReleases, OutdatedProjectionError, TARGET_FORMAT } from "@hhs3/rhost";
+import { SqliteTarget } from "@hhs3/rdb_adapter_sqlite";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 import {
     LineDecoder, decodeServerMessage, encodeMessage, type HostStatus, type ServerMessage,
-} from "@hyper-hyper-space/hhs3_rhost_client";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+} from "@hhs3/rhost_client";
+import { testing } from "@hhs3/util";
 import Database from "better-sqlite3";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 import { scrypt } from "@noble/hashes/scrypt.js";
 
 import {

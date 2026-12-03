@@ -1,12 +1,12 @@
 // Revocation across multi-head observed cuts. A barrier is concurrent with a
 // cut unless it is after every head (ideal concurrency).
 
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RContext, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { version, signPayload, createRefAdvancePayload, extractRefVersion, formatValidationFailure } from "@hyper-hyper-space/hhs3_mvt";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { RContext, Version } from "@hhs3/mvt";
+import { version, signPayload, createRefAdvancePayload, extractRefVersion, formatValidationFailure } from "@hhs3/mvt";
+import { json } from "@hhs3/json";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";

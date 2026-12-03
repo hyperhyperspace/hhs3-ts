@@ -2,7 +2,7 @@
 // Results are shuffled on each discover() call for effective epidemic gossip.
 // announce() and leave() are no-ops since the peer list is immutable.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
 import type { PeerInfo, PeerDiscovery, TopicId } from './discovery.js';
 
 // Fisher-Yates shuffle using crypto-grade randomness.

@@ -1,7 +1,7 @@
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
+import { version } from "@hhs3/mvt";
+import type { Version } from "@hhs3/mvt";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
 
 import { createMockRContext } from "../mock_rcontext.js";
 import { RCap, rCapFactory } from "../../src/types/rcap/rcap.js";

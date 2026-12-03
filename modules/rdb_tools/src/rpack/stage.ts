@@ -13,24 +13,24 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 
-import { createBasicCrypto, HASH_SHA256, type B64Hash, type OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { createBasicCrypto, HASH_SHA256, type B64Hash, type OwnIdentity } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
 import {
     catalogStatus, deriveTableId, formatOpVoidDetail,
     type CatalogParamDecl, type OpVerdictChange, type RDbImpl, type RTableChanges, type RTableGroupImpl,
-} from "@hyper-hyper-space/hhs3_rdb";
-import { lex, parseScript } from "@hyper-hyper-space/hhs3_rdb_lang";
-import { executeText, LanguageError, RdbRuntime, useDatabase, type KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { parseMeshConfig, type MeshConfig } from "@hyper-hyper-space/hhs3_mesh";
+} from "@hhs3/rdb";
+import { lex, parseScript } from "@hhs3/rdb_lang";
+import { executeText, LanguageError, RdbRuntime, useDatabase, type KeyVault } from "@hhs3/rdb_runtime";
+import { parseMeshConfig, type MeshConfig } from "@hhs3/mesh";
 import {
     ConfigError, DEFAULT_HOST, parseAppConfig, type AppConfig, type Host,
-} from "@hyper-hyper-space/hhs3_rhost";
-import { APP_CONFIG_FILE, KeyStore, openApp } from "@hyper-hyper-space/hhs3_rhost_node";
+} from "@hhs3/rhost";
+import { APP_CONFIG_FILE, KeyStore, openApp } from "@hhs3/rhost_node";
 import {
     CONFIG_FILE, RELEASES_DIR, SOURCE_FILE, STAGE_DIR, STAGING_FILE, TEST_DATA_FILE, VERSION_FILE, WORK_DIR,
     describeFolder, exportRelease, parseReleaseFile, parseRpackConfig, produceVersion, Released, releaseName, releaseTag, serializeReleaseFile, sortReleases, workPath,
     type ReleaseDraft, type ReleaseInfo, type RpackConfig,
-} from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rpack";
 
 import { NodeProject } from "./node_project.js";
 

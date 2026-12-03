@@ -12,14 +12,14 @@
 //   Bob granted to Alice, and concurrently a revocation of Bob's authority.
 //   G's observe of M, by Alice, read K before the revocation.
 
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RContext, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { RContext, Version } from "@hhs3/mvt";
 import {
     CAPS_TABLE, IDENTITIES_TABLE, identityRow, capRow, deriveRowId, grantCap, revokeCap, usersSchemaTables,
     USERS_MANAGER_LABEL, RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory,
     type Predicate, type TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { createMockRContext } from "./mock_rcontext.js";
 

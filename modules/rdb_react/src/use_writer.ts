@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import { isWritableTarget, type RowWriter } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { isWritableTarget, type RowWriter } from "@hhs3/rdb_adapter";
 
 import { useProjection } from "./context.js";
 

@@ -1,11 +1,11 @@
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity, B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
-import { version, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { OwnIdentity, B64Hash } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
+import { version, Version } from "@hhs3/mvt";
 import {
     RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory,
     deriveRowId, rowWriteParts, TableDef, MigrationRule, ColumnDef,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { cloneVersion, pickConcurrentAt, recordCheckpoint } from "./checkpoints.js";

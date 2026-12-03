@@ -1,4 +1,4 @@
-import { assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals } from "@hhs3/util/dist/test.js";
 
 import { scanStatement, splitStatements } from "../src/syntax/scanner.js";
 

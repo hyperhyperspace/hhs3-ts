@@ -3,4 +3,4 @@ export {
     createDumpAliasContext,
     createDumpRenderOptions,
     type DumpAliasHints,
-} from "@hyper-hyper-space/hhs3_rdb_repl";
+} from "@hhs3/rdb_repl";

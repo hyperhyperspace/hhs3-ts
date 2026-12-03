@@ -7,7 +7,7 @@ import {
     KEM_X25519_HKDF,
     SIGNING_ED25519,
     type OwnIdentity,
-} from "@hyper-hyper-space/hhs3_crypto";
+} from "@hhs3/crypto";
 import {
     DiscoveryStack,
     Mesh,
@@ -29,22 +29,22 @@ import {
     type PeerDiscovery,
     type PeerInfo,
     type TransportProvider,
-} from "@hyper-hyper-space/hhs3_mesh";
+} from "@hhs3/mesh";
 import {
     BroadcastChannelDiscovery,
     BroadcastChannelTransportProvider,
     type BroadcastChannelCtor,
-} from "@hyper-hyper-space/hhs3_mesh_bc";
-import { TrackerClient, resolveTrackerConfig } from "@hyper-hyper-space/hhs3_mesh_tracker_client";
-import { DEFAULT_INTERNET_SIGNAL } from "@hyper-hyper-space/hhs3_mesh_rtc_browser";
+} from "@hhs3/mesh_bc";
+import { TrackerClient, resolveTrackerConfig } from "@hhs3/mesh_tracker_client";
+import { DEFAULT_INTERNET_SIGNAL } from "@hhs3/mesh_rtc_browser";
 import {
     BrowserRtcTransportProvider,
     type BrowserRtcTransportProviderOptions,
-} from "@hyper-hyper-space/hhs3_mesh_rtc_browser";
+} from "@hhs3/mesh_rtc_browser";
 import {
     BrowserWsTransportProvider,
     type WebSocketCtor,
-} from "@hyper-hyper-space/hhs3_mesh_ws_browser";
+} from "@hhs3/mesh_ws_browser";
 
 export type MeshCloseable = { close(): void | Promise<void> };
 

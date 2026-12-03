@@ -54,22 +54,22 @@
 // (createDeltaAccumulator -> ./delta.ts) that the group routes walked entries
 // to; computeDelta throws here.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import type { KeyId, OwnIdentity } from "@hhs3/crypto";
 
 import {
     Payload, Version, ForeignDep, Delta, DeltaAccumulator, ScopedDagSubscription,
     formatValidationFailure, ValidationRejectedError, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { ScopedDag, CausalDag } from "@hyper-hyper-space/hhs3_mvt";
-import { signPayload as signPayloadHelper } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { ScopedDag, CausalDag } from "@hhs3/mvt";
+import { signPayload as signPayloadHelper } from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import { deriveRowOpInnerMeta } from "../rtable_group/scopes.js";
 import type { RowEnvelopePayload } from "../rtable_group/payload.js";
 import type { PreparedEntry, PrepareOptions } from "../rtable_group/interfaces.js";
-import type { Verdict, VerdictEvaluation } from "@hyper-hyper-space/hhs3_mvt";
+import type { Verdict, VerdictEvaluation } from "@hhs3/mvt";
 import type { OpVoidDetail } from "../rtable_group/op_void.js";
 import { freshVerdictEvaluation } from "../rtable_group/verdict_evaluation.js";
 

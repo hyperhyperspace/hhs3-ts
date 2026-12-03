@@ -27,13 +27,13 @@
 // writer can write. Passes never overlap; a trigger during one schedules one
 // more.
 
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64, version, type RObject, type Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import { serializePublicKeyToBase64, version, type RObject, type Version } from "@hhs3/mvt";
 import {
     LANES, elementIdOf, filePathReason, hashFileSource,
     type FileElement, type FileSource, type RBlobStore, type RFileMap,
-} from "@hyper-hyper-space/hhs3_rdb";
-import { DEFAULT_KEY_DOMAIN, type KeyIndex } from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb";
+import { DEFAULT_KEY_DOMAIN, type KeyIndex } from "@hhs3/rdb_adapter";
 
 import type { DirEntry, FileDirectory } from "./directory.js";
 import { COMMON_DIR, KEYS_DIR, assignDiskPaths, caseFold, localName, sectionOf } from "./names.js";

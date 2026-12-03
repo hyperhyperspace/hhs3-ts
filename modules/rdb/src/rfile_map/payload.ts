@@ -14,9 +14,9 @@
 // element plus an add of the new one. Writes go through the bound group's
 // identities (see ../rfiles/access.ts).
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId, sha256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId, sha256, stringToUint8Array } from "@hhs3/crypto";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import type { Predicate } from "../rschema/payload.js";
 import { MAX_NAME_LENGTH, MAX_SEED_LENGTH, MAX_HASH_LENGTH, MAX_KEY_ID_LENGTH } from "../rschema/payload.js";

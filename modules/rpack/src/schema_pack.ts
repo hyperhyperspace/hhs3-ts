@@ -2,18 +2,18 @@
 // target-schema.sql, opening released schema .rpack files, drafting and
 // producing schema steps, and writing target-schema.sql on branch merges.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import { version as versionOf } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hhs3/crypto";
+import { version as versionOf } from "@hhs3/mvt";
 import {
     applyMigrationRules, compareSemver, isValidSchemaName, isValidSemver, parseSemver,
     type ColumnType, type MigrationRule, type RSchemaView, type SchemaParamDecl, type TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 import {
     compileSchemaParamDecls, compileTable, parseScript, renderIdent, renderLiteral, renderMigrationRule,
     renderSchemaParamDecls, renderSourceSchema, columnsOfFromTableDecls,
     type CreateSchemaStatement, type TextSpan,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
+} from "@hhs3/rdb_lang";
 
 import type { DraftRule } from "./draft.js";
 import {

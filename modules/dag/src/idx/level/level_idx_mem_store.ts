@@ -1,5 +1,5 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { MultiMap } from "@hyper-hyper-space/hhs3_util";
+import { B64Hash } from "@hhs3/crypto";
+import { MultiMap } from "@hhs3/util";
 
 import { EntryInfo, LevelIndexStore } from "./level_idx.js";
 import { Position } from "../../dag_defs.js";

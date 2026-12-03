@@ -1,9 +1,9 @@
 // Checks of HIP-29's multi-group fixtures: each one stands where its cases
 // need it to, as rdb has it today.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
-import { observeVersion, readingsDiffer } from "@hyper-hyper-space/hhs3_rdb_adapter/testing";
+import { observeVersion, readingsDiffer } from "@hhs3/rdb_adapter/testing";
 
 import { createCapsItems, createGateGraph, createRevocationScenario, createVoidScenario, frontierOf } from "../src/index.js";
 

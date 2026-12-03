@@ -5,13 +5,13 @@
 import type {
     TransportProvider, PeerAuthenticator, AuthenticatedChannel,
     NetworkAddress, TopicId, PeerInfo,
-} from '@hyper-hyper-space/hhs3_mesh';
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/mesh';
+import type { KeyId } from '@hhs3/crypto';
 import {
     decodeRequest, encodeMessage,
     type TrackerRequest, type AnnounceAck, type QueryResponse,
     type LeaveAck, type ErrorResponse,
-} from '@hyper-hyper-space/hhs3_mesh_tracker_client';
+} from '@hhs3/mesh_tracker_client';
 
 export interface TrackerServerConfig {
     transportProvider: TransportProvider;
@@ -78,7 +78,7 @@ export class TrackerServer {
 
     // -- connection handler ----------------------------------------------------
 
-    private async handleConnection(transport: import('@hyper-hyper-space/hhs3_mesh').Transport): Promise<void> {
+    private async handleConnection(transport: import('@hhs3/mesh').Transport): Promise<void> {
         let channel: AuthenticatedChannel;
         try {
             channel = await this.authenticator.authenticate(transport, 'responder');
@@ -114,7 +114,7 @@ export class TrackerServer {
     }
 
     private handleAnnounce(
-        req: import('@hyper-hyper-space/hhs3_mesh_tracker_client').AnnounceRequest,
+        req: import('@hhs3/mesh_tracker_client').AnnounceRequest,
         clientKeyId: KeyId,
     ): AnnounceAck | ErrorResponse {
         if (req.peer.keyId !== clientKeyId) {
@@ -144,7 +144,7 @@ export class TrackerServer {
     }
 
     private handleQuery(
-        req: import('@hyper-hyper-space/hhs3_mesh_tracker_client').QueryRequest,
+        req: import('@hhs3/mesh_tracker_client').QueryRequest,
     ): QueryResponse {
         const now = Date.now();
         const results: Record<string, PeerInfo[]> = {};
@@ -175,7 +175,7 @@ export class TrackerServer {
     }
 
     private handleLeave(
-        req: import('@hyper-hyper-space/hhs3_mesh_tracker_client').LeaveRequest,
+        req: import('@hhs3/mesh_tracker_client').LeaveRequest,
         clientKeyId: KeyId,
     ): LeaveAck | ErrorResponse {
         const slot = registrySlot(clientKeyId, req.instance);

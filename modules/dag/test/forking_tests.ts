@@ -1,6 +1,6 @@
 import { dag, ForkPosition, Position } from "../src/index.js";
 
-import { assertTrue, run } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertTrue, run } from "@hhs3/util/dist/test.js";
 
 import {
     appendNodesToDag,
@@ -15,9 +15,9 @@ import {
     createSideBranchDag,
     pickPositionPairs
 } from "./utils/dag_create.js";
-import { B64Hash, sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { set } from "@hyper-hyper-space/hhs3_util";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { B64Hash, sha256 } from "@hhs3/crypto";
+import { set } from "@hhs3/util";
+import { json } from "@hhs3/json";
 
 import { draw, graph, label } from "./utils/dag_diagram.js";
 import { MemLevelIndexStore } from "../src/idx/level/level_idx_mem_store.js";

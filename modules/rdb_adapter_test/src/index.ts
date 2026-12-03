@@ -16,4 +16,4 @@ export { inTime, rdbRows, recordWriter, unhandledRejections, until } from "./ing
 export {
     parseTestFilters, resolveFuzzSweepOptions, PARITY_PROFILES, PROJECTION_PROFILES,
     type FuzzProfileName, type ResolvedFuzzSweepOptions,
-} from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+} from "@hhs3/rdb_adapter_test_gen";

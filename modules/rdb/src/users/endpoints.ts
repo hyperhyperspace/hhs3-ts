@@ -1,8 +1,8 @@
 // Mode 2: explicit publish/withdraw of mesh listen addresses in the Users group.
 
-import { B64Hash, KeyId, OwnIdentity, random, base64 } from "@hyper-hyper-space/hhs3_crypto";
-import type { NetworkAddress, PeerInfo } from "@hyper-hyper-space/hhs3_mesh";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash, KeyId, OwnIdentity, random, base64 } from "@hhs3/crypto";
+import type { NetworkAddress, PeerInfo } from "@hhs3/mesh";
+import type { Version } from "@hhs3/mvt";
 
 import { deriveRowId } from "../rtable/hash.js";
 import type { RTableGroupImpl } from "../rtable_group/group.js";

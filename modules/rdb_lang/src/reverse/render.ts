@@ -1,5 +1,5 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
 import {
     BundlePayload, CatalogDeclarePayload, CatalogFilesDef, CatalogGroupDef, CatalogParamDecl, CatalogReleasePayload, CatalogRowTemplate,
     ColumnDef, CreateRCatalogPayload, CreateRDbPayload, CreateRSchemaPayload,
@@ -7,8 +7,8 @@ import {
     RowEnvelopePayload, RowOpPayload, SchemaParamDecl, SchemaUpdatePayload, TableDef, UpdateCatalogPayload, UpdateRowPayload,
     RCATALOG_TYPE_ID, RDB_TYPE_ID, RSCHEMA_TYPE_ID, RTABLE_GROUP_TYPE_ID,
     catalogGroupHash, formatPredicate, renderStringLiteral, versionKey,
-} from "@hyper-hyper-space/hhs3_rdb";
-import type { RefAdvancePayload } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/rdb";
+import type { RefAdvancePayload } from "@hhs3/mvt";
 
 import { KEYWORDS } from "../syntax/tokens.js";
 import type { RenderAliasContext, RenderVersionScope } from "./aliases.js";

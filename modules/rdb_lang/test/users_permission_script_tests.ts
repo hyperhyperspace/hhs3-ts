@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RObject, Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RTableGroupImpl } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { OwnIdentity } from "@hhs3/crypto";
+import type { RObject, Version } from "@hhs3/mvt";
+import type { RTableGroupImpl } from "@hhs3/rdb";
 
 import type { LangExecutionResult } from "../src/index.js";
 import { createLangEnv, LangEnv, newIdentity } from "./lang_env.js";

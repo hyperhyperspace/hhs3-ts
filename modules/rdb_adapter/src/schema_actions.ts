@@ -10,8 +10,8 @@
 //         config);
 //   await target.apply(schemaActions, rowActions, to);   // see project.ts
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { ColumnDef, FKs, IdProvider, RSchemaChanges, RSchemaView, TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import type { ColumnDef, FKs, IdProvider, RSchemaChanges, RSchemaView, TableDef } from "@hhs3/rdb";
 
 import { AdapterConfig, ID_COLUMN, SchemaAction, SchemaActionColumn } from "./types.js";
 import {

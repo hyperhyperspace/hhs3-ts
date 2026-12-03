@@ -1,6 +1,6 @@
 import { createContext, createElement, useContext, type ReactNode } from "react";
 
-import type { QuerySource } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { QuerySource } from "@hhs3/rdb_adapter";
 
 const ProjectionContext = createContext<QuerySource | undefined>(undefined);
 

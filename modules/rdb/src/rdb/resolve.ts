@@ -18,9 +18,9 @@
 // (a param missing or of the wrong type), resolves to a typed "unresolved"
 // state with no members.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { Entry, Position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { Entry, Position } from "@hhs3/dag";
 
 import type { CatalogIndex, ReleaseState } from "../rcatalog/resolve.js";
 import { sortReleases } from "../rcatalog/resolve.js";

@@ -2,12 +2,12 @@
 // factory, the allow-list authorizer, and starting, fetching and tearing down a
 // database's sync over a mesh attached to its replica.
 
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { IssueReporter, Mesh, PeerAuthorizer, PeerDiscovery, ScopedMeshConfig } from "@hyper-hyper-space/hhs3_mesh";
-import type { RObject } from "@hyper-hyper-space/hhs3_mvt";
-import { RDB_TYPE_ID, type RDb } from "@hyper-hyper-space/hhs3_rdb";
-import { executeText, type RdbSession } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import type { Replica } from "@hyper-hyper-space/hhs3_replica";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import type { IssueReporter, Mesh, PeerAuthorizer, PeerDiscovery, ScopedMeshConfig } from "@hhs3/mesh";
+import type { RObject } from "@hhs3/mvt";
+import { RDB_TYPE_ID, type RDb } from "@hhs3/rdb";
+import { executeText, type RdbSession } from "@hhs3/rdb_runtime";
+import type { Replica } from "@hhs3/replica";
 
 export type { ScopedMeshConfig };
 export type SyncScope = ScopedMeshConfig['scope'];

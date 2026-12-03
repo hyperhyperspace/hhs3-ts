@@ -1,8 +1,8 @@
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519, type OwnIdentity, type SigningName } from "@hyper-hyper-space/hhs3_crypto";
-import { IDENTITIES_TABLE, identityRow, RSchemaImpl, RTableGroupImpl, usersSchemaTables, type RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519, type OwnIdentity, type SigningName } from "@hhs3/crypto";
+import { IDENTITIES_TABLE, identityRow, RSchemaImpl, RTableGroupImpl, usersSchemaTables, type RTableGroup } from "@hhs3/rdb";
+import { version } from "@hhs3/mvt";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 import {
     evaluateObserveGateKey,
     evaluateRowRestrictionKey,
@@ -120,7 +120,7 @@ const tests = [
                 const dag = await group.object!.getScopedDag();
                 const hashes: string[] = [];
                 for await (const entry of dag.loadAllEntries()) hashes.push(entry.hash);
-                runtime.session.aliases.set('version', 'cut', hashes[hashes.length - 1]! as import("@hyper-hyper-space/hhs3_crypto").B64Hash);
+                runtime.session.aliases.set('version', 'cut', hashes[hashes.length - 1]! as import("@hhs3/crypto").B64Hash);
                 const view = await runtime.execute('SET VIEW AT {cut};');
                 assertEquals(view.results[0]?.result.kind, 'set-view', 'view set');
             } finally {
@@ -206,7 +206,7 @@ const tests = [
             const runtime = await RdbRuntime.openMemory({ keyVault: new FakeKeyVault() });
             try {
                 const session2 = new RdbSession({ workspace: runtime.workspace, keyVault: runtime.session.keyVault });
-                runtime.session.aliases.set('group', 'prod', 'abc123==' as import("@hyper-hyper-space/hhs3_crypto").B64Hash);
+                runtime.session.aliases.set('group', 'prod', 'abc123==' as import("@hhs3/crypto").B64Hash);
                 assertEquals(session2.aliases.get('group', 'prod'), undefined, 'aliases isolated');
             } finally {
                 await runtime.close();

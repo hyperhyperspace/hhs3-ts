@@ -1,7 +1,7 @@
 // Pair-like Transport over a BroadcastChannel bus. Mirrors MemTransport:
 // copy-on-send, local close posts a close envelope, remote close does not.
 
-import type { Transport, NetworkAddress } from '@hyper-hyper-space/hhs3_mesh';
+import type { Transport, NetworkAddress } from '@hhs3/mesh';
 
 export type BcEnvelopeKind = 'connect' | 'accept' | 'data' | 'close';
 

@@ -3,11 +3,11 @@
 // and every (entry, candidate) call is recorded. The objects behind 'horizon'
 // references are stubs that record their calls.
 
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import { B64Hash, sha256 } from '@hyper-hyper-space/hhs3_crypto';
-import { dag } from '@hyper-hyper-space/hhs3_dag';
-import type { MetaProps } from '@hyper-hyper-space/hhs3_dag';
-import { json } from '@hyper-hyper-space/hhs3_json';
+import { testing } from '@hhs3/util';
+import { B64Hash, sha256 } from '@hhs3/crypto';
+import { dag } from '@hhs3/dag';
+import type { MetaProps } from '@hhs3/dag';
+import { json } from '@hhs3/json';
 
 import { version, Version } from '../src/mvt.js';
 import { RootScopedDag } from '../src/dag/dag_nesting.js';

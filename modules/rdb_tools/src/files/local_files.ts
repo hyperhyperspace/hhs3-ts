@@ -7,7 +7,7 @@ import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 
-import type { LocalFileAccess } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { LocalFileAccess } from "@hhs3/rdb_lang";
 
 export function nodeLocalFiles(cwd: string = process.cwd()): LocalFileAccess {
     return {

@@ -1,4 +1,4 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { createMockRContext } from "../../rdb/test/mock_rcontext.js";
 import { bind } from "../src/bind/bind.js";

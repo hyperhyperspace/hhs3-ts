@@ -3,11 +3,11 @@
 // names. The stopped flag lives on the same row: a fresh serve clears it, and
 // stop sets it so a queued tab does not take over.
 
-import { createBasicCrypto, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import { IdbDagDb } from "@hyper-hyper-space/hhs3_dag_idb";
-import type { DagBackend } from "@hyper-hyper-space/hhs3_replica";
-import type { HostRecord, HostStore } from "@hyper-hyper-space/hhs3_rhost";
-import { BROWSER_HOSTS_STORE, BROWSER_HOSTS_VERSION, browserReplicaDatabase } from "@hyper-hyper-space/hhs3_rhost_client";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import { IdbDagDb } from "@hhs3/dag_idb";
+import type { DagBackend } from "@hhs3/replica";
+import type { HostRecord, HostStore } from "@hhs3/rhost";
+import { BROWSER_HOSTS_STORE, BROWSER_HOSTS_VERSION, browserReplicaDatabase } from "@hhs3/rhost_client";
 
 import { deleteDatabase, idbRequest, idbTransactionDone, openDatabase } from "./idb.js";
 

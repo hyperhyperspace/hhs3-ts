@@ -1,7 +1,7 @@
-import { B64Hash, sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Dag, EntryMetaFilter, MetaProps, position, Position } from "@hyper-hyper-space/hhs3_dag";
-import { set } from "@hyper-hyper-space/hhs3_util";
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { B64Hash, sha256 } from "@hhs3/crypto";
+import { dag, Dag, EntryMetaFilter, MetaProps, position, Position } from "@hhs3/dag";
+import { set } from "@hhs3/util";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 
 import { DagFactory } from "./backend_tests.js";
 import {

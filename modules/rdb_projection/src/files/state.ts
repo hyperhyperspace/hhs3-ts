@@ -12,9 +12,9 @@
 // It grows with the number of files, not chunks. A missing or unreadable
 // state is rebuilt from full deltas, adopting disk files that match by hash.
 
-import type { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import type { FileElement } from "@hyper-hyper-space/hhs3_rdb";
-import { LANES } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash, KeyId } from "@hhs3/crypto";
+import type { FileElement } from "@hhs3/rdb";
+import { LANES } from "@hhs3/rdb";
 
 import { collectBytes, type FileDirectory } from "./directory.js";
 

@@ -1,12 +1,12 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519, type OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519, type OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 import {
     RCatalogImpl, RDbImpl, RSchemaImpl, catalogGroupHash, normalizeDecimal, usersSchemaTables, validateRSchemaPayloadFormat,
     type CatalogGroupDef, type CmpOp, type ColumnDef, type ColumnType, type MigrationRule, type Operand, type OpTag, type Predicate,
     type SchemaUpdatePayload, type TableDef, type Where, type WhereLeaf,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { createMockRContext } from "../../rdb/test/mock_rcontext.js";
 

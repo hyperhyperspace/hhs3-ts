@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { QuerySource } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { QuerySource } from "@hhs3/rdb_adapter";
 
 import { useProjection } from "./context.js";
 

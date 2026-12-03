@@ -1,8 +1,8 @@
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { refVersionAtOrAbove } from "@hyper-hyper-space/hhs3_mvt";
-import type { RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { RTableGroupImpl, observeOrder } from "@hyper-hyper-space/hhs3_rdb";
-import type { BoundStatement } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { refVersionAtOrAbove } from "@hhs3/mvt";
+import type { RTableGroup } from "@hhs3/rdb";
+import { RTableGroupImpl, observeOrder } from "@hhs3/rdb";
+import type { BoundStatement } from "@hhs3/rdb_lang";
 
 import {
     AuthorCandidate,
@@ -135,7 +135,7 @@ async function loadForeignGroup(session: RdbSession, foreignGroupId: B64Hash): P
 async function isAlreadyObserved(
     observer: RTableGroup,
     foreignGroupId: B64Hash,
-    targetVersion: import("@hyper-hyper-space/hhs3_mvt").Version,
+    targetVersion: import("@hhs3/mvt").Version,
     foreignGroup: RTableGroupImpl,
 ): Promise<boolean> {
     const view = await observer.getView();
@@ -150,7 +150,7 @@ async function observeWithResolvedAuthor(
     observerId: B64Hash,
     bindingName: string,
     foreignGroupId: B64Hash,
-    targetVersion: import("@hyper-hyper-space/hhs3_mvt").Version,
+    targetVersion: import("@hhs3/mvt").Version,
     triggerAuthor: OwnIdentity | undefined,
     mode: RefAutoUpdateMode,
     auth?: AuthInteractionContext,

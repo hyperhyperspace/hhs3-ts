@@ -7,12 +7,12 @@
 // incremental insert/update/delete with id stability, re-projection
 // idempotence, and apply() atomicity.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import { deriveRowId } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { Version } from "@hhs3/mvt";
+import { deriveRowId } from "@hhs3/rdb";
 import {
     DEFAULT_KEY_DOMAIN, KeyIndex, projectGroup, SchemaAction, RowAction, type MaterializedChangeSource,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import { createFkGroup, createFlipGroup, createGroup, createNullsGroup, flipTables, frontier, sameVersion } from "./group_fixture.js";
 import { TargetFactory } from "./projection_reader.js";

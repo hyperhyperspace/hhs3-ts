@@ -1,12 +1,12 @@
-import { B64Hash, BasicCrypto, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { Dag } from "@hyper-hyper-space/hhs3_dag";
-import type { Mesh, TopicId } from "@hyper-hyper-space/hhs3_mesh";
+import { B64Hash, BasicCrypto, HashSuite } from "@hhs3/crypto";
+import { Dag } from "@hhs3/dag";
+import type { Mesh, TopicId } from "@hhs3/mesh";
 import {
     RContext, RObject, Payload, RObjectConfig, RObjectFactory,
     RObjectTypeRegistry, TypeRegistryMap, RootScopedDag,
     extractCreatePayloadType, formatValidationFailure, ValidationRejectedError,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { fetchInit } from "@hyper-hyper-space/hhs3_sync";
+} from "@hhs3/mvt";
+import { fetchInit } from "@hhs3/sync";
 
 export interface DagBackend {
     getOrCreateDag(id: B64Hash, meta: { type: string }): Promise<{ dag: Dag; created: boolean }>;

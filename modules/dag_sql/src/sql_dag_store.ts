@@ -1,7 +1,7 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { Entry, Header, Position } from "@hyper-hyper-space/hhs3_dag";
-import { DagGrowth, DagGrowthListener, DagStore, TxResult } from "@hyper-hyper-space/hhs3_dag/dist/store/dag_store.js";
+import { B64Hash } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { Entry, Header, Position } from "@hhs3/dag";
+import { DagGrowth, DagGrowthListener, DagStore, TxResult } from "@hhs3/dag/dist/store/dag_store.js";
 
 import { SqlConnection } from "./sql_connection.js";
 

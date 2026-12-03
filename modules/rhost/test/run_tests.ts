@@ -1,12 +1,12 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertFalse, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertFalse, assertTrue } from "@hhs3/util/dist/test.js";
 
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import { MemoryKeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import type { OpEventQuery, StoredOpEvent, TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import type { ClientEvent, HostStatus, ServerMessage } from "@hyper-hyper-space/hhs3_rhost_client";
-import { decodeServerMessage } from "@hyper-hyper-space/hhs3_rhost_client";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hhs3/crypto";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
+import { MemoryKeyVault } from "@hhs3/rdb_runtime";
+import type { OpEventQuery, StoredOpEvent, TargetCommitEvent } from "@hhs3/rdb_adapter";
+import type { ClientEvent, HostStatus, ServerMessage } from "@hhs3/rhost_client";
+import { decodeServerMessage } from "@hhs3/rhost_client";
 
 import {
     Rhost, adoptionRangeFor, effectiveConfig, formatReleases, inProcessClient, parseAppConfig, parseHostRecord, serveClient,

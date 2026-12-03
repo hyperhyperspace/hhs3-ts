@@ -17,17 +17,17 @@
 // RBlobStore does not sync on its own: the RDb that computes it as a member
 // orchestrates its sync.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, HASH_SHA256, base64 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, MetaProps, position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, HASH_SHA256, base64 } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { dag, MetaProps, position } from "@hhs3/dag";
 
 import {
     Payload, RObjectFactory, RContext, LoadObjectOptions, Version, version, ForeignDep,
     formatValidationFailure, ValidationRejectedError, ValidationResult,
     createRefAdvancePayload, createRefAdvanceMeta, signPayload, canonicalVersion,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
 
 import { FilesAccessControl, accessOf } from "../rfiles/access.js";
 import type { FilesAccess } from "../rfiles/access.js";

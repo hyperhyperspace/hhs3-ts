@@ -10,7 +10,7 @@ A mesh with no `listenAddresses` is already a first-class state: the browser ann
 ## Usage
 
 ```typescript
-import { BrowserWsTransportProvider } from '@hyper-hyper-space/hhs3_mesh_ws_browser';
+import { BrowserWsTransportProvider } from '@hhs3/mesh_ws_browser';
 
 const transports = [
     new BrowserWsTransportProvider({ scheme: 'ws' }),

@@ -1,18 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { createBasicCrypto, HASH_SHA256, KEM_X25519_HKDF, SIGNING_ED25519, type B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { createBasicCrypto, HASH_SHA256, KEM_X25519_HKDF, SIGNING_ED25519, type B64Hash } from "@hhs3/crypto";
 import {
     Mesh, MemTransportProvider, createAuthenticator,
     type NetworkAddress, type PeerDiscovery, type PeerInfo, type TopicId, type Transport, type TransportProvider,
-} from "@hyper-hyper-space/hhs3_mesh";
-import type { RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { MemoryDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
+} from "@hhs3/mesh";
+import type { RCatalogImpl } from "@hhs3/rdb";
+import { MemoryTarget } from "@hhs3/rdb_adapter";
+import { MemoryDirectory } from "@hhs3/rdb_projection";
 import {
     MemDagBackend, MemoryKeyVault, RdbRuntime, type DagBackend, type KeyRecord, type KeyVault,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { exportRelease, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rdb_runtime";
+import { exportRelease, type ReleaseFile } from "@hhs3/rpack";
 
 import type {
     AppConfig, FilesMountConfig, HostKeyConfig, HostPlatform, HostRecord, HostSetup, HostStore, SyncMeshFactory,

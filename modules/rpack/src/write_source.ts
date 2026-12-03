@@ -18,12 +18,12 @@
 // Reading the result back must give the target; from empty text the result
 // is the target rendered whole.
 
-import type { CreateCatalogStatement, CreateSchemaStatement, ImportSchemaStatement, SourceKeyLabels, TextSpan } from "@hyper-hyper-space/hhs3_rdb_lang";
-import type { TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import type { CreateCatalogStatement, CreateSchemaStatement, ImportSchemaStatement, SourceKeyLabels, TextSpan } from "@hhs3/rdb_lang";
+import type { TableDef } from "@hhs3/rdb";
 import {
     parseScript, renderColumnDef, renderIdent, renderLiteral, renderMigrationRule, renderSchemaParamDecl, renderSchemaParamDecls, renderSourceCatalog, renderSourceFiles, renderSourceGroup, renderSourceParam, renderSourceParams,
     renderSourceSchema, renderTableDef, renderTableOptions,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
+} from "@hhs3/rdb_lang";
 
 import type { SchemaReleaseFile } from "./format.js";
 import type { KeyDirectory } from "./keys.js";

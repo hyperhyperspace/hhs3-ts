@@ -6,7 +6,7 @@
 // The empty position is after everything (its past is contained in every
 // entry's past), so nothing is concurrent with it.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash } from "@hhs3/crypto";
 import { checkFilter } from "../dag_defs.js";
 import type { Entry, EntryMetaFilter, EntryPredicate, Position } from "../dag_defs.js";
 

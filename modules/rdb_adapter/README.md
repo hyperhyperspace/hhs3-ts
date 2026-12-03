@@ -140,8 +140,8 @@ A table group can be projected using the library:
 
 ```typescript
 import Database from 'better-sqlite3';
-import { projectGroup } from '@hyper-hyper-space/hhs3_rdb_adapter';
-import { SqliteTarget } from '@hyper-hyper-space/hhs3_rdb_adapter_sqlite';
+import { projectGroup } from '@hhs3/rdb_adapter';
+import { SqliteTarget } from '@hhs3/rdb_adapter_sqlite';
 
 const target = new SqliteTarget(new Database('one-group.sqlite'));
 await projectGroup(group, target);
@@ -222,7 +222,7 @@ UIs are expected to read state from a projection, not directly from [Rdb](../rdb
 Queries are written using the table and column names in the SQLite or IndexedDB projection (module_table, local numeric ids for rows, keys and fk references - `chat_messages`, `author_key_id`, `<col>_id`, `id`). Queries are created using a chained builder:
 
 ```typescript
-import { QueryEngine } from '@hyper-hyper-space/hhs3_rdb_adapter';
+import { QueryEngine } from '@hhs3/rdb_adapter';
 
 const engine = new QueryEngine(target); // or use projection.selectFrom / projection.monitor
 
@@ -501,7 +501,7 @@ Deterministic, fast checks on the pure planners (each prints under its own conso
 
 `[PLANNER] rdb_adapter planner-parity fuzzer` (`test/planner_parity/`) is a seeded, generative cross-check with two tests:
 
-- **project** (`project_parity.ts`, generator `@hyper-hyper-space/hhs3_rdb_adapter_test_gen`): for every extending checkpoint pair in a random schema+row history, the `full` re-projection, the `incremental` projection, and the live `rdb` projection must all agree (in-process `ActionStore`). A generated index spec covering every column of both versions rides along, and both paths must end with the same index set, equal to the spec resolved at the end version. The same generator feeds the real-target suite in [rdb_adapter_test](../rdb_adapter_test), which walks a linear checkpoint chain on a concrete backend instead of all pairs.
+- **project** (`project_parity.ts`, generator `@hhs3/rdb_adapter_test_gen`): for every extending checkpoint pair in a random schema+row history, the `full` re-projection, the `incremental` projection, and the live `rdb` projection must all agree (in-process `ActionStore`). A generated index spec covering every column of both versions rides along, and both paths must end with the same index set, equal to the spec resolved at the end version. The same generator feeds the real-target suite in [rdb_adapter_test](../rdb_adapter_test), which walks a linear checkpoint chain on a concrete backend instead of all pairs.
 - **ingest** (`ingest_parity.ts`, generator `ingest_generate.ts` in this package): for a random captured outbox, every change must become exactly one op, a refusal or a mark of nothing to write, an insert on a local id that already has an identity must be refused, and the planned ops must apply to rdb.
 
 Both run against a mock context with `selfValidate: true` (every mutation and view build is re-validated), which is what makes this suite heavy compared to the unit tests.

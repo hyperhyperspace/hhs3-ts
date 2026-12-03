@@ -3,15 +3,15 @@
 // the rdb live projected view. rdb is the oracle; the target is not privileged.
 
 import { writeSync } from "node:fs";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { Version } from "@hhs3/mvt";
 import {
     KeyIndex, RowIdentityIndex, projectGroupTo,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 import {
     generateProjectHistory, endExtendsStart, subsamplePairs, mergeTallies,
     assertPathologicalCoverage, resolveFuzzSweepOptions, PROJECTION_PROFILES,
     type ResolvedFuzzSweepOptions, type Tallies,
-} from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+} from "@hhs3/rdb_adapter_test_gen";
 
 import { TargetFactory } from "./projection_reader.js";
 import { fingerprintRdbProjectedRows, readerProjectedRows } from "./rdb_projection_oracle.js";

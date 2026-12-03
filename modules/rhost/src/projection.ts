@@ -1,10 +1,10 @@
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
-import type { RDb } from "@hyper-hyper-space/hhs3_rdb";
-import type { BidirectionalTarget, IndexReconcileReport, IndexSpec } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { OwnIdentity } from "@hhs3/crypto";
+import type { RContext } from "@hhs3/mvt";
+import type { RDb } from "@hhs3/rdb";
+import type { BidirectionalTarget, IndexReconcileReport, IndexSpec } from "@hhs3/rdb_adapter";
 import {
     RdbProjection, type FilesMountOpener, type FilesMountSpec, type FilesReconcileReport, type RdbProjectionOptions,
-} from "@hyper-hyper-space/hhs3_rdb_projection";
+} from "@hhs3/rdb_projection";
 
 export type OpenProjectionOptions = Omit<RdbProjectionOptions, 'writer'> & {
     db: RDb;

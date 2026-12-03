@@ -5,9 +5,9 @@
 // facts (column affinity, NOT NULL, DEFAULT rendering) are NOT part of this
 // interface - those stay in the per-backend test package.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
-import { MaterializationTarget, MemoryTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { json } from "@hhs3/json";
+import type { ColumnType } from "@hhs3/rdb";
+import { MaterializationTarget, MemoryTarget } from "@hhs3/rdb_adapter";
 
 export type RowValues = { [column: string]: json.Literal };
 

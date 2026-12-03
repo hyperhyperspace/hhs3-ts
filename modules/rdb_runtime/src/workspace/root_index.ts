@@ -1,9 +1,9 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { RObject } from "@hyper-hyper-space/hhs3_mvt";
-import type { MemberFiles, RBlobStore, RCatalogImpl, RDbImpl, RFileMap, RSchema, RTable, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { RObject } from "@hhs3/mvt";
+import type { MemberFiles, RBlobStore, RCatalogImpl, RDbImpl, RFileMap, RSchema, RTable, RTableGroup } from "@hhs3/rdb";
 import {
     RCATALOG_TYPE_ID, RDB_TYPE_ID, RDEPLOY_GATE_TYPE_ID, RSCHEMA_TYPE_ID, RTABLE_GROUP_TYPE_ID,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 import type {
     HashRef,
     HashScope,
@@ -17,7 +17,7 @@ import type {
     ResolvedSchemaRef,
     ResolvedTableRef,
     TableRef,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
+} from "@hhs3/rdb_lang";
 
 import type { AliasScope } from "../session/aliases.js";
 

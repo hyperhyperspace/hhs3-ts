@@ -25,9 +25,9 @@
 // Requires ONE sequential traversal per evaluation: the running stack
 // identifies the reader of each resolve.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { position } from "@hyper-hyper-space/hhs3_dag";
-import type { Position } from "@hyper-hyper-space/hhs3_dag";
+import type { B64Hash } from "@hhs3/crypto";
+import { position } from "@hhs3/dag";
+import type { Position } from "@hhs3/dag";
 
 export type Undecided = { status: 'undecided'; support: ReadonlySet<string> };
 export type Truth = { status: 'true' } | { status: 'false' } | Undecided;

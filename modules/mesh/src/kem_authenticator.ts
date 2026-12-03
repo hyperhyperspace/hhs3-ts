@@ -10,12 +10,12 @@
 import type {
     PublicKey, KeyId, SigningSuite, KemName, SigningName,
     AeadSuite, KdfSuite, OwnIdentity,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 import {
     serializePublicKey, deserializePublicKey, keyIdFromPublicKey,
     getSigningSuite, getKemSuite,
     sha256 as sha256Suite, chacha20Poly1305, hkdfSha256,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 import type { Transport } from './transport.js';
 import type { AuthenticatedChannel, PeerAuthenticator } from './authenticator.js';
 import { TRACE_MESH, trace } from './trace.js';

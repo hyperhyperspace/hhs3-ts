@@ -1,7 +1,7 @@
 // Public RCatalog interfaces.
 
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RObject, Version, View } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import type { RObject, Version, View } from "@hhs3/mvt";
 
 import type {
     CatalogGroupDef, CatalogFilesDef, CatalogGroupChange, CatalogParamDecl, SchemaCreator,

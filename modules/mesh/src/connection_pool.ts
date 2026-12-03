@@ -3,7 +3,7 @@
 // Provides topic-multiplexed channels via openTopic(): callers get a
 // TopicChannel shim that frames/unframes messages on the shared wire.
 
-import type { KeyId, PublicKey } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId, PublicKey } from '@hhs3/crypto';
 import type { NetworkAddress } from './transport.js';
 import type { AuthenticatedChannel } from './authenticator.js';
 import type { TopicId } from './discovery.js';

@@ -1,1 +1,1 @@
-export { formatLog } from "@hyper-hyper-space/hhs3_rdb_repl";
+export { formatLog } from "@hhs3/rdb_repl";

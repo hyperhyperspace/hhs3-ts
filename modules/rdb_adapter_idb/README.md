@@ -79,8 +79,8 @@ The objects below match IndexedDB's `IDBDatabase` / `IDBTransaction` / `IDBReque
 `IdbTarget.open` takes a database name (and, in Node or tests, an `indexedDB` factory). `captureChanges: true` provisions the outbox on first open; later opens of the same name reuse that capture config.
 
 ```typescript
-import { projectGroup } from '@hyper-hyper-space/hhs3_rdb_adapter';
-import { IdbTarget } from '@hyper-hyper-space/hhs3_rdb_adapter_idb';
+import { projectGroup } from '@hhs3/rdb_adapter';
+import { IdbTarget } from '@hhs3/rdb_adapter_idb';
 
 const target = await IdbTarget.open('my-projection', { captureChanges: true });
 await projectGroup(group, target);

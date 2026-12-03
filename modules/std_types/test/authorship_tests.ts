@@ -1,8 +1,8 @@
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { HASH_SHA256, createBasicCrypto, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
+import { HASH_SHA256, createBasicCrypto, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { version } from "@hhs3/mvt";
 
 import {
     signPayload, verifyPayloadSignature, extractAuthor, isAuthoredPayload,

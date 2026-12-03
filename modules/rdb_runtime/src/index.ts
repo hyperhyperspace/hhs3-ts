@@ -1,7 +1,7 @@
 export { RdbRuntime, openMemWorkspace, type RdbRuntimeOptions } from "./runtime.js";
 
-export type { DagBackend, DagEntry, Replica } from "@hyper-hyper-space/hhs3_replica";
-export { MemDagBackend } from "@hyper-hyper-space/hhs3_replica";
+export type { DagBackend, DagEntry, Replica } from "@hhs3/replica";
+export { MemDagBackend } from "@hhs3/replica";
 
 export { registerRdbTypes } from "./workspace/register_types.js";
 export {

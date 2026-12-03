@@ -2,11 +2,11 @@
 // key; rowHash, localId and tableNames as a QuerySource; and the author setting
 // read by a writer at each write.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { keyIdFromPublicKey, SIGNING_ED25519, type PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64, type RContext } from "@hyper-hyper-space/hhs3_mvt";
-import { IDENTITIES_TABLE, registerIdentity, usersSchemaTables } from "@hyper-hyper-space/hhs3_rdb";
-import { isWritableTarget, MemoryTarget, QueryEngine, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { keyIdFromPublicKey, SIGNING_ED25519, type PublicKey } from "@hhs3/crypto";
+import { serializePublicKeyToBase64, type RContext } from "@hhs3/mvt";
+import { IDENTITIES_TABLE, registerIdentity, usersSchemaTables } from "@hhs3/rdb";
+import { isWritableTarget, MemoryTarget, QueryEngine, WriteRefusedError } from "@hhs3/rdb_adapter";
 
 import { RdbProjection } from "../src/index.js";
 import { addGroups, makeDatabase, makeIdentity, newCtx, open, poll } from "./projection_tests.js";

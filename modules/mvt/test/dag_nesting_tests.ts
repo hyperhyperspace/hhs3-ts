@@ -1,8 +1,8 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import { sha256 } from '@hyper-hyper-space/hhs3_crypto';
-import { dag, EntryMetaFilter, EntryPredicate, joinFilters, MetaProps, position, Position } from '@hyper-hyper-space/hhs3_dag';
-import { json } from '@hyper-hyper-space/hhs3_json';
-import { Literal } from '@hyper-hyper-space/hhs3_json/dist/literal.js';
+import { testing } from '@hhs3/util';
+import { sha256 } from '@hhs3/crypto';
+import { dag, EntryMetaFilter, EntryPredicate, joinFilters, MetaProps, position, Position } from '@hhs3/dag';
+import { json } from '@hhs3/json';
+import { Literal } from '@hhs3/json/dist/literal.js';
 
 import {
     DagScope,

@@ -1,21 +1,21 @@
 import {
     type RefAutoUpdateMode,
     type SessionView,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 import {
     ReplSession,
     type HashWidth,
     type OutputMode,
     type ReplSessionOptions,
-} from "@hyper-hyper-space/hhs3_rdb_repl";
+} from "@hhs3/rdb_repl";
 
-import type { KeyStore } from "@hyper-hyper-space/hhs3_rhost_node";
+import type { KeyStore } from "@hhs3/rhost_node";
 import type { Workspace } from "../workspace/workspace.js";
 
 export { ReplSession, type OutputMode, type HashWidth };
 
 export { type RefAutoUpdateMode, type SessionView };
-export { KeyPassphraseRequiredError } from "@hyper-hyper-space/hhs3_rdb_runtime";
+export { KeyPassphraseRequiredError } from "@hhs3/rdb_runtime";
 
 export type WorkspaceSessionOptions = {
     workspace: Workspace;

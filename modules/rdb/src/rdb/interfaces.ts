@@ -6,9 +6,9 @@
 // fan-out of sync sessions for the catalog, its schemas and the member groups;
 // the adoption policy admits deployed releases into the members' local gates.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import type { RObject, SyncableObject, Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import type { OwnIdentity, KeyId } from "@hhs3/crypto";
+import type { RObject, SyncableObject, Version } from "@hhs3/mvt";
 
 import type { RDbRuntimeConfig } from "./rdb.js";
 import type { ParamValue, SchemaCreator } from "./payload.js";

@@ -1,5 +1,5 @@
-import { assertEquals, assertFalse, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { deriveRowId } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertFalse, assertTrue } from "@hhs3/util/dist/test.js";
+import { deriveRowId } from "@hhs3/rdb";
 
 import { bind } from "../src/bind/bind.js";
 import { deployLabelsFor } from "../src/exec/history.js";

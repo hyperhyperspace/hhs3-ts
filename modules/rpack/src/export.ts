@@ -8,11 +8,11 @@
 //     versions was never released, so it stays out. A declared schema no
 //     release pins yet ships as its create alone.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Entry } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { RContext, RObject } from "@hyper-hyper-space/hhs3_mvt";
-import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Entry } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import type { RContext, RObject } from "@hhs3/mvt";
+import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl } from "@hhs3/rdb";
 
 import {
     RELEASE_FILE_FORMAT, canonicalEntryOrder,

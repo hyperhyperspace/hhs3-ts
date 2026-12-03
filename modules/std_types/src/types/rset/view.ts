@@ -1,7 +1,7 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { EntryPredicate } from "@hyper-hyper-space/hhs3_dag";
-import { Version, version, RObject, resolveRefVersionAtPosition, canonicalVersion, widenRefAtUpward, ScopedDag } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { EntryPredicate } from "@hhs3/dag";
+import { Version, version, RObject, resolveRefVersionAtPosition, canonicalVersion, widenRefAtUpward, ScopedDag } from "@hhs3/mvt";
 
 import { isAuthoredPayload, extractAuthor } from "../../authorship.js";
 

@@ -1,4 +1,4 @@
-import type { NetworkAddress, Transport } from '@hyper-hyper-space/hhs3_mesh';
+import type { NetworkAddress, Transport } from '@hhs3/mesh';
 import { FrameDecoder, encodeCloseFrame, encodeFrames, isCloseFrame } from './frame.js';
 import type { RtcDataChannelLike } from './peer.js';
 

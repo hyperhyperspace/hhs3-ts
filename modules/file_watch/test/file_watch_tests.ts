@@ -1,7 +1,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 
 import { watchFile } from "../src/file_watch.js";
 

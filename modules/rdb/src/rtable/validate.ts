@@ -3,8 +3,8 @@
 // Semantic validation against DAG state (schema conformance, ownership,
 // signature verification, derived precondition enforcement) is in validate_ops.ts.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { validationFailure, validationOk, ValidationResult } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { validationFailure, validationOk, ValidationResult } from "@hhs3/mvt";
 
 import {
     insertRowFormat, InsertRowPayload,

@@ -5,9 +5,9 @@
 // Tables exist by schema (no creation op) and are always loaded through their
 // group (group.getTable(name)), never standalone or via the type registry.
 
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { RObject, Version, View } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import type { RObject, Version, View } from "@hhs3/mvt";
 
 import type { RowQuery } from "./query.js";
 import type { RowWrite } from "./payload.js";

@@ -1,4 +1,4 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import { syncSuite } from './sync_test.js';
 
 async function main() {

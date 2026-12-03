@@ -33,9 +33,9 @@
 // sets directly, and does no meta indexing. Results are immutable per `at`
 // and cached by RSchemaImpl.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { Entry, Position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { Entry, Position } from "@hhs3/dag";
 
 import {
     TableDef, ColumnDef, FKs, Restriction,

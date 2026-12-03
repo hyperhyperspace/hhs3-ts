@@ -7,8 +7,8 @@ Installing it needs Node 22.14.0 or later, and an `allowScripts` entry when inst
 ## Usage
 
 ```typescript
-import { SqliteDagDb } from '@hyper-hyper-space/hhs3_dag_sqlite';
-import { sha256 } from '@hyper-hyper-space/hhs3_crypto';
+import { SqliteDagDb } from '@hhs3/dag_sqlite';
+import { sha256 } from '@hhs3/crypto';
 
 const db = await SqliteDagDb.open('./my-data.db');
 
@@ -30,8 +30,8 @@ db.close();
 For direct control over the SQL connection:
 
 ```typescript
-import { openSqliteConnection } from '@hyper-hyper-space/hhs3_dag_sqlite';
-import { initSchema, getOrCreateDag, SqlDagStore, SqlLevelIndexStore } from '@hyper-hyper-space/hhs3_dag_sql';
+import { openSqliteConnection } from '@hhs3/dag_sqlite';
+import { initSchema, getOrCreateDag, SqlDagStore, SqlLevelIndexStore } from '@hhs3/dag_sql';
 
 const { conn, close } = openSqliteConnection('./my-data.db');
 await initSchema(conn);

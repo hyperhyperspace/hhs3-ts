@@ -1,11 +1,11 @@
 // Provide IndexedDB globals (indexedDB, IDBKeyRange, ...) in Node.
 import "fake-indexeddb/auto";
 
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import { sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { assertTrue, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { dag, position } from "@hhs3/dag";
+import { sha256 } from "@hhs3/crypto";
+import { assertTrue, assertEquals } from "@hhs3/util/dist/test.js";
 
-import { createBackendTestSuite, createParitySuite, createGrowthEventSuite } from "@hyper-hyper-space/hhs3_dag_test";
+import { createBackendTestSuite, createParitySuite, createGrowthEventSuite } from "@hhs3/dag_test";
 import { IdbDagDb } from "../src/idb_dag_db.js";
 import { ENTRIES, TOPO_INDEX, ENTRY_INFO, openDatabase, reqToPromise } from "../src/idb_schema.js";
 

@@ -5,10 +5,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { spawn } from "node:child_process";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 import Database from "better-sqlite3";
-import { ingestChanges, projectGroup, QueryEngine, syncGroup, TARGET_FORMAT, WriteRefusedError, type TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+import { ingestChanges, projectGroup, QueryEngine, syncGroup, TARGET_FORMAT, WriteRefusedError, type TargetCommitEvent } from "@hhs3/rdb_adapter";
+import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hhs3/rdb_adapter_test";
 
 import { SqliteTarget } from "../src/sqlite_target.js";
 

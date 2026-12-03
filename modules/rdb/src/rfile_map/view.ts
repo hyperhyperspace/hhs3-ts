@@ -1,8 +1,8 @@
 // RFileMapView: the elements present at View(at, from).
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
-import { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
+import { Version } from "@hhs3/mvt";
 
 import type { ListedFile, RFileMap, RFileMapView } from "./interfaces.js";
 import { FileElement, elementIdOf } from "./payload.js";

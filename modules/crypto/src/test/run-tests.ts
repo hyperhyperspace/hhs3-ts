@@ -1,4 +1,4 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 
 import { ed25519, mlDsa65, ed25519_mlDsa65, SigningSuite } from '../signing.js';
 import { x25519Hkdf, mlKem768, x25519Hkdf_mlKem768, KemSuite } from '../kem.js';

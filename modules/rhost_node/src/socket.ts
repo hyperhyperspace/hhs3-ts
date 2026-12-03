@@ -6,8 +6,8 @@ import { promises as fs } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
 
-import type { Connection } from "@hyper-hyper-space/hhs3_rhost";
-import { LineDecoder } from "@hyper-hyper-space/hhs3_rhost_client";
+import type { Connection } from "@hhs3/rhost";
+import { LineDecoder } from "@hhs3/rhost_client";
 
 // sun_path holds 104 bytes on macOS and the BSDs, 108 on Linux, NUL included.
 const MAX_SOCKET_PATH = process.platform === 'linux' ? 107 : 103;

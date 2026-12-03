@@ -1,6 +1,6 @@
-import { dag, Dag, HashSuite } from "@hyper-hyper-space/hhs3_dag";
-import { createDagLevelIndex } from "@hyper-hyper-space/hhs3_dag/dist/idx/level/level_idx.js";
-import { createDagTopoIndex } from "@hyper-hyper-space/hhs3_dag/dist/idx/topo/topo_idx.js";
+import { dag, Dag, HashSuite } from "@hhs3/dag";
+import { createDagLevelIndex } from "@hhs3/dag/dist/idx/level/level_idx.js";
+import { createDagTopoIndex } from "@hhs3/dag/dist/idx/topo/topo_idx.js";
 
 import { DagRecord, DAGS, IdxType, getDag, getOrCreateDag as getOrCreateIdbDag } from "./idb_schema.js";
 import { IdbEnv, IdbTx } from "./idb_env.js";

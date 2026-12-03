@@ -1,4 +1,4 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { readNext, readSource, SourceError } from "../src/source.js";
 import { DOC_SCHEMA, EDITOR_CATALOG, EDITOR_SOURCE, USER_SCHEMA, devKeys, expectThrows, modelText, schemaView } from "./fixtures.js";

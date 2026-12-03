@@ -1,7 +1,7 @@
 import { stdin, stdout } from "node:process";
 import { createInterface, type Interface } from "node:readline/promises";
 
-import type { Prompter } from "@hyper-hyper-space/hhs3_rhost_node";
+import type { Prompter } from "@hhs3/rhost_node";
 
 import { promptSecret } from "../repl/prompt.js";
 

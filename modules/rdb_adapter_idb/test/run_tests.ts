@@ -1,9 +1,9 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 import {
     createIngestionSuite, createIngestionSuiteWithEndsInNewCycles, createKeysSuite, createProjectionSuite, createProjectionParitySuite,
     createWriterSuite, parseTestFilters,
-} from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+} from "@hhs3/rdb_adapter_test";
 import { IdbTarget } from "../src/idb_target.js";
 import { idbHarness, idbIngestionHarness, idbSpecificTests } from "./idb_target_tests.js";
 import { idbIndexTests } from "./idb_index_tests.js";

@@ -14,12 +14,12 @@ import { connect, type Socket } from "node:net";
 import { basename, join, resolve } from "node:path";
 import Database from "better-sqlite3";
 
-import { publicKeyHash } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { publicKeyHash } from "@hhs3/rdb_adapter";
 import {
     LineDecoder, decodeServerMessage, encodeMessage, socketPathFor,
     type ClientEvent, type ClientEvents, type ClientKey, type ClientStatus, type HostStatus,
     type RhostClient, type StoppedStatus,
-} from "@hyper-hyper-space/hhs3_rhost_client";
+} from "@hhs3/rhost_client";
 
 const KEY_TABLE = 'rdb_keys';
 const EVENT_TABLE = 'rdb_op_events';

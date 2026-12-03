@@ -22,7 +22,7 @@ From the monorepo root:
 ```
 npm install
 npm run build
-npm link --workspace=@hyper-hyper-space/hhs3_rdb_tools
+npm link --workspace=@hhs3/rdb_tools
 ```
 
 This compiles `src/` and the bins in `bin/` to `dist/` and links the `rdb`, `rpack`, `rhost` and `rkeys` bins into `node_modules/.bin/`.

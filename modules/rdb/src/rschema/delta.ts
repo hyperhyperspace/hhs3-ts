@@ -6,13 +6,13 @@
 // and end and diffs only those candidates. The RSchema DAG has no barriers,
 // so this is the only place where `from`/`start` matters for RSchema.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
 import {
     Version, Delta, DeltaChanges, DeltaAccumulator,
     walkDelta, computeForkMeet,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import { ColumnDef } from "./payload.js";
 import { CreateRSchemaPayload, SchemaUpdatePayload } from "./payload.js";

@@ -1,5 +1,5 @@
-import { compareSemver, parseSemver } from "@hyper-hyper-space/hhs3_rdb";
-import { releaseTag, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+import { compareSemver, parseSemver } from "@hhs3/rdb";
+import { releaseTag, type ReleaseFile } from "@hhs3/rpack";
 
 export class ShippedReleaseError extends Error {
     constructor(message: string) {

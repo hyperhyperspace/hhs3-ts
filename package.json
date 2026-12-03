@@ -1,4 +1,5 @@
 {
+  "name": "hhs3-ts",
   "private": true,
   "workspaces": [
     "modules/*"

@@ -1,4 +1,4 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import { probeTracker } from '../src/tracker_probe.js';
 import type { Transport, TransportProvider } from '../src/transport.js';
 

@@ -1,5 +1,5 @@
-import type { KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import type { AllowSource, DatabaseSync, SyncScope } from "@hyper-hyper-space/hhs3_rhost";
+import type { KeyId } from "@hhs3/crypto";
+import type { AllowSource, DatabaseSync, SyncScope } from "@hhs3/rhost";
 
 export type SyncSessionEntry = {
     id: number;

@@ -2,8 +2,8 @@
 // a MeshScope (plus optional overrides) to a concrete tracker address and key.
 // No RDb / process-env knowledge lives here: callers pass explicit overrides.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import type { MeshScope } from '@hyper-hyper-space/hhs3_mesh';
+import type { KeyId } from '@hhs3/crypto';
+import type { MeshScope } from '@hhs3/mesh';
 
 export const DEFAULT_LOCAL_TRACKER = 'ws://127.0.0.1:4610';
 export const DEFAULT_INTERNET_TRACKER = 'wss://tracker.mypeer.net:4610';

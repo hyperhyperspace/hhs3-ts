@@ -18,10 +18,10 @@
 // A single-flight guard (plus the per-database lock inside syncDatabase) ensures
 // cycles never overlap; a trigger during a run schedules exactly one more.
 
-import { keyIdFromPublicKey, type B64Hash, type KeyId, type OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version, RContext } from "@hyper-hyper-space/hhs3_mvt";
-import type { RBlobStore, RDb, RFileMap, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { PreparedHashMismatchError } from "@hyper-hyper-space/hhs3_rdb";
+import { keyIdFromPublicKey, type B64Hash, type KeyId, type OwnIdentity } from "@hhs3/crypto";
+import type { Version, RContext } from "@hhs3/mvt";
+import type { RBlobStore, RDb, RFileMap, RTableGroup } from "@hhs3/rdb";
+import { PreparedHashMismatchError } from "@hhs3/rdb";
 import {
     BidirectionalTarget, ChainSchemaChangeError, ChangeSignalListener, ChangeSignalSource, CheckpointMovedError,
     isQueryableTarget, isReactiveChangeTarget, QueryEngine, TableQuery, TargetCommitListener,
@@ -30,8 +30,8 @@ import {
     isWriterRecordStore, type AuthorSetting,
     isTableNameIndex, isWritableTarget, type RowIdentityIndex, type RowWriter, WriteRefusedError,
     publicKeyHash, targetCanWrite, type QuerySource, type WatchRowHashOptions, type WhenTableGroupReadyOptions,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { deserializePublicKeyFromBase64, serializePublicKeyToBase64, validateKey } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/rdb_adapter";
+import { deserializePublicKeyFromBase64, serializePublicKeyToBase64, validateKey } from "@hhs3/mvt";
 
 import { buildScope, resolveMemberGroups, GroupConfigOverride } from "./scope.js";
 import type { FileDirectory } from "./files/directory.js";

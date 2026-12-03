@@ -13,8 +13,8 @@
 // so a chunk can be checked on arrival against its predecessor alone, and the
 // file hash commits to every byte through `first`.
 
-import { base64, sha256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { base64, sha256, stringToUint8Array } from "@hhs3/crypto";
+import type { B64Hash } from "@hhs3/crypto";
 
 export const CONTENT_HASH_BYTES = 32;
 

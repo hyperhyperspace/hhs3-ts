@@ -1,9 +1,9 @@
 // Actual payload for RSet operations, and their format validators.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
 
-import { MAX_TYPE_LENGTH, createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { MAX_TYPE_LENGTH, createPayloadTypeFormat } from "@hhs3/mvt";
 import { MAX_KEY_ID_LENGTH, MAX_SIGNATURE_LENGTH } from "../../authorship.js";
 
 export const MAX_SEED_LENGTH = 1024;

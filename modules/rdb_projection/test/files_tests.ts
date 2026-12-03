@@ -2,18 +2,18 @@
 // projected into a MemoryTarget (for rdb_keys), with a second writer (bob)
 // standing in for remote changes.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { serializePublicKeyToBase64, type RContext } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { serializePublicKeyToBase64, type RContext } from "@hhs3/mvt";
 import {
     CHUNK_BYTES, RBLOB_STORE_TYPE_ID, RCatalogImpl, RDbImpl, RDeployGateImpl, RFILE_MAP_TYPE_ID, RSchemaImpl, RTableGroupImpl,
     catalogGroupHash, deployCatalogRelease, elementIdOf, grantCap, hashFileSource, registerIdentity, revokeCap, usersSchemaTables,
     rBlobStoreFactory, rCatalogFactory, rDbFactory, rDeployGateFactory, rFileMapFactory, rSchemaFactory, rTableGroupFactory,
     type CatalogFilesDef, type CatalogGroupDef, type ChunkPayload, type FileElement, type FileSource, type RBlobStoreImpl, type RFileMapImpl,
-} from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb";
+import { MemoryTarget } from "@hhs3/rdb_adapter";
 
 import { createMockRContext } from "../../rdb/test/mock_rcontext.js";
 import { MemoryDirectory, RdbProjection, STATE_PATH, elementTag, type FileMount, type RdbProjectionOptions } from "../src/index.js";

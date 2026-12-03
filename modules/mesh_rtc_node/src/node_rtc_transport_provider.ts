@@ -3,7 +3,7 @@
 
 import WebSocket from 'ws';
 import { RTCPeerConnection, type PeerConfig, type RTCIceServer as WeriftIceServer } from 'werift';
-import type { OwnIdentity } from '@hyper-hyper-space/hhs3_crypto';
+import type { OwnIdentity } from '@hhs3/crypto';
 import {
     RtcTransportProvider,
     type RtcCandidateInit,
@@ -13,7 +13,7 @@ import {
     type RtcPeerLike,
     type RtcTransportProviderOptions,
     type SignalSocket,
-} from '@hyper-hyper-space/hhs3_mesh_rtc';
+} from '@hhs3/mesh_rtc';
 
 export interface NodeRtcTransportProviderOptions {
     identity: OwnIdentity;

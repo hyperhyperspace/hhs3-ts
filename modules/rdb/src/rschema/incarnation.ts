@@ -15,8 +15,8 @@
 // hash-of-drops would wrongly diverge. Two histories that share (def, count)
 // are deliberately treated as the same incarnation and merge.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, sha256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash, sha256, stringToUint8Array } from "@hhs3/crypto";
 
 import type { TableDef, ColumnDef } from "./payload.js";
 

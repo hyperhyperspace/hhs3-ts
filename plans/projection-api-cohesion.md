@@ -218,10 +218,10 @@ onOpEvents(listener: (events: OpEvent[]) => void): () => void;
 ### 5. One call to open a projection from a client
 
 ```ts
-// @hyper-hyper-space/hhs3_rhost_client_node
+// @hhs3/rhost_client_node
 export function openProjection(hostDir: string): ProjectionClient;
 
-// @hyper-hyper-space/hhs3_rhost_client_browser
+// @hhs3/rhost_client_browser
 export function openProjection(appName: string, host: string): Promise<ProjectionClient>;
 
 export type ProjectionClient = {

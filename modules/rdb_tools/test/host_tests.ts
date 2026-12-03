@@ -4,15 +4,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 
-import { createBasicCrypto, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import type { RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { formatReleases, type HostSetup } from "@hyper-hyper-space/hhs3_rhost";
-import { exportRelease, releaseFileName, serializeReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
+import type { RCatalogImpl } from "@hhs3/rdb";
+import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import { formatReleases, type HostSetup } from "@hhs3/rhost";
+import { exportRelease, releaseFileName, serializeReleaseFile } from "@hhs3/rpack";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
-import { createNodeSyncMeshFactory, initApp, KeyStore, openApp } from "@hyper-hyper-space/hhs3_rhost_node";
+import { createNodeSyncMeshFactory, initApp, KeyStore, openApp } from "@hhs3/rhost_node";
 
 const EDITOR_SQL = join(process.cwd(), '../rdb/examples/editor.sql');
 const SECOND_RELEASE = `

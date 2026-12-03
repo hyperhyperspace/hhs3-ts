@@ -1,6 +1,6 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { B64Hash } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
 
 import {
     Delta,
@@ -14,7 +14,7 @@ import {
     ValidationResult,
     Version,
     View,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 import type { RCap } from "../rcap/interfaces.js";
 
 export interface RSet<T extends json.Literal = json.Literal> extends RObject, SyncableObject, NestingParent {

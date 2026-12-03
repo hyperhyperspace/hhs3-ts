@@ -1,5 +1,5 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import {
     LineDecoder, browserClientChannel, browserFilePath, browserHostsDatabase, browserKeysDatabase,

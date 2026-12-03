@@ -21,9 +21,9 @@
 // For each FILES member: its blob store and file map ids, and whether each is
 // present on this replica.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { refVersionAtOrAbove } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { refVersionAtOrAbove } from "@hhs3/mvt";
 
 import type { RSchema } from "../rschema/interfaces.js";
 import type { RTableGroupImpl } from "../rtable_group/group.js";

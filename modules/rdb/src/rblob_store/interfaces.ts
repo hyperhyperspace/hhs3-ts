@@ -1,7 +1,7 @@
 // Public RBlobStore interfaces.
 
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Delta, RObject, Version, View } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import type { Delta, RObject, Version, View } from "@hhs3/mvt";
 
 // A re-readable byte source: putFile reads it twice (hashing, then upload).
 export type FileSource = {

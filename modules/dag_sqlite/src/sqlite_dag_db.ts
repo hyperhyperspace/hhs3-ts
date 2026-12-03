@@ -1,6 +1,6 @@
-import { dag, HashSuite, Dag } from "@hyper-hyper-space/hhs3_dag";
-import { createDagLevelIndex } from "@hyper-hyper-space/hhs3_dag/dist/idx/level/level_idx.js";
-import { createDagTopoIndex } from "@hyper-hyper-space/hhs3_dag/dist/idx/topo/topo_idx.js";
+import { dag, HashSuite, Dag } from "@hhs3/dag";
+import { createDagLevelIndex } from "@hhs3/dag/dist/idx/level/level_idx.js";
+import { createDagTopoIndex } from "@hhs3/dag/dist/idx/topo/topo_idx.js";
 import {
     SqlConnection,
     initSchema,
@@ -10,7 +10,7 @@ import {
     SqlLevelIndexStore,
     SqlTopoIndexStore,
     IdxType,
-} from "@hyper-hyper-space/hhs3_dag_sql";
+} from "@hhs3/dag_sql";
 
 import { SqliteHandle, openSqliteConnection } from "./sqlite_connection.js";
 import { WatcherSqliteDagStore } from "./watcher_sqlite_dag_store.js";

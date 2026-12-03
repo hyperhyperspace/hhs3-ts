@@ -9,10 +9,10 @@
 // For at == from nothing in past(from) is concurrent with `at`, so the cover
 // decides.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import { Version } from "@hhs3/mvt";
 
 import { sameVersion } from "../rfiles/walk.js";
 import { META_ELEMENT, FileMapElementPayload, elementIdOf, elementOf } from "./payload.js";

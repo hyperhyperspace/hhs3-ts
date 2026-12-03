@@ -37,10 +37,10 @@
 // dies with it, like the evaluation's memo of verdicts): each depends only on
 // the table, the filter or slot, and the canonical (D, V_o, from).
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { EntryMetaFilter, Position } from "@hyper-hyper-space/hhs3_dag";
-import { anyTruth, refVersionAtOrAbove } from "@hyper-hyper-space/hhs3_mvt";
-import type { CausalDag, PendingRefAdvance, ScopedDag, Undecided, Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import type { EntryMetaFilter, Position } from "@hhs3/dag";
+import { anyTruth, refVersionAtOrAbove } from "@hhs3/mvt";
+import type { CausalDag, PendingRefAdvance, ScopedDag, Undecided, Version } from "@hhs3/mvt";
 
 // The slots and DAG queries of one read. Filters are built from D's schema:
 // a read checks its slots first, since untouched slots fix the incarnations

@@ -1,4 +1,4 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { createAllowAuthorizer, formatAllowSource, parseAllowSource, type AllowSource, type ListedAt } from "../src/index.js";
 

@@ -4,13 +4,13 @@
 // scale-2 decimal). Relocated from the per-backend adapter tests so every
 // backend runs the same suite against the same group shape.
 
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { HashSuite, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { HashSuite, OwnIdentity } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
 import {
     IDENTITIES_TABLE, identityRow, RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory, TableDef,
     usersSchemaTables,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { createMockRContext } from "./mock_rcontext.js";
 

@@ -1,10 +1,10 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Entry } from "@hyper-hyper-space/hhs3_dag";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RefAdvancePayload } from "@hyper-hyper-space/hhs3_mvt";
-import type { RCatalogImpl, RDbImpl, RDbResolution, RSchema, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { versionKey } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Entry } from "@hhs3/dag";
+import { version } from "@hhs3/mvt";
+import type { RefAdvancePayload } from "@hhs3/mvt";
+import type { RCatalogImpl, RDbImpl, RDbResolution, RSchema, RTableGroup } from "@hhs3/rdb";
+import { versionKey } from "@hhs3/rdb";
 import type { LoggableObject } from "../bind/context.js";
 import { sortMemberGroupsByBindings } from "./planner.js";
 import {

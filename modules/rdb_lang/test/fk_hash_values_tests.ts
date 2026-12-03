@@ -1,5 +1,5 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hhs3/crypto";
 
 import { bind } from "../src/bind/bind.js";
 import { execute } from "../src/exec/execute.js";

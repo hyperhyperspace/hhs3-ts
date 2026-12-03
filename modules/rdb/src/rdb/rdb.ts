@@ -44,22 +44,22 @@
 // stopSync unsubscribes, invalidates in-flight work via an epoch, and tears
 // sessions down. An in-flight start that loses to stopSync throws.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, HASH_SHA256, KeyId, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Entry, position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, HASH_SHA256, KeyId, PublicKey } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { dag, Entry, position } from "@hhs3/dag";
 
 import {
     Payload, RObjectFactory, RContext, LoadObjectOptions,
     Version, version, ForeignDep, Delta, DeltaAccumulator, View, RObject,
     SyncableObject, formatValidationFailure, validationFailure, ValidationRejectedError, ValidationResult,
     extractCreatePayloadType,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription, signPayload as signPayloadHelper, serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription, signPayload as signPayloadHelper, serializePublicKeyToBase64 } from "@hhs3/mvt";
 
-import type { IssueReporter, Mesh, PeerAuthorizer, Swarm } from "@hyper-hyper-space/hhs3_mesh";
-import { createSyncSession } from "@hyper-hyper-space/hhs3_sync";
-import type { SyncSession, SyncTarget } from "@hyper-hyper-space/hhs3_sync";
+import type { IssueReporter, Mesh, PeerAuthorizer, Swarm } from "@hhs3/mesh";
+import { createSyncSession } from "@hhs3/sync";
+import type { SyncSession, SyncTarget } from "@hhs3/sync";
 
 import type { RDb as RDbContract } from "./interfaces.js";
 import { CreateRDbPayload, UpdateCatalogPayload, ParamValue, RDB_TYPE_ID, SchemaCreator } from "./payload.js";

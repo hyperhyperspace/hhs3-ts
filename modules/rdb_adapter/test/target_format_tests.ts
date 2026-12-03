@@ -1,7 +1,7 @@
 // The rule for a projection target made by other code (projectionFormatCheck):
 // open it, rebuild it when nothing is lost, or refuse unless forced.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { OutdatedProjectionError, projectionFormatCheck, TARGET_FORMAT } from "../src/target_format.js";
 

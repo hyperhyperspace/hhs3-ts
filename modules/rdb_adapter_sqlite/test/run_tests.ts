@@ -1,10 +1,10 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 import Database from "better-sqlite3";
 import {
     createIngestionSuite, createIngestionSuiteWithEndsInNewCycles, createKeysSuite, createProjectionSuite, createProjectionParitySuite,
     createWriterSuite, parseTestFilters,
-} from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+} from "@hhs3/rdb_adapter_test";
 import { SqliteTarget } from "../src/sqlite_target.js";
 import { sqliteHarness, sqliteIngestionHarness, sqliteSpecificTests } from "./sqlite_target_tests.js";
 import { sqliteWriterTests } from "./writer_tests.js";

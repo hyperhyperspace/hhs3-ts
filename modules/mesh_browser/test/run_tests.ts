@@ -1,16 +1,16 @@
 import { createServer } from "node:net";
 import WebSocket from "ws";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 import {
     createBasicCrypto,
     createIdentity,
     HASH_SHA256,
     SIGNING_ED25519,
-} from "@hyper-hyper-space/hhs3_crypto";
-import type { BroadcastChannelCtor, BroadcastChannelLike } from "@hyper-hyper-space/hhs3_mesh_bc";
+} from "@hhs3/crypto";
+import type { BroadcastChannelCtor, BroadcastChannelLike } from "@hhs3/mesh_bc";
 
-import type { SignalSocket } from "@hyper-hyper-space/hhs3_mesh_rtc";
-import { publicOriginFor, SignalServer } from "@hyper-hyper-space/hhs3_mesh_signal";
+import type { SignalSocket } from "@hhs3/mesh_rtc";
+import { publicOriginFor, SignalServer } from "@hhs3/mesh_signal";
 
 import { createBrowserMesh, type BuiltMesh } from "../src/index.js";
 

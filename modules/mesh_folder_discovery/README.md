@@ -20,7 +20,7 @@ Presence is a lease. Swarm calls `announce()` once per `activate()`, so this sou
 ## Usage
 
 ```typescript
-import { FolderDiscovery } from '@hyper-hyper-space/hhs3_mesh_folder_discovery';
+import { FolderDiscovery } from '@hhs3/mesh_folder_discovery';
 
 const discovery = new FolderDiscovery({
     self: { keyId: myKeyId, addresses: ['ws://127.0.0.1:9000'] },

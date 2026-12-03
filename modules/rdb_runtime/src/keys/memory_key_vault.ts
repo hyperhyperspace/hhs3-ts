@@ -7,7 +7,7 @@ import {
     type KeyId,
     type OwnIdentity,
     type SigningName,
-} from "@hyper-hyper-space/hhs3_crypto";
+} from "@hhs3/crypto";
 
 import { decodePublicKey, encodePublicKey } from "./identity.js";
 import type { KeyRecord, KeyVault } from "./key_vault.js";

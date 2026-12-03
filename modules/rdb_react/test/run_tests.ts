@@ -4,9 +4,9 @@ import { Component, createElement, StrictMode, Suspense, useEffect, useState, ty
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { MemoryTarget, QueryEngine, type ProjectedRow, type QuerySnapshot, type QuerySource } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { MemoryTarget, QueryEngine, type ProjectedRow, type QuerySnapshot, type QuerySource } from "@hhs3/rdb_adapter";
 
 import { ProjectionProvider, useQuery, useRowHash, useRowHashes, useWriter } from "../src/index.js";
 

@@ -1,14 +1,14 @@
 import "fake-indexeddb/auto";
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { json } from "@hhs3/json";
+import type { Version } from "@hhs3/mvt";
 import {
     CheckpointMovedError, projectGroup, reconcileIndexes,
     type GroupProjection, type IndexDecl, type IndexSpec, type ResolvedIndex, type RowAction, type SchemaAction,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { deriveRowId } from "@hyper-hyper-space/hhs3_rdb";
-import { createFlipGroup, createGroup, sameVersion } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+} from "@hhs3/rdb_adapter";
+import { deriveRowId } from "@hhs3/rdb";
+import { createFlipGroup, createGroup, sameVersion } from "@hhs3/rdb_adapter_test";
 
 import { IdbTarget } from "../src/idb_target.js";
 import type { FacadeIndex, FacadeTransaction } from "../src/idb_facade.js";

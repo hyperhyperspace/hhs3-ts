@@ -1,5 +1,5 @@
-import { set } from "@hyper-hyper-space/hhs3_util";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { set } from "@hhs3/util";
+import type { Version } from "@hhs3/mvt";
 
 import type { RTableGroupDelta } from "../../src/rtable_group/delta.js";
 import type { RTableChanges } from "../../src/rtable/delta.js";

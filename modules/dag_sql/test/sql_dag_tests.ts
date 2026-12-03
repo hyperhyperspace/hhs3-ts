@@ -1,6 +1,6 @@
-import { dag, DagGrowth, Entry } from "@hyper-hyper-space/hhs3_dag";
-import { sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { assertTrue, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { dag, DagGrowth, Entry } from "@hhs3/dag";
+import { sha256 } from "@hhs3/crypto";
+import { assertTrue, assertEquals } from "@hhs3/util/dist/test.js";
 
 import { createSqliteConnection } from "./sqlite_connection.js";
 import { initSchema, getOrCreateDag } from "../src/sql_schema.js";
@@ -10,10 +10,10 @@ import { SqlLevelIndexStore } from "../src/sql_level_index_store.js";
 import { SqlTopoIndexStore } from "../src/sql_topo_index_store.js";
 import { SqlConnection, SqlRow } from "../src/sql_connection.js";
 
-import { createDagLevelIndex } from "@hyper-hyper-space/hhs3_dag/dist/idx/level/level_idx.js";
-import { createDagTopoIndex } from "@hyper-hyper-space/hhs3_dag/dist/idx/topo/topo_idx.js";
+import { createDagLevelIndex } from "@hhs3/dag/dist/idx/level/level_idx.js";
+import { createDagTopoIndex } from "@hhs3/dag/dist/idx/topo/topo_idx.js";
 
-import { createBackendTestSuite, createParitySuite, createGrowthEventSuite } from "@hyper-hyper-space/hhs3_dag_test";
+import { createBackendTestSuite, createParitySuite, createGrowthEventSuite } from "@hhs3/dag_test";
 
 async function createSqlDag(indexType: 'level' | 'topo'): Promise<dag.Dag> {
     const conn = createSqliteConnection(":memory:");

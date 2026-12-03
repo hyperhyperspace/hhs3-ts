@@ -1,11 +1,11 @@
-import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import { serializePublicKeyToBase64, type Version } from "@hyper-hyper-space/hhs3_mvt";
-import { compareSemver, deriveRowId, isValidSemver, paramTypeFits, rowWriteParts, DEFAULT_SCHEMA_VERSION } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import { serializePublicKeyToBase64, type Version } from "@hhs3/mvt";
+import { compareSemver, deriveRowId, isValidSemver, paramTypeFits, rowWriteParts, DEFAULT_SCHEMA_VERSION } from "@hhs3/rdb";
 import type {
     CatalogFilesDef, CatalogGroupDef, CatalogParamDecl, CatalogReleaseSpec, ColumnDef, InsertRowPayload, MigrationRule, ParamValue,
     RCatalogImpl, RDbImpl, RowOpPayload, RowQuery, RowWrite, RTableGroup, SchemaParamDecl,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { DiagnosticBag, err, ok, Result, SpannedError } from "../diagnostics.js";
 import type {
@@ -102,7 +102,7 @@ export type BoundImportSchema = {
     name: string;
     versions: string[];
     schemaId: B64Hash;
-    schema?: import("@hyper-hyper-space/hhs3_rdb").RSchema;
+    schema?: import("@hhs3/rdb").RSchema;
     at: Version;
 };
 

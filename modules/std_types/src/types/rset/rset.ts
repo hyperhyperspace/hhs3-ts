@@ -23,23 +23,23 @@
 // return DAG entries from the outer, full DAG. So types that support being inserted as nested elements must be
 // aware of this caveats.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import type { KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, MetaProps, position, EntryMetaFilter, Position, MetaContainsValues } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, HASH_SHA256 } from "@hhs3/crypto";
+import type { KeyId, OwnIdentity } from "@hhs3/crypto";
+import { dag, MetaProps, position, EntryMetaFilter, Position, MetaContainsValues } from "@hhs3/dag";
 
 import {
     Payload, RObject, RObjectFactory, RContext, NestingParent, Version, ForeignDep, LoadObjectOptions,
     formatValidationFailure, validationOk, ValidationRejectedError, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { DagScope, NestedScopedDag, RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hyper-hyper-space/hhs3_mvt";
-import { isRefAdvancePayload, extractRefVersion, prepareRefAdvance, createRefAdvanceMeta, canonicalVersion } from "@hyper-hyper-space/hhs3_mvt";
-import type { RefAdvancePayload } from "@hyper-hyper-space/hhs3_mvt";
-import { set } from "@hyper-hyper-space/hhs3_util";
+} from "@hhs3/mvt";
+import { DagScope, NestedScopedDag, RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
+import { isRefAdvancePayload, extractRefVersion, prepareRefAdvance, createRefAdvanceMeta, canonicalVersion } from "@hhs3/mvt";
+import type { RefAdvancePayload } from "@hhs3/mvt";
+import { set } from "@hhs3/util";
 
-import type { Mesh, Swarm } from "@hyper-hyper-space/hhs3_mesh";
-import { createSyncSession } from "@hyper-hyper-space/hhs3_sync";
-import type { SyncSession, SyncTarget } from "@hyper-hyper-space/hhs3_sync";
+import type { Mesh, Swarm } from "@hhs3/mesh";
+import { createSyncSession } from "@hhs3/sync";
+import type { SyncSession, SyncTarget } from "@hhs3/sync";
 
 import { signPayload as signPayloadHelper } from "../../authorship.js";
 import { RCap } from "../rcap/rcap.js";

@@ -12,8 +12,8 @@ import type {
     TopicId, PeerInfo, PeerDiscovery,
     NetworkAddress, TransportProvider, PeerAuthenticator,
     Transport, AuthenticatedChannel,
-} from '@hyper-hyper-space/hhs3_mesh';
-import { random, type KeyId } from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/mesh';
+import { random, type KeyId } from '@hhs3/crypto';
 import {
     encodeMessage, decodeResponse,
     type TrackerRequest, type TrackerResponse,

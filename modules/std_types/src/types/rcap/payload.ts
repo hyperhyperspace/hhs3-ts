@@ -1,6 +1,6 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import { AuthoredFields, authoredFormat, MAX_KEY_ID_LENGTH, MAX_SIGNATURE_LENGTH } from "../../authorship.js";
 

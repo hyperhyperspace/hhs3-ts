@@ -2,7 +2,7 @@
 // targets only in how memory keeps a row: a missing row, and a column the row
 // has no value in.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { MemoryTarget } from "../src/memory_target.js";
 

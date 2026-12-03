@@ -1,8 +1,8 @@
-import { B64Hash, createBasicCrypto, HASH_SHA256, type BasicCrypto, type HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { Payload, RObject, type RObjectConfig } from "@hyper-hyper-space/hhs3_mvt";
-import type { CreatePlan } from "@hyper-hyper-space/hhs3_rdb_lang";
-import type { DagBackend, Replica } from "@hyper-hyper-space/hhs3_replica";
-import { MemDagBackend, Replica as ReplicaClass } from "@hyper-hyper-space/hhs3_replica";
+import { B64Hash, createBasicCrypto, HASH_SHA256, type BasicCrypto, type HashSuite } from "@hhs3/crypto";
+import { Payload, RObject, type RObjectConfig } from "@hhs3/mvt";
+import type { CreatePlan } from "@hhs3/rdb_lang";
+import type { DagBackend, Replica } from "@hhs3/replica";
+import { MemDagBackend, Replica as ReplicaClass } from "@hhs3/replica";
 
 import { payloadName, rehydrateRoots } from "./rehydrate.js";
 import { registerRdbTypes } from "./register_types.js";

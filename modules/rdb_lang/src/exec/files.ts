@@ -10,11 +10,11 @@
 //         UTF-8 text or base64, up to INLINE_LIMIT.
 //   LIST  present elements, with their size and completeness here.
 
-import { base64, type B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { base64, type B64Hash } from "@hhs3/crypto";
 import {
     LANES, elementIdOf, encodeBase64, hashFileSource,
     type FileElement, type ListedFile, type RBlobStore, type RFileMap,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import type { BoundGetFile, BoundListFiles, BoundPutFile, OwnerRef } from "../bind/files.js";
 import type { FileListRow, GetFileLangResult, ListFilesLangResult, PutFileLangResult } from "./result.js";

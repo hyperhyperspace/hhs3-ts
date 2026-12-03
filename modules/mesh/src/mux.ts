@@ -9,7 +9,7 @@
 //   [1 byte ctrl-sub-type][topic UTF-8 bytes]
 //   0x01 = topic_interest, 0x02 = topic_accept, 0x03 = topic_reject
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
 import type { NetworkAddress } from './transport.js';
 import type { TopicId } from './discovery.js';
 

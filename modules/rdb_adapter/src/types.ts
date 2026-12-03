@@ -16,10 +16,10 @@
 // across void flips. `_id` is the row-serial suffix (PK / FK companions);
 // `_key_id` is the rdb_keys intern suffix (author / identity columns).
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { ColumnDef, ColumnType, OpVoidDetail, OpVerdictKind } from "@hyper-hyper-space/hhs3_rdb";
-import { serializePublicKeyToBase64, type Version, type ValidationFailure } from "@hyper-hyper-space/hhs3_mvt";
+import type { json } from "@hhs3/json";
+import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import type { ColumnDef, ColumnType, OpVoidDetail, OpVerdictKind } from "@hhs3/rdb";
+import { serializePublicKeyToBase64, type Version, type ValidationFailure } from "@hhs3/mvt";
 
 import type { QueryShape } from "./query_check.js";
 

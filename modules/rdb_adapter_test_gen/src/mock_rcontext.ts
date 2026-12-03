@@ -2,13 +2,13 @@
 // APIs (dag / mvt / crypto). Mesh and fetchObject are omitted (histories never
 // trigger sync or member bootstrap).
 
-import { B64Hash, createBasicCrypto, HASH_SHA256, type HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Dag } from "@hyper-hyper-space/hhs3_dag";
+import { B64Hash, createBasicCrypto, HASH_SHA256, type HashSuite } from "@hhs3/crypto";
+import { dag, Dag } from "@hhs3/dag";
 import {
     RContext, RObject, Payload, RObjectConfig,
     TypeRegistryMap, RootScopedDag,
     extractCreatePayloadType, formatValidationFailure, ValidationRejectedError,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 const crypto = createBasicCrypto();
 const hashSuite = crypto.hash(HASH_SHA256);

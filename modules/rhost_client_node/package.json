@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-hyper-space/hhs3_rhost_client_node",
+  "name": "@hhs3/rhost_client_node",
   "version": "0.1.0",
   "description": "Reaches an rhost host from a Node app: its run/rhost.sock for live state, its projection and host.json for keys and events",
   "type": "module",
@@ -17,20 +17,20 @@
     "node": "^22.14.0 || >=23.6.0"
   },
   "dependencies": {
-    "@hyper-hyper-space/hhs3_rdb_adapter": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_adapter_sqlite": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rhost_client": "^0.1.0",
+    "@hhs3/rdb_adapter": "^0.1.0",
+    "@hhs3/rdb_adapter_sqlite": "^0.1.0",
+    "@hhs3/rhost_client": "^0.1.0",
     "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
-    "@hyper-hyper-space/hhs3_crypto": "^0.1.0",
-    "@hyper-hyper-space/hhs3_mvt": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_runtime": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rhost": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rhost_node": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rpack": "^0.1.0",
-    "@hyper-hyper-space/hhs3_util": "^0.1.0",
+    "@hhs3/crypto": "^0.1.0",
+    "@hhs3/mvt": "^0.1.0",
+    "@hhs3/rdb": "^0.1.0",
+    "@hhs3/rdb_runtime": "^0.1.0",
+    "@hhs3/rhost": "^0.1.0",
+    "@hhs3/rhost_node": "^0.1.0",
+    "@hhs3/rpack": "^0.1.0",
+    "@hhs3/util": "^0.1.0",
     "@types/node": "^22.2.0",
     "ts-node": "^10.9.2",
     "typescript": "6.0.3"

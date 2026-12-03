@@ -11,8 +11,8 @@
 // writes maintain the entries of every index listed in index_meta, read in
 // the same transaction.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { DEFAULT_KEY_TABLE, type ResolvedIndex } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { json } from "@hhs3/json";
+import { DEFAULT_KEY_TABLE, type ResolvedIndex } from "@hhs3/rdb_adapter";
 
 import {
     CAPTURE_CONFIG, INDEX_ENTRIES, INDEX_META, KEYS, OUTBOX, ROWS, TABLE_META, WRITER_RECORD_KEY,

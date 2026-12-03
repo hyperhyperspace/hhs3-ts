@@ -1,5 +1,5 @@
-import { dag, Position } from "@hyper-hyper-space/hhs3_dag";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { dag, Position } from "@hhs3/dag";
+import type { Version } from "@hhs3/mvt";
 
 import { PRNG } from "./prng.js";
 

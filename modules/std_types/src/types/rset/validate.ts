@@ -1,11 +1,11 @@
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { NestingParent, Payload, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import type { NestingParent, Payload, Version } from "@hhs3/mvt";
 import {
     isRefAdvancePayload, refAdvanceFormat, extractRefVersion, validateRefAdvanceMonotonicity, validateRefVersionShape,
     validationFailure, validationOk, ValidationResult, wrapValidationFailure,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { RefAdvancePayload } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { RefAdvancePayload } from "@hhs3/mvt";
 
 import { verifyPayloadSignature, isAuthoredPayload, extractAuthor } from "../../authorship.js";
 

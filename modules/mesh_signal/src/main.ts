@@ -5,7 +5,7 @@
 //   node --import ../../register.mjs ./src/main.ts --origin wss://signal.example.com:443 --allow <keyId>
 
 import { SignalServer } from './signal_server.js';
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
 
 function parseArgs(argv: string[]): { flags: Set<string>; values: Map<string, string[]> } {
     const flags = new Set<string>();

@@ -1,11 +1,11 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { version, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash } from "@hhs3/crypto";
+import { KeyId } from "@hhs3/crypto";
+import { version, Version } from "@hhs3/mvt";
 import {
     VerdictEvaluation, TRUE, FALSE, verdictTruth, notTruth, allTruth, anyTruth, someTruth, seeThroughCover,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { Truth, Undecided, Verdict } from "@hyper-hyper-space/hhs3_mvt";
-import type { Position } from "@hyper-hyper-space/hhs3_dag";
+} from "@hhs3/mvt";
+import type { Truth, Undecided, Verdict } from "@hhs3/mvt";
+import type { Position } from "@hhs3/dag";
 
 import {
     CreateRCapPayload,

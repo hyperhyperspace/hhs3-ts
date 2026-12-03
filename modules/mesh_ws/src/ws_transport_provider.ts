@@ -3,7 +3,7 @@
 // can tear everything down cleanly.
 
 import WebSocket, { WebSocketServer } from 'ws';
-import type { Transport, TransportProvider, NetworkAddress } from '@hyper-hyper-space/hhs3_mesh';
+import type { Transport, TransportProvider, NetworkAddress } from '@hhs3/mesh';
 import { WsTransport } from './ws_transport.js';
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 5_000;

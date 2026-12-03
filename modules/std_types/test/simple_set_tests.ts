@@ -1,10 +1,10 @@
-import { formatValidationFailure, RContext, RObject, RObjectConfig, TypeRegistryMap, version } from "@hyper-hyper-space/hhs3_mvt";
+import { formatValidationFailure, RContext, RObject, RObjectConfig, TypeRegistryMap, version } from "@hhs3/mvt";
 import { RSet, rSetFactory } from "../src/types/rset/rset.js";
 import { hashElement } from "../src/types/rset/hash.js";
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
 import { createMockRContext } from "./mock_rcontext.js";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, createBasicCrypto, HASH_SHA256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash, createBasicCrypto, HASH_SHA256, stringToUint8Array } from "@hhs3/crypto";
 
 const crypto = createBasicCrypto();
 

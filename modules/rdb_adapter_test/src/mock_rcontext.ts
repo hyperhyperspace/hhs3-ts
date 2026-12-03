@@ -1,1 +1,1 @@
-export { createMockRContext } from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+export { createMockRContext } from "@hhs3/rdb_adapter_test_gen";

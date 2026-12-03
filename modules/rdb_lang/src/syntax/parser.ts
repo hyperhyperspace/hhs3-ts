@@ -1,4 +1,4 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
 import { combineSpans, DiagnosticBag, err, ok, Result, TextSpan } from "../diagnostics.js";
 import {

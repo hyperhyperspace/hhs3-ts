@@ -11,14 +11,14 @@
 // writes its columns, a delete removes the row, and an update or a delete of a
 // row that isn't there does nothing. NULL and an absent column are the same.
 
-import { assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RSchemaView, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals } from "@hhs3/util/dist/test.js";
+import { json } from "@hhs3/json";
+import type { Version } from "@hhs3/mvt";
+import type { RSchemaView, RTableGroup } from "@hhs3/rdb";
 import {
     AdapterConfig, CapturedChange, DEFAULT_KEY_DOMAIN, KeyIndex, MaterializationTarget, MaterializedChangeSource,
     QueryableTarget, RowIdentityIndex, authorColumn, providerColumnRole, resolveFk, targetTableName,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import { projectedNameForRdbColumn } from "./rdb_projection_oracle.js";
 

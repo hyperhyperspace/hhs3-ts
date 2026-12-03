@@ -1,4 +1,4 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash } from "@hhs3/crypto";
 import {
     AliasTable,
     aliasLabel,
@@ -10,7 +10,7 @@ import {
     type AliasScope,
     type AliasTarget,
     type RootIndex,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 import { formatDisplayString, formatSessionRows } from "./format/display.js";
 import type { ReplSession } from "./session.js";
 

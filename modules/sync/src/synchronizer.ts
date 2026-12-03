@@ -1,11 +1,11 @@
-import type { B64Hash, HashSuite } from '@hyper-hyper-space/hhs3_crypto';
-import { random } from '@hyper-hyper-space/hhs3_crypto';
-import type { Dag, Header } from '@hyper-hyper-space/hhs3_dag';
-import { json } from '@hyper-hyper-space/hhs3_json';
-import type { TopicChannel } from '@hyper-hyper-space/hhs3_mesh';
-import { formatValidationFailure, ValidationRejectedError, type RObject, type Version, type RContext } from '@hyper-hyper-space/hhs3_mvt';
+import type { B64Hash, HashSuite } from '@hhs3/crypto';
+import { random } from '@hhs3/crypto';
+import type { Dag, Header } from '@hhs3/dag';
+import { json } from '@hhs3/json';
+import type { TopicChannel } from '@hhs3/mesh';
+import { formatValidationFailure, ValidationRejectedError, type RObject, type Version, type RContext } from '@hhs3/mvt';
 
-import { stringToUint8Array } from '@hyper-hyper-space/hhs3_crypto';
+import { stringToUint8Array } from '@hhs3/crypto';
 import type {
     HeaderRequest,
     HeaderResponseMeta,
@@ -17,7 +17,7 @@ import type {
     SyncMsg,
 } from './protocol.js';
 import type { SendResult } from './session.js';
-import type { IssueReport, IssueReporter } from '@hyper-hyper-space/hhs3_util';
+import type { IssueReport, IssueReporter } from '@hhs3/util';
 import { TRACE_SYNC, trace } from './trace.js';
 
 const MAX_HEADERS_PER_REQUEST = 1024;

@@ -1,4 +1,4 @@
-import type { KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
+import type { KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
 
 export type StoredPublicKey = {
     suite: string;

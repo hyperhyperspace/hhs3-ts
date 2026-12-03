@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import type { PeerInfo, TopicId } from '@hyper-hyper-space/hhs3_mesh';
+import { testing } from '@hhs3/util';
+import type { KeyId } from '@hhs3/crypto';
+import type { PeerInfo, TopicId } from '@hhs3/mesh';
 import { FolderDiscovery, defaultMeshFolderRoot } from '../src/index.js';
 
 const topic = 'topic-alpha' as TopicId;

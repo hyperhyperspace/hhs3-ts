@@ -29,15 +29,15 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";
 
-import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { NameOrHashRef } from "@hyper-hyper-space/hhs3_rdb_lang";
-import { chooseKey, defaultKeystorePath, KeyStore } from "@hyper-hyper-space/hhs3_rhost_node";
+import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hhs3/crypto";
+import type { NameOrHashRef } from "@hhs3/rdb_lang";
+import { chooseKey, defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 import {
     buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, initProject, logReleases, newVersion,
     parseRpackConfig, publishRelease, releaseFileName, releaseTag, releaseVersion, RpackError, serializeReleaseFile, setBase, SourceError,
     statusOf, verifyRelease, VERSION_FILE, WORK_DIR,
     type RpackConfig, type RpackContext,
-} from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rpack";
 
 import { ttyPrompter } from "../src/host/tty_prompter.js";
 import { locate } from "../src/rpack/locate.js";

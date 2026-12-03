@@ -5,7 +5,7 @@ import { meetTestSuite as meet } from "./meet_tests.js";
 import { growthEventSuite as growth } from "./growth_event_tests.js";
 import { touchCoverSuite as touch } from "./touch_cover_tests.js";
 import { entrySuite as entry } from "./entry_tests.js";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 async function main() {
 

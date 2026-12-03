@@ -1,6 +1,6 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { Version, version } from "@hyper-hyper-space/hhs3_mvt";
-import type { HashScope, VersionMember, VersionScope } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { B64Hash } from "@hhs3/crypto";
+import { Version, version } from "@hhs3/mvt";
+import type { HashScope, VersionMember, VersionScope } from "@hhs3/rdb_lang";
 
 import type { RdbSession } from "./session.js";
 

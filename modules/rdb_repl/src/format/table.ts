@@ -1,5 +1,5 @@
-import type { Row } from "@hyper-hyper-space/hhs3_rdb";
-import type { LangExecutionResult } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { Row } from "@hhs3/rdb";
+import type { LangExecutionResult } from "@hhs3/rdb_lang";
 import type { StatementRunResult } from "../adapter.js";
 import type { ReplSession } from "../session.js";
 import { collectTruncatableFromResult, collectTruncatableStrings, createDisplayContext } from "./display.js";

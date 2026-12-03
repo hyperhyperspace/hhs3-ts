@@ -1,13 +1,13 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
 
-import { createMockRContext } from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+import { createMockRContext } from "@hhs3/rdb_adapter_test_gen";
 import {
     RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory,
     RSchemaDelta, RSchemaChanges, RSchemaView, TableDef, MigrationRule,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { AdapterConfig, MaterializationTarget, RowAction, SchemaAction } from "../src/types.js";
 import { initialSchemaActions, reprojectedTables, schemaDeltaActions } from "../src/schema_actions.js";

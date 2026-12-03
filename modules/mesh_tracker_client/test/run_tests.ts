@@ -1,9 +1,9 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import type {
     Transport, TransportProvider, NetworkAddress,
     PeerAuthenticator, AuthenticatedChannel, PeerInfo, TopicId,
-} from '@hyper-hyper-space/hhs3_mesh';
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/mesh';
+import type { KeyId } from '@hhs3/crypto';
 import {
     decodeRequest, encodeMessage,
     type TrackerRequest, type AnnounceAck, type QueryResponse, type LeaveAck,

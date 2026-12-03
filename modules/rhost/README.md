@@ -30,7 +30,7 @@ One application may have several instances. For example, a forum app may support
 The application can just point the `rhost` [node library](../rhost_node/) to that folder:
 
 ```ts
-import { openApp } from '@hyper-hyper-space/hhs3_rhost_node';
+import { openApp } from '@hhs3/rhost_node';
 const app = await openApp('./my-app');
 
 const editor = await app.create('default', { key: 'me', mesh: { scope: 'internet' } }); // from the shipped release
@@ -62,7 +62,7 @@ rhost is browser-safe: everything specific to the device comes from a `HostPlatf
 ## Apps and hosts
 
 ```ts
-import { Rhost } from '@hyper-hyper-space/hhs3_rhost';
+import { Rhost } from '@hhs3/rhost';
 
 const app = await Rhost.open(config, platform);
 

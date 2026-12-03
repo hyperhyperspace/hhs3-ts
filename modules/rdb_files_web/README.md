@@ -3,7 +3,7 @@
 `HandleDirectory`: a [file mount](../rdb_projection#file-mounts)'s folder in the browser, over a `FileSystemDirectoryHandle`.
 
 ```ts
-import { HandleDirectory } from '@hyper-hyper-space/hhs3_rdb_files_web';
+import { HandleDirectory } from '@hhs3/rdb_files_web';
 
 const media = await HandleDirectory.opfs(['hosts', 'default', 'media']);   // the origin private file system
 // or a folder the user picked, after asking for readwrite access in a user gesture:

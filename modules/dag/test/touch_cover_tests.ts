@@ -19,10 +19,10 @@
 //   - a change caused by Y2 against X + Y1 is also a change against X.
 
 import { dag, EntryMetaFilter, EntryPredicate, MetaProps, Position, position, checkFilter } from "../src/index.js";
-import { B64Hash, sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { set } from "@hyper-hyper-space/hhs3_util";
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { B64Hash, sha256 } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { set } from "@hhs3/util";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 
 class Rng {
     private s: number;

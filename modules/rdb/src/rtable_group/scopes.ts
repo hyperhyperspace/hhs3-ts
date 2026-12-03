@@ -48,11 +48,11 @@
 // wrapMeta hoists an inner barrier to the outer key, and wrapFilter passes it
 // through unprefixed, so table-scoped concurrent-barrier queries see it.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { EntryMetaFilter, MetaContainsValues, MetaProps, Position, position } from "@hyper-hyper-space/hhs3_dag";
-import { validationFailure, validationOk, ValidationResult, wrapValidationFailure } from "@hyper-hyper-space/hhs3_mvt";
-import type { DagScope, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { EntryMetaFilter, MetaContainsValues, MetaProps, Position, position } from "@hhs3/dag";
+import { validationFailure, validationOk, ValidationResult, wrapValidationFailure } from "@hhs3/mvt";
+import type { DagScope, Version } from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import type { IncarnationId } from "../rschema/incarnation.js";

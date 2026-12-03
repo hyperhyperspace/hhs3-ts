@@ -5,7 +5,7 @@
 import { promises as fs } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { CONFIG_FILE, WORK_DIR } from "@hyper-hyper-space/hhs3_rpack";
+import { CONFIG_FILE, WORK_DIR } from "@hhs3/rpack";
 
 export type Located = { root: string; folder?: string };
 

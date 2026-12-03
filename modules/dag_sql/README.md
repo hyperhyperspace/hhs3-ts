@@ -37,9 +37,9 @@ Tables: `schema_version`, `dags`, `entries`, `frontier`, `entry_info`, `level_pr
 ## Usage
 
 ```typescript
-import { initSchema, getOrCreateDag, SqlDagStore, SqlLevelIndexStore } from '@hyper-hyper-space/hhs3_dag_sql';
-import { sha256 } from '@hyper-hyper-space/hhs3_crypto';
-import * as dag from '@hyper-hyper-space/hhs3_dag';
+import { initSchema, getOrCreateDag, SqlDagStore, SqlLevelIndexStore } from '@hhs3/dag_sql';
+import { sha256 } from '@hhs3/crypto';
+import * as dag from '@hhs3/dag';
 
 // conn: a SqlConnection (e.g. from dag_sqlite)
 await initSchema(conn);

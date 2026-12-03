@@ -1,8 +1,8 @@
 // Shared fixtures for the producer tests: the editor catalog in source form,
 // and a developer keystore.
 
-import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import type { RSchemaView, RSchema } from "@hyper-hyper-space/hhs3_rdb";
+import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import type { RSchemaView, RSchema } from "@hhs3/rdb";
 
 import { KeyDirectory } from "../src/keys.js";
 import { draftRelease, type ReleaseDraft } from "../src/draft.js";

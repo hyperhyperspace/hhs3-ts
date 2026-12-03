@@ -48,17 +48,17 @@
 // the horizon, and its bound is taken between the versions observed at `start`
 // and at `end`, through the foreign group's computeRevisionBound.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
 import {
     RObject, Version, version, Delta, DeltaChanges, DeltaAccumulator,
     walkEntriesBackwardsToBound, findRefAdvances,
     requireExtendingFork, walkRevisionBound,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 import type {
     Reference, ReferencedObject, RevisionBoundHost, RevisionBoundVisitor,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import type { RSchema, RSchemaView } from "../rschema/interfaces.js";
 import type { RSchemaChanges } from "../rschema/delta.js";

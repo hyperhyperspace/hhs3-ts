@@ -5,9 +5,9 @@
 // meta put, so apply() never needs a versionchange upgrade (and never blocks
 // other tabs with onblocked).
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
-import { TARGET_FORMAT, type ChangeRecord, type IndexSpec, type OpEvent, type SyncStatus, type TargetFormatInfo } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { json } from "@hhs3/json";
+import type { ColumnType } from "@hhs3/rdb";
+import { TARGET_FORMAT, type ChangeRecord, type IndexSpec, type OpEvent, type SyncStatus, type TargetFormatInfo } from "@hhs3/rdb_adapter";
 
 export const SCHEMA_VERSION = 1;
 

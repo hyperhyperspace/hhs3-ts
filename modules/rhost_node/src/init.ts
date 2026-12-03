@@ -6,11 +6,11 @@
 import { promises as fs } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { CatalogParamDecl, RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { parseParamText, shippedReleases, type AppConfig, type SyncScope } from "@hyper-hyper-space/hhs3_rhost";
-import { installRelease, parseReleaseFile, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+import type { json } from "@hhs3/json";
+import type { CatalogParamDecl, RCatalogImpl } from "@hhs3/rdb";
+import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import { parseParamText, shippedReleases, type AppConfig, type SyncScope } from "@hhs3/rhost";
+import { installRelease, parseReleaseFile, type ReleaseFile } from "@hhs3/rpack";
 
 import type { KeyStore, StoredKeyRecord } from "./keystore.js";
 import { APP_CONFIG_FILE } from "./open_app.js";

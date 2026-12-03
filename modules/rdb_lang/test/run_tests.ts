@@ -1,4 +1,4 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 import { lexerTests } from "./lexer_tests.js";
 import { parserTests } from "./parser_tests.js";

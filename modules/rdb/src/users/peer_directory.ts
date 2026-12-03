@@ -1,8 +1,8 @@
 // Mode 2: read-only PeerDiscovery over synced Users endpoints + cap filter.
 // announce / leave are no-ops — use publishEndpoints / withdrawEndpoints.
 
-import type { KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import type { PeerDiscovery, PeerInfo, TopicId } from "@hyper-hyper-space/hhs3_mesh";
+import type { KeyId } from "@hhs3/crypto";
+import type { PeerDiscovery, PeerInfo, TopicId } from "@hhs3/mesh";
 
 import type { RTableGroupImpl } from "../rtable_group/group.js";
 import { resolvePeerDirectory } from "./endpoints.js";

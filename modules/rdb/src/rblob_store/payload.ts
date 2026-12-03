@@ -17,9 +17,9 @@
 // upload on the frontier entries of one lane. Lane discipline is a writer
 // convention and is not validated; breaking it only costs parallelism.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import type { B64Hash, KeyId } from "@hhs3/crypto";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import type { Predicate } from "../rschema/payload.js";
 import { MAX_NAME_LENGTH, MAX_SEED_LENGTH, MAX_HASH_LENGTH } from "../rschema/payload.js";

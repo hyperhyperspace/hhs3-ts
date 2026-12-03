@@ -30,10 +30,10 @@
 // tree (see existsTruth). The boolean entry points evaluate over top-level
 // views, whose reads are always decided.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { KeyId, B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { TRUE, FALSE, truthOf, allTruth, anyTruth, everyTruth, someTruth } from "@hyper-hyper-space/hhs3_mvt";
-import type { Truth, Undecided } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import type { KeyId, B64Hash } from "@hhs3/crypto";
+import { TRUE, FALSE, truthOf, allTruth, anyTruth, everyTruth, someTruth } from "@hhs3/mvt";
+import type { Truth, Undecided } from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import type { ColumnType, Predicate, PredicateContext, RuleOperand, TableDef, Where } from "../rschema/payload.js";

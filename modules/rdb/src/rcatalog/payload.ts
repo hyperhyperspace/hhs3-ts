@@ -24,9 +24,9 @@
 // bindings point at other definitions by that hash. FILES definitions are
 // immutable too, identified by catalogFilesHash.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId, sha256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId, sha256, stringToUint8Array } from "@hhs3/crypto";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import {
     ColumnType, COLUMN_TYPES, Predicate, SchemaCreator, schemaCreatorFormat,

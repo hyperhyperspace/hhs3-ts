@@ -5,8 +5,8 @@
 // or NOT IN: none of the rest means the same on every target. So every target
 // refuses the same queries, with the same reason.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import type { ColumnType } from "@hhs3/rdb";
 
 import {
     ID_COLUMN, QueryRefusedError,

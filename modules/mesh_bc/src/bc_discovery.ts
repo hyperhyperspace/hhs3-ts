@@ -3,8 +3,8 @@
 // query, collects presence for a short window, and returns a finite snapshot.
 // No heartbeat or TTL: being able to answer is liveness.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import type { PeerDiscovery, PeerInfo, TopicId } from '@hyper-hyper-space/hhs3_mesh';
+import type { KeyId } from '@hhs3/crypto';
+import type { PeerDiscovery, PeerInfo, TopicId } from '@hhs3/mesh';
 import {
     BroadcastChannelCtor, BroadcastChannelLike,
     defaultBroadcastChannelCtor, DEFAULT_BC_BASE,

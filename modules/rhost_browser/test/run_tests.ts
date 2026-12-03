@@ -3,20 +3,20 @@ import "fake-indexeddb/auto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { BroadcastChannelCtor } from "@hyper-hyper-space/hhs3_mesh_bc";
-import { createBrowserMesh } from "@hyper-hyper-space/hhs3_mesh_browser";
-import type { RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
-import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { CAPTURE_CONFIG, FORMAT_KEY, IdbTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_idb";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { BroadcastChannelCtor } from "@hhs3/mesh_bc";
+import { createBrowserMesh } from "@hhs3/mesh_browser";
+import type { RCatalogImpl } from "@hhs3/rdb";
+import { MemoryDirectory } from "@hhs3/rdb_projection";
+import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import { CAPTURE_CONFIG, FORMAT_KEY, IdbTarget } from "@hhs3/rdb_adapter_idb";
 import {
     OutdatedProjectionError, Rhost, TARGET_FORMAT,
     type AppConfig, type FilesMountConfig, type HostKeyConfig, type MeshConfig, type ScopedMeshConfig,
-} from "@hyper-hyper-space/hhs3_rhost";
-import { browserProjectionDatabase, browserReplicaDatabase } from "@hyper-hyper-space/hhs3_rhost_client";
-import { exportRelease, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rhost";
+import { browserProjectionDatabase, browserReplicaDatabase } from "@hhs3/rhost_client";
+import { exportRelease, type ReleaseFile } from "@hhs3/rpack";
 
 import { browserPlatform, createQueueLocks, serve, type BrowserFiles } from "../src/index.js";
 

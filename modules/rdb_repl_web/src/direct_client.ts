@@ -4,8 +4,8 @@ import {
     openMemWorkspace,
     type AuthInteractionContext,
     type RdbWorkspace,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { MemoryTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_runtime";
+import { MemoryTarget } from "@hhs3/rdb_adapter";
 import {
     ReplSession,
     promptForSession,
@@ -13,9 +13,9 @@ import {
     stopAllProjections,
     stopAllSyncs,
     type PassphraseRequest,
-} from "@hyper-hyper-space/hhs3_rdb_repl";
+} from "@hhs3/rdb_repl";
 
-import { createBrowserMesh } from "@hyper-hyper-space/hhs3_mesh_browser";
+import { createBrowserMesh } from "@hhs3/mesh_browser";
 
 import type { ExecuteResult, ReplClient, ReplInteractions } from "./protocol.js";
 

@@ -1,4 +1,4 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import { parseMeshConfig, planDiscovery, planWebrtc, planWs, requireMeshScope } from '../src/mesh_config.js';
 
 function throws(fn: () => void, needle: string): void {

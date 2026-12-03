@@ -7,8 +7,8 @@
 // element id before its extension. A local file moved out of a synced name's
 // way gets `~local` (then `~local2`, ...).
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { base64 } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash } from "@hhs3/crypto";
+import { base64 } from "@hhs3/crypto";
 
 export const COMMON_DIR = 'common';
 export const KEYS_DIR = 'keys';

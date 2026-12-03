@@ -1,10 +1,10 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { RSchemaView, RTableGroupView, Row } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import type { RSchemaView, RTableGroupView, Row } from "@hhs3/rdb";
 import {
     AdapterConfig, DEFAULT_KEY_DOMAIN, KeyIndex, RowIdentityIndex,
     projectedColumnName, projectedIdentityColumnName, providerColumnRole,
     rdbFkColumnFromTarget, rdbTableName, targetTableName,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import type { ProjectionReader } from "./projection_reader.js";
 

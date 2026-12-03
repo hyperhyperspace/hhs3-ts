@@ -12,8 +12,8 @@
 // v1 semantics is drop-on-void: views filter ops whose derived preconditions
 // are voided; there is no general meaning reinterpretation.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
 
 import {
     MAX_NAME_LENGTH, MAX_COLUMNS,

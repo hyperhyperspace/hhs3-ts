@@ -2,14 +2,14 @@
 // parse, bind and execute, and applies create plans the way a host does
 // (create the root, run afterCreate, register it by name).
 
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { RContext } from "@hhs3/mvt";
 import {
     RCatalogImpl, rCatalogFactory, RDbImpl, rDbFactory, RDeployGateImpl, rDeployGateFactory,
     RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory,
     RBLOB_STORE_TYPE_ID, rBlobStoreFactory, RFILE_MAP_TYPE_ID, rFileMapFactory,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { createMockRContext } from "../../rdb/test/mock_rcontext.js";
 import { bind } from "../src/bind/bind.js";

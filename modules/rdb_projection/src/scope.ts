@@ -20,10 +20,10 @@
 // supervisor rebuilds the scope on a membership change). Member names are
 // identifiers, unique within the RDb, so their prefixes never collide.
 
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
-import type { RDb, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { sanitizePrefix, type AdapterConfig, type AuthorSetting, type CrossGroupResolver, type GroupProjection } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { RContext } from "@hhs3/mvt";
+import type { RDb, RTableGroup } from "@hhs3/rdb";
+import { sanitizePrefix, type AdapterConfig, type AuthorSetting, type CrossGroupResolver, type GroupProjection } from "@hhs3/rdb_adapter";
 
 // Optional per-group config hook. It may set naming/writer, but NOT
 // tableNames or tablePrefix: the shared projection owns the group-qualified

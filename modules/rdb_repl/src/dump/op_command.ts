@@ -1,7 +1,7 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { dumpGroupEntry, type LoggableObject } from "@hyper-hyper-space/hhs3_rdb_lang";
-import { rootCtx } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { B64Hash } from "@hhs3/crypto";
+import type { RTableGroup } from "@hhs3/rdb";
+import { dumpGroupEntry, type LoggableObject } from "@hhs3/rdb_lang";
+import { rootCtx } from "@hhs3/rdb_runtime";
 import type { ReplSession } from "../session.js";
 import { createDumpRenderOptions } from "./alias_context.js";
 

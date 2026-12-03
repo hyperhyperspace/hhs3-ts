@@ -1,6 +1,6 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { Position } from "@hyper-hyper-space/hhs3_dag";
-import type { EntryInfo, LevelIndexStore } from "@hyper-hyper-space/hhs3_dag/dist/idx/level/level_idx.js";
+import { B64Hash } from "@hhs3/crypto";
+import { Position } from "@hhs3/dag";
+import type { EntryInfo, LevelIndexStore } from "@hhs3/dag/dist/idx/level/level_idx.js";
 
 import { ENTRY_INFO, LEVEL_PREDS, LEVEL_SUCCS } from "./idb_schema.js";
 import { IdbEnv, IdbReader, IdbTx } from "./idb_env.js";

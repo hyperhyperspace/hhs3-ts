@@ -6,9 +6,9 @@
 
 import { basename, resolve } from "node:path";
 import Database from "better-sqlite3";
-import { QueryEngine, type TargetCommitEvent } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { SqliteTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_sqlite";
-import type { RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
+import { QueryEngine, type TargetCommitEvent } from "@hhs3/rdb_adapter";
+import { SqliteTarget } from "@hhs3/rdb_adapter_sqlite";
+import type { RhostClient } from "@hhs3/rhost_client";
 
 import { openClient, projectionPath, type NodeRhostClient } from "./client.js";
 

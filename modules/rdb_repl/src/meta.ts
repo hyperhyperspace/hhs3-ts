@@ -1,7 +1,7 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { RObject } from "@hyper-hyper-space/hhs3_mvt";
-import type { ColumnConstraints, RDbImpl, RSchema, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { catalogStatus } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { RObject } from "@hhs3/mvt";
+import type { ColumnConstraints, RDbImpl, RSchema, RTableGroup } from "@hhs3/rdb";
+import { catalogStatus } from "@hhs3/rdb";
 import {
     dumpCatalog,
     dumpDatabase,
@@ -13,8 +13,8 @@ import {
     LANG_COMMON_REF,
     type LangCommandRef,
     type RenderOptions,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
-import { rootCtx, useDatabase, type RefAutoUpdateMode } from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_lang";
+import { rootCtx, useDatabase, type RefAutoUpdateMode } from "@hhs3/rdb_runtime";
 import { formatAliasListing, formatAliasResult, isAliasScope, resolveAliasTarget, type AliasScope } from "./aliases.js";
 import { runDeltaCommand } from "./delta/command.js";
 import { runProjectCommand } from "./projection/command.js";

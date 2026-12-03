@@ -1,6 +1,6 @@
-import { set } from "@hyper-hyper-space/hhs3_util";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { set } from "@hhs3/util";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
 
 import type { RCapDelta } from "../../src/types/rcap/rcap.js";
 import type { RSetDelta } from "../../src/types/rset/rset.js";

@@ -1,1 +1,1 @@
-export { formatDiagnostics } from "@hyper-hyper-space/hhs3_rdb_repl";
+export { formatDiagnostics } from "@hhs3/rdb_repl";

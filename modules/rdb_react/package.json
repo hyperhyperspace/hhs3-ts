@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-hyper-space/hhs3_rdb_react",
+  "name": "@hhs3/rdb_react",
   "version": "0.1.0",
   "description": "React bindings for a projected rdb query",
   "type": "module",
@@ -17,8 +17,8 @@
     "react": ">=18"
   },
   "devDependencies": {
-    "@hyper-hyper-space/hhs3_rdb_adapter": "^0.1.0",
-    "@hyper-hyper-space/hhs3_util": "^0.1.0",
+    "@hhs3/rdb_adapter": "^0.1.0",
+    "@hhs3/util": "^0.1.0",
     "@types/node": "^22.2.0",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",

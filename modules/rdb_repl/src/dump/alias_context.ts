@@ -1,7 +1,7 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import type { RenderAliasContext, RenderOptions, RenderVersionScope } from "@hyper-hyper-space/hhs3_rdb_lang";
-import { decodePublicKey, type AliasScope } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { B64Hash } from "@hhs3/crypto";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
+import type { RenderAliasContext, RenderOptions, RenderVersionScope } from "@hhs3/rdb_lang";
+import { decodePublicKey, type AliasScope } from "@hhs3/rdb_runtime";
 import type { ReplSession } from "../session.js";
 
 export type DumpAliasHints = {

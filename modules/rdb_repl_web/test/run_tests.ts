@@ -1,4 +1,4 @@
-import { createBrowserMesh } from "@hyper-hyper-space/hhs3_mesh_browser";
+import { createBrowserMesh } from "@hhs3/mesh_browser";
 
 // The browser mesh factory's behavior is covered in the hhs3_mesh_browser
 // package. Here we only smoke-check that rdb_repl_web wires it in.

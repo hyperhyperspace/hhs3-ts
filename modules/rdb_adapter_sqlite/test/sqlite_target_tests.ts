@@ -1,24 +1,24 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { LruMap } from "@hyper-hyper-space/hhs3_util";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { LruMap } from "@hhs3/util";
+import { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
+import type { ColumnType } from "@hhs3/rdb";
+import type { Version } from "@hhs3/mvt";
 import Database from "better-sqlite3";
 
 import {
     CheckpointMovedError, ingestChanges, PendingChangesError, projectGroup, reconcileIndexes, SchemaAction, RowAction, SyncMapping, syncGroup,
     type GroupProjection, type IndexDecl, type IndexSpec, type ResolvedIndex,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 import {
     assertAtCheckpoints, beforeSettle, createFkGroup, createGroup, createTypedGroup, projectAs, recordWriter, sameVersion,
     TargetHarness, ProjectionReader, ReadRow, RowValues,
     IngestionHarness, LocalMutator, LocalValues,
-} from "@hyper-hyper-space/hhs3_rdb_adapter_test";
-import type { Row, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb_adapter_test";
+import type { Row, RTableGroup } from "@hhs3/rdb";
 
 import { SqliteTarget } from "../src/sqlite_target.js";
 

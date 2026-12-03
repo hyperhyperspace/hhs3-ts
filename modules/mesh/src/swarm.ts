@@ -4,8 +4,8 @@
 // dormant, passive, and active. Peers are tracked by (keyId, endpoint)
 // so the same identity on multiple devices gets separate connections.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import type { IssueReporter } from '@hyper-hyper-space/hhs3_util';
+import type { KeyId } from '@hhs3/crypto';
+import type { IssueReporter } from '@hhs3/util';
 import type { TopicId, PeerInfo } from './discovery.js';
 import type { PeerDiscovery } from './discovery.js';
 import type { PeerAuthenticator } from './authenticator.js';

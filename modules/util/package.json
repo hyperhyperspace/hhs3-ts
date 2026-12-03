@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-hyper-space/hhs3_util",
+  "name": "@hhs3/util",
   "version": "0.1.0",
   "description": "Utility functions and data types for HHSv3",
   "type": "module",

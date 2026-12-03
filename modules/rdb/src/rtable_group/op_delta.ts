@@ -2,15 +2,15 @@
 // view horizons. Streams the same walk as the row channel; retains only flips.
 // Each flip may carry a structured void reason at the voided horizon.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
 import {
     Version,
     isRefAdvancePayload,
     extractRefVersion,
     extractAuthor,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import type { RowOpPayload } from "../rtable/payload.js";
 import type { RowEnvelopePayload, BundlePayload } from "./payload.js";

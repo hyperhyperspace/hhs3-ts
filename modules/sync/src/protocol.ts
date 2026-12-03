@@ -1,6 +1,6 @@
-import type { B64Hash } from '@hyper-hyper-space/hhs3_crypto';
-import type { dag } from '@hyper-hyper-space/hhs3_dag';
-import type { json } from '@hyper-hyper-space/hhs3_json';
+import type { B64Hash } from '@hhs3/crypto';
+import type { dag } from '@hhs3/dag';
+import type { json } from '@hhs3/json';
 
 // --- Gossip ---
 

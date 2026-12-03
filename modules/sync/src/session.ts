@@ -1,9 +1,9 @@
-import type { B64Hash, HashSuite } from '@hyper-hyper-space/hhs3_crypto';
-import type { Dag } from '@hyper-hyper-space/hhs3_dag';
-import type { Swarm, SwarmPeer } from '@hyper-hyper-space/hhs3_mesh';
-import type { RObject, RContext } from '@hyper-hyper-space/hhs3_mvt';
-import { extractCreatePayloadType } from '@hyper-hyper-space/hhs3_mvt';
-import type { IssueReport, IssueReporter } from '@hyper-hyper-space/hhs3_util';
+import type { B64Hash, HashSuite } from '@hhs3/crypto';
+import type { Dag } from '@hhs3/dag';
+import type { Swarm, SwarmPeer } from '@hhs3/mesh';
+import type { RObject, RContext } from '@hhs3/mvt';
+import { extractCreatePayloadType } from '@hhs3/mvt';
+import type { IssueReport, IssueReporter } from '@hhs3/util';
 
 import { decode, encode } from './codec.js';
 import { createDagProvider } from './provider.js';
@@ -46,7 +46,7 @@ function splitPeerKey(pk: string): { keyId?: string; endpoint?: string } {
 
 type PeerHandle = {
     key: string;
-    channel: import('@hyper-hyper-space/hhs3_mesh').TopicChannel;
+    channel: import('@hhs3/mesh').TopicChannel;
 };
 
 // What the session keeps per peer to ask its swarm whether to serve it.

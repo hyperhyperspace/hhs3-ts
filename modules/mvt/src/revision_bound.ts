@@ -15,10 +15,10 @@
 // type does with a walked entry (accumulating its delta, reading verdicts,
 // deciding whether a barrier's effect changed) is behind the visitor.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import type { EntryMetaFilter, ForkPosition } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
+import type { EntryMetaFilter, ForkPosition } from "@hhs3/dag";
 
 import { version } from "./mvt.js";
 import type { Version } from "./mvt.js";

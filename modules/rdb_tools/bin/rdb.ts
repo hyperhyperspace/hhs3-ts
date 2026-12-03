@@ -5,10 +5,10 @@ import { readFile } from "node:fs/promises";
 import { stderr, stdin, stdout } from "node:process";
 import Database from "better-sqlite3";
 
-import { SqliteTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_sqlite";
-import { stopAllProjections, stopAllSyncs } from "@hyper-hyper-space/hhs3_rdb_repl";
+import { SqliteTarget } from "@hhs3/rdb_adapter_sqlite";
+import { stopAllProjections, stopAllSyncs } from "@hhs3/rdb_repl";
 
-import { createNodeSyncMeshFactory, defaultKeystorePath, KeyStore } from "@hyper-hyper-space/hhs3_rhost_node";
+import { createNodeSyncMeshFactory, defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 import { nodeFilesDirectories } from "../src/files/folders.js";
 import { nodeLocalFiles } from "../src/files/local_files.js";
 import { startRepl } from "../src/repl/repl.js";

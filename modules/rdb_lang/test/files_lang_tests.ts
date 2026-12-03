@@ -1,6 +1,6 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { CHUNK_BYTES, hashFileSource, type FileSource } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { CHUNK_BYTES, hashFileSource, type FileSource } from "@hhs3/rdb";
 
 import type { LocalFileAccess } from "../src/bind/context.js";
 import type { GetFileLangResult, ListFilesLangResult, PutFileLangResult } from "../src/exec/result.js";

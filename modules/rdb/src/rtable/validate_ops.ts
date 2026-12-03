@@ -12,12 +12,12 @@
 // This file adds the provider content-integrity check for identity-provider
 // rows.
 
-import type { HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { HashSuite } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
 import {
     computeKeyId, deserializePublicKeyFromBase64,
     validationFailure, validationOk, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import type { IdProvider } from "../rschema/payload.js";

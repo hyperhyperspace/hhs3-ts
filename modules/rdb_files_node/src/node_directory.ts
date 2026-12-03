@@ -14,7 +14,7 @@ import { mkdir, open, readdir, rename, rm, rmdir, stat } from "node:fs/promises"
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-import type { Chunks, DirEntry, FileDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
+import type { Chunks, DirEntry, FileDirectory } from "@hhs3/rdb_projection";
 
 export const TMP_DIR = '.hhs/tmp';
 

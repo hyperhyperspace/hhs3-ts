@@ -3,8 +3,8 @@
 //   validateRSchemaPayloadFormat — json.Format + position-independent semantics
 //   validate_ops.ts              — position-dependent semantics (signatures, applicability)
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { validationFailure, validationOk, ValidationResult } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { validationFailure, validationOk, ValidationResult } from "@hhs3/mvt";
 
 import {
     createRSchemaFormat, CreateRSchemaPayload,

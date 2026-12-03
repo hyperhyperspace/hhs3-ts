@@ -1,7 +1,7 @@
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { Operand, Predicate, RuleOperand, Where, WhereLeaf, WhereValue } from "@hyper-hyper-space/hhs3_rdb";
-import type { RowFilter, RowQuery } from "@hyper-hyper-space/hhs3_rdb";
-import { isValidLikePattern, parseParamTerm, parseRowFieldTerm, whereGroup } from "@hyper-hyper-space/hhs3_rdb";
+import type { json } from "@hhs3/json";
+import type { Operand, Predicate, RuleOperand, Where, WhereLeaf, WhereValue } from "@hhs3/rdb";
+import type { RowFilter, RowQuery } from "@hhs3/rdb";
+import { isValidLikePattern, parseParamTerm, parseRowFieldTerm, whereGroup } from "@hhs3/rdb";
 
 import type { OperandExpr, PredicateExpr, SelectStatement, ValueExpr } from "../syntax/ast.js";
 import type { LangBindContext } from "../bind/context.js";

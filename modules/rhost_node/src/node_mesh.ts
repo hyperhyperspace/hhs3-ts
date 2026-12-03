@@ -3,9 +3,9 @@
 // discovery entries that omit a root (including the default list) so a test
 // does not write into the user's mesh folder.
 
-import type { MeshConfig, ScopedMeshConfig } from "@hyper-hyper-space/hhs3_mesh";
-import { createNodeMesh } from "@hyper-hyper-space/hhs3_mesh_node";
-import type { MeshRuntime, SyncMeshFactory } from "@hyper-hyper-space/hhs3_rhost";
+import type { MeshConfig, ScopedMeshConfig } from "@hhs3/mesh";
+import { createNodeMesh } from "@hhs3/mesh_node";
+import type { MeshRuntime, SyncMeshFactory } from "@hhs3/rhost";
 
 export type NodeSyncMeshFactoryOptions = {
     folderRoot?: string;

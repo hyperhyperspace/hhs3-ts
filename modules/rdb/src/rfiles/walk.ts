@@ -7,10 +7,10 @@
 // of end that is in the intersection is in start or in `common`, so nothing
 // older is ever loaded. Returns the fork's common frontier.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Position } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import { dag, Position } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import type { Version } from "@hhs3/mvt";
 
 export async function walkNewEntries(
     rawDag: dag.Dag, start: Version, end: Version, visit: (entry: dag.Entry) => Promise<void>,

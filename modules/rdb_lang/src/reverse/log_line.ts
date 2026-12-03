@@ -1,5 +1,5 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import type { B64Hash } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
 
 import { renderOp, type RenderOptions } from "./render.js";
 

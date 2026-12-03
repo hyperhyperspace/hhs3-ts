@@ -1,11 +1,11 @@
-import { B64Hash, createBasicCrypto, HASH_SHA256, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RContext, Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RObject } from "@hyper-hyper-space/hhs3_mvt";
-import type { RCatalogImpl, RDbImpl, RSchema, RTableGroup, RTableView } from "@hyper-hyper-space/hhs3_rdb";
-import { splitTableRef } from "@hyper-hyper-space/hhs3_rdb";
+import { B64Hash, createBasicCrypto, HASH_SHA256, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import { version } from "@hhs3/mvt";
+import type { RContext, Version } from "@hhs3/mvt";
+import type { RObject } from "@hhs3/mvt";
+import type { RCatalogImpl, RDbImpl, RSchema, RTableGroup, RTableView } from "@hhs3/rdb";
+import { splitTableRef } from "@hhs3/rdb";
 
-import type { RBlobStore, RFileMap } from "@hyper-hyper-space/hhs3_rdb";
+import type { RBlobStore, RFileMap } from "@hhs3/rdb";
 
 import type {
     HashScope, LangBindContext, LangValue, LocalFileAccess, ResolvedCatalogRef, ResolvedDatabaseRef, ResolvedFilesRef, ResolvedGroupRef,

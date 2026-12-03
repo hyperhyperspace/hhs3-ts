@@ -15,10 +15,10 @@
 // (key path, sparse keys, native order) and are read through the facade's
 // `index()`. The target takes no index options.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
+import type { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
+import type { ColumnType } from "@hhs3/rdb";
 import {
     CapturedBatch, CapturedChange, CheckpointMovedError, DEFAULT_KEY_TABLE, PendingChangesError,
     IndexDecl, IndexSpec, IndexState, IndexTarget, IngestSettle,
@@ -30,11 +30,11 @@ import {
     checkWritable, checkWrite, keyLookups, memberTableNames, recordedWriterKeyId, WriteRefusedError,
     type CheckedWrite, type RowValues as WriteValues, type RowWriter, type TableNameIndex, type TableShape,
     type WritableTarget, type WriteContext, type TargetFormatInfo,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 import {
     checkQuery, compareSortTuples, evalWhere, normalizeOrder, projectColumns, queryColumnType, rowOnSide,
     type QueryShapeIndex, type QueryShape,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import {
     deleteRecordStep, FacadeDatabase, FacadeRequest, patchRecordStep, writeRecordStep,
@@ -87,8 +87,8 @@ function newCtx(tx: IDBTransaction): ApplyCtx {
 
 const NO_INDEX_OPTIONS = 'the indexeddb target takes no index options';
 
-function logicalRow(meta: TableMetaRecord, rec: RowRecord): import("@hyper-hyper-space/hhs3_rdb_adapter").ProjectedRow {
-    const values: import("@hyper-hyper-space/hhs3_rdb_adapter").ProjectedRow = { id: rec.id };
+function logicalRow(meta: TableMetaRecord, rec: RowRecord): import("@hhs3/rdb_adapter").ProjectedRow {
+    const values: import("@hhs3/rdb_adapter").ProjectedRow = { id: rec.id };
     for (const column of Object.keys(meta.columnTypes)) {
         const value = rec[column];
         values[column] = value === undefined ? null : value as json.Literal;
@@ -625,7 +625,7 @@ export class IdbTarget implements MaterializationTarget, MaterializedChangeSourc
     // MaterializedChangeSource
     // -----------------------------------------------------------------------
 
-    async executeQuery(plan: SingleTableQueryPlan): Promise<import("@hyper-hyper-space/hhs3_rdb_adapter").ProjectedRow[]> {
+    async executeQuery(plan: SingleTableQueryPlan): Promise<import("@hhs3/rdb_adapter").ProjectedRow[]> {
         this.ensureOpen();
         // One read, so the meta the rows are read with belongs to the schema
         // they are read under. The plan is checked before any row is read.

@@ -1,5 +1,5 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { LangExecutionResult } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { B64Hash } from "@hhs3/crypto";
+import type { LangExecutionResult } from "@hhs3/rdb_lang";
 import type { HashWidth, ReplSession } from "../session.js";
 import { formatRows, formatRowsVertical } from "./rows.js";
 

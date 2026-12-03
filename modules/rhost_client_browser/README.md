@@ -5,7 +5,7 @@ Reaches an [rhost](../rhost) host from another browser tab. It implements the [r
 `openProjection(app, host)` opens the host's projection for a tab in one call: an `IdbTarget` over the projection's database, whose BroadcastChannel carries the host's commits, the client, and a `QueryEngine` over the target, which is the tab's query source.
 
 ```ts
-import { openProjection } from '@hyper-hyper-space/hhs3_rhost_client_browser';
+import { openProjection } from '@hhs3/rhost_client_browser';
 
 const { source, client, close } = await openProjection('editor', 'default');
 const me = await client.me();                        // { label, keyId, publicKey, id }
@@ -23,7 +23,7 @@ await close();                                       // the engine, the client a
 - It takes no options: it uses the page's `indexedDB` and `BroadcastChannel`. An app that needs others assembles the pieces itself, with `openClient(app, host, options)` and an `IdbTarget`:
 
 ```ts
-import { openClient } from '@hyper-hyper-space/hhs3_rhost_client_browser';
+import { openClient } from '@hhs3/rhost_client_browser';
 
 const client = openClient('editor', 'default');
 const bob = await client.lookupKey(bobsPublicKey);

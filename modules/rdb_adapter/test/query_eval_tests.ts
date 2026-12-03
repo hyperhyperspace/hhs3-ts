@@ -1,10 +1,10 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { MemoryTarget } from "../src/memory_target.js";
 import { compareCodePoints, compareProjectedValues, evalWhere } from "../src/query_eval.js";
 import { QueryRefusedError, type BoundWhereExpr, type BoundValue, type TargetCommitEvent } from "../src/types.js";
 import { parseWhere } from "../src/where_parser.js";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
+import type { ColumnType } from "@hhs3/rdb";
 
 const cmp = (op: '=' | '!=' | '<' | '<=' | '>' | '>=', column: string, value: string | number | boolean | null): BoundWhereExpr => ({
     kind: 'cmp', op,

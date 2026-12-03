@@ -1,11 +1,11 @@
-import { HASH_SHA256, createBasicCrypto } from "@hyper-hyper-space/hhs3_crypto";
-import { SqliteDagDb } from "@hyper-hyper-space/hhs3_dag_sqlite";
-import { Payload, RObject } from "@hyper-hyper-space/hhs3_mvt";
-import type { CreatePlan } from "@hyper-hyper-space/hhs3_rdb_lang";
+import { HASH_SHA256, createBasicCrypto } from "@hhs3/crypto";
+import { SqliteDagDb } from "@hhs3/dag_sqlite";
+import { Payload, RObject } from "@hhs3/mvt";
+import type { CreatePlan } from "@hhs3/rdb_lang";
 import {
     RdbWorkspace,
     payloadName,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 
 export type WorkspaceOpenOptions = {
     path: string;

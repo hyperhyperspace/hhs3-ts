@@ -2,7 +2,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 
-import { scanStatement } from "@hyper-hyper-space/hhs3_rdb_lang";
+import { scanStatement } from "@hhs3/rdb_lang";
 
 import { formatDiagnostics } from "../format/diagnostics.js";
 import { renderStatementOutput } from "../format/table.js";

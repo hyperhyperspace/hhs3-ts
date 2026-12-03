@@ -1,10 +1,10 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Entry } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { RefAdvancePayload, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { isRefAdvancePayload } from "@hyper-hyper-space/hhs3_mvt";
-import type { CreateRDbPayload, OpVoidContext, RDbImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { formatOpVoidDetail, isVoidCheckable, isVoidCheckableTableOp, versionKey } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Entry } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import type { RefAdvancePayload, Version } from "@hhs3/mvt";
+import { isRefAdvancePayload } from "@hhs3/mvt";
+import type { CreateRDbPayload, OpVoidContext, RDbImpl } from "@hhs3/rdb";
+import { formatOpVoidDetail, isVoidCheckable, isVoidCheckableTableOp, versionKey } from "@hhs3/rdb";
 import type { ResolvedLogTarget } from "../bind/context.js";
 import type { BoundLog } from "../bind/bind.js";
 import type { LogLangResult, LogRenderContext, LogRow } from "./result.js";

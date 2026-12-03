@@ -1,8 +1,8 @@
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
 import { Replica, MemDagBackend } from "../src/index.js";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import { RSet, rSetFactory } from "@hyper-hyper-space/hhs3_std_types";
+import { version } from "@hhs3/mvt";
+import { RSet, rSetFactory } from "@hhs3/std_types";
 
 const crypto = createBasicCrypto();
 const hashSuite = crypto.hash(HASH_SHA256);

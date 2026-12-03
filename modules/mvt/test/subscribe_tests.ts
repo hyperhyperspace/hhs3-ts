@@ -1,6 +1,6 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import { sha256 } from '@hyper-hyper-space/hhs3_crypto';
-import { dag } from '@hyper-hyper-space/hhs3_dag';
+import { testing } from '@hhs3/util';
+import { sha256 } from '@hhs3/crypto';
+import { dag } from '@hhs3/dag';
 import { ScopedDagSubscription } from '../src/mvt.js';
 import { RootScopedDag } from '../src/dag/dag_nesting.js';
 

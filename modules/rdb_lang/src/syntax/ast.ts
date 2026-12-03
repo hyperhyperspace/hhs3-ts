@@ -1,4 +1,4 @@
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { json } from "@hhs3/json";
 
 import type { TextSpan } from "../diagnostics.js";
 

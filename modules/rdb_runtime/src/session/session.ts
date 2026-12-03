@@ -1,6 +1,6 @@
-import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { AuthorRef, LangValue, LocalFileAccess } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
+import type { AuthorRef, LangValue, LocalFileAccess } from "@hhs3/rdb_lang";
 
 import type { KeyVault } from "../keys/key_vault.js";
 import type { RdbWorkspace } from "../workspace/workspace.js";

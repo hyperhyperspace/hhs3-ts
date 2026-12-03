@@ -1,4 +1,4 @@
-import type { DagBackend } from "@hyper-hyper-space/hhs3_replica";
+import type { DagBackend } from "@hhs3/replica";
 
 import type { KeyVault } from "./keys/key_vault.js";
 import { executeText, type ExecuteTextOptions, type ScriptRunResult } from "./session/adapter.js";

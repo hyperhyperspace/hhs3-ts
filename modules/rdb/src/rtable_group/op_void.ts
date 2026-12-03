@@ -1,6 +1,6 @@
 // Structured void reasons for op-channel delta flips.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash } from "@hhs3/crypto";
 
 import { formatPredicate, formatRestrictionFailureReason, formatRowNotLiveFailureReason } from "../rschema/format_predicate.js";
 import type { Predicate } from "../rschema/payload.js";

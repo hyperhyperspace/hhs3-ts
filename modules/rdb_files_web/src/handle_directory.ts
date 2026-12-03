@@ -14,7 +14,7 @@
 //   watch   FileSystemObserver where it exists (Chromium); elsewhere there is
 //           no hint and the mount's periodic scan sees every change.
 
-import type { Chunks, DirEntry, FileDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
+import type { Chunks, DirEntry, FileDirectory } from "@hhs3/rdb_projection";
 
 type ObserverRecord = { relativePathComponents?: string[] };
 type ObserverCtor = new (callback: (records: ObserverRecord[]) => void) => {

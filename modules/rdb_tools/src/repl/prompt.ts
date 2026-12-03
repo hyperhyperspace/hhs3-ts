@@ -1,5 +1,5 @@
 import type { Interface } from "node:readline/promises";
-import { promptForSession as portablePromptForSession } from "@hyper-hyper-space/hhs3_rdb_repl";
+import { promptForSession as portablePromptForSession } from "@hhs3/rdb_repl";
 
 import { promptInputStream, promptOutputStream } from "./prompt_tty.js";
 import { WorkspaceSession } from "../session/session.js";

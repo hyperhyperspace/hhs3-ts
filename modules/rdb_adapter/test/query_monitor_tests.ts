@@ -1,5 +1,5 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { json } from "@hhs3/json";
 
 import { QueryEngine } from "../src/query_monitor.js";
 import { MemoryTarget } from "../src/memory_target.js";

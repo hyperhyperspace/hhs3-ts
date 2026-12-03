@@ -6,16 +6,16 @@
 import {
     createBasicCrypto, HASH_SHA256, SIGNING_ED25519, KEM_X25519_HKDF,
     sha256, createIdentity,
-} from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { NetworkAddress, PeerInfo, TopicId, Mesh, PeerDiscovery } from "@hyper-hyper-space/hhs3_mesh";
+} from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { NetworkAddress, PeerInfo, TopicId, Mesh, PeerDiscovery } from "@hhs3/mesh";
 import {
     Mesh as MeshClass, StaticDiscovery, MemTransportProvider, createAuthenticator,
     DiscoveryStack, PoolReuseDiscovery,
-} from "@hyper-hyper-space/hhs3_mesh";
-import type { RContext, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import { Replica, MemDagBackend } from "@hyper-hyper-space/hhs3_replica";
+} from "@hhs3/mesh";
+import type { RContext, Version } from "@hhs3/mvt";
+import { version } from "@hhs3/mvt";
+import { Replica, MemDagBackend } from "@hhs3/replica";
 
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
 import { RTableGroupImpl, rTableGroupFactory } from "../src/rtable_group/group.js";

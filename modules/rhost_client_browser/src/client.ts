@@ -8,13 +8,13 @@
 // host is stopped. Status comes from whichever tab is serving. With no answer
 // within a second, status is a stopped status from the host record.
 
-import { publicKeyHash } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { publicKeyHash } from "@hhs3/rdb_adapter";
 import {
     BROWSER_HOSTS_STORE, BROWSER_HOSTS_VERSION, browserClientChannel, browserHostsDatabase,
     browserProjectionDatabase, decodeServerMessage, encodeMessage, isBrowserChannelMessage,
     type ClientEvent, type ClientEvents, type ClientKey, type ClientStatus, type HostStatus,
     type RhostClient, type ServerMessage, type StoppedStatus,
-} from "@hyper-hyper-space/hhs3_rhost_client";
+} from "@hhs3/rhost_client";
 
 const KEYS = 'keys';
 const COUNTERS = 'counters';

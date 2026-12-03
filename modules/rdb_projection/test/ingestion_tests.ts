@@ -8,17 +8,17 @@
 // They drive buildScope + projectDatabase + ingestDatabaseChanges directly (no
 // reactive supervisor) for deterministic, single-pass assertions.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version, RContext } from "@hyper-hyper-space/hhs3_mvt";
-import type { Predicate, Row, TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { Version, RContext } from "@hhs3/mvt";
+import type { Predicate, Row, TableDef } from "@hhs3/rdb";
 import {
     RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 import {
     GroupProjection, ingestDatabaseChanges, MemoryTarget, projectDatabase,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import { createMockRContext } from "../../rdb/test/mock_rcontext.js";
 import { buildScope } from "../src/scope.js";

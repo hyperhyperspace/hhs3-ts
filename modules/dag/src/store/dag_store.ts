@@ -1,4 +1,4 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { B64Hash } from "@hhs3/crypto";
 import { Entry, Header, Position } from "../dag_defs.js";
 
 // Store all the entries and their headers for a DAG.

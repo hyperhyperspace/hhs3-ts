@@ -1,5 +1,5 @@
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RSchemaView, RTableGroupDelta } from "@hyper-hyper-space/hhs3_rdb";
+import type { Version } from "@hhs3/mvt";
+import type { RSchemaView, RTableGroupDelta } from "@hhs3/rdb";
 
 import { initialRowActions, planIncrementalRowActions } from "../../src/project.js";
 import { initialSchemaActions, reprojectedTables, schemaDeltaActions } from "../../src/schema_actions.js";
@@ -11,7 +11,7 @@ import {
     collectExtendingPairs, generateProjectHistory, resolveFuzzSweepOptions, subsamplePairs,
     mergeTallies, assertPathologicalCoverage,
     type ProjectHistory, type ResolvedFuzzSweepOptions, type Tallies,
-} from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+} from "@hhs3/rdb_adapter_test_gen";
 
 import { ActionStore } from "./action_store.js";
 import { fingerprintRdbProjectedRows, rowsOnlyFingerprint, schemaOnlyFingerprint } from "./fingerprint.js";

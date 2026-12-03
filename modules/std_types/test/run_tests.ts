@@ -10,7 +10,7 @@ import { branchyDeltaParityTests } from "./delta_parity/branchy_parity_tests.js"
 import { rcapDeltaParityTests } from "./delta_parity/rcap_parity_tests.js";
 import { rsetDeltaParityTests } from "./delta_parity/rset_parity_tests.js";
 import { parseTestFilters } from "./delta_parity/parity.js";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 async function main() {
 

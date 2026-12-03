@@ -1,4 +1,4 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import type { AstStatement } from "../src/syntax/ast.js";
 import { findLangCommandRefs, LANG_COMMAND_REFS } from "../src/reference/commands.js";

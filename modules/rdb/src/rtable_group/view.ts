@@ -4,8 +4,8 @@
 // synchronous; member table views are anchored at THIS view's (at, from) —
 // the cohesion guarantee.
 
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash } from "@hhs3/crypto";
+import { Version } from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import type { RTable, RTableView } from "../rtable/interfaces.js";

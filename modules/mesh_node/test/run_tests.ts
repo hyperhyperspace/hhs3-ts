@@ -3,19 +3,19 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 import {
     createBasicCrypto,
     createIdentity,
     HASH_SHA256,
     SIGNING_ED25519,
-} from "@hyper-hyper-space/hhs3_crypto";
+} from "@hhs3/crypto";
 
-import { publicOriginFor, SignalServer } from "@hyper-hyper-space/hhs3_mesh_signal";
-import { openNodeSignaling } from "@hyper-hyper-space/hhs3_mesh_rtc_node";
+import { publicOriginFor, SignalServer } from "@hhs3/mesh_signal";
+import { openNodeSignaling } from "@hhs3/mesh_rtc_node";
 
 import { createNodeMesh, type BuiltMesh } from "../src/index.js";
-import type { MeshConfig } from "@hyper-hyper-space/hhs3_mesh";
+import type { MeshConfig } from "@hhs3/mesh";
 
 const UNREACHABLE_TRACKER = "ws://127.0.0.1:1";
 

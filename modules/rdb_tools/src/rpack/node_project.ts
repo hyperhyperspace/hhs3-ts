@@ -5,7 +5,7 @@
 import { promises as fs } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import type { RpackProject } from "@hyper-hyper-space/hhs3_rpack";
+import type { RpackProject } from "@hhs3/rpack";
 
 function isMissing(err: unknown): boolean {
     return (err as NodeJS.ErrnoException).code === 'ENOENT';

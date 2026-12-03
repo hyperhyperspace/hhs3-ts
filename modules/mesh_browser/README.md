@@ -5,7 +5,7 @@ Browser mesh factory for HHSv3. Builds a `Mesh` for one network environment (`Me
 ## `createBrowserMesh(config, runtime, options?)`
 
 ```typescript
-import { createBrowserMesh } from '@hyper-hyper-space/hhs3_mesh_browser';
+import { createBrowserMesh } from '@hhs3/mesh_browser';
 
 const built = await createBrowserMesh(
     { scope: 'internet' },

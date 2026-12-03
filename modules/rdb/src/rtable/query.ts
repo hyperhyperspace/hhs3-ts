@@ -14,7 +14,7 @@
 // comparisons, bad limit/offset) — NOT the BFT op validation used for incoming
 // writes.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 import type { ColumnType, CmpOp, Operand } from "../rschema/payload.js";
 import { CMP_OPS, ARITH_FNS } from "../rschema/payload.js";
 import { evalOperand, compareOperands, cmpTypesOk, likeTypesOk, likeMatch, isValidLikePattern, resolveCmpType } from "../rschema/expr.js";

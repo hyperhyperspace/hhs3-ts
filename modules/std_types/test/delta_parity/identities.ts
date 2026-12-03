@@ -1,5 +1,5 @@
-import { HASH_SHA256, createBasicCrypto, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import { HASH_SHA256, createBasicCrypto, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
 
 const crypto = createBasicCrypto();
 const hashSuite = crypto.hash(HASH_SHA256);

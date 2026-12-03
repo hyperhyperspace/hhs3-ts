@@ -1,7 +1,7 @@
 // RCatalogView: synchronous accessors over a catalog index at a version.
 
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { Version, version } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { Version, version } from "@hhs3/mvt";
 
 import type { RCatalog, RCatalogView } from "./interfaces.js";
 import type { CatalogFilesDef, CatalogGroupDef, SchemaCreator } from "./payload.js";

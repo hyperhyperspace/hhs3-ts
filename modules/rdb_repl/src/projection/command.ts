@@ -16,14 +16,14 @@
 //   \project files <id> <name> to <path>          mount FILES <name> as a folder,
 //                                                 until the projection stops
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { formatOpVoidDetail } from "@hyper-hyper-space/hhs3_rdb";
-import type { RDb } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import { formatOpVoidDetail } from "@hhs3/rdb";
+import type { RDb } from "@hhs3/rdb";
 import type {
     IndexReconcileReport, IndexSpec, IngestResult, OpEvent, OpEventOrder,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
-import type { FilesMountSpec } from "@hyper-hyper-space/hhs3_rdb_projection";
-import { openProjection } from "@hyper-hyper-space/hhs3_rhost";
+} from "@hhs3/rdb_adapter";
+import type { FilesMountSpec } from "@hhs3/rdb_projection";
+import { openProjection } from "@hhs3/rhost";
 
 import { formatDisplayString, formatSessionRows } from "../format/display.js";
 import { formatFilesMount } from "../format/files.js";

@@ -1,11 +1,11 @@
-import type { KeyId, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+import type { KeyId, PublicKey } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 import {
     normalizeBase64, normalizeBigint, paramTypeFits,
     type CatalogParamDecl, type ParamValue,
-} from "@hyper-hyper-space/hhs3_rdb";
-import type { KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb";
+import type { KeyVault } from "@hhs3/rdb_runtime";
 
 import type { ParamsConfig } from "./config.js";
 

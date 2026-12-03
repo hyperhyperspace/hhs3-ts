@@ -25,10 +25,10 @@
 //               the map carries the store's id.
 //   names       groups and FILES share one namespace (assignNames).
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, base64, sha256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, base64, sha256, stringToUint8Array } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
+import type { Version } from "@hhs3/mvt";
 
 import type { Predicate, SchemaCreator } from "../rschema/payload.js";
 import { columnValueMatchesType } from "../rschema/validate.js";

@@ -1,7 +1,7 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { extractCreatePayloadType, Payload, RObject } from "@hyper-hyper-space/hhs3_mvt";
-import type { DagBackend, DagEntry, Replica } from "@hyper-hyper-space/hhs3_replica";
+import type { B64Hash } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { extractCreatePayloadType, Payload, RObject } from "@hhs3/mvt";
+import type { DagBackend, DagEntry, Replica } from "@hhs3/replica";
 
 import { kindFromType, RootIndex } from "./root_index.js";
 

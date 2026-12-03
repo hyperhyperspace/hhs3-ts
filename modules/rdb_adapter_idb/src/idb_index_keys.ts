@@ -15,8 +15,8 @@
 // nested component, so compound keys and the `bound(['a'], ['a', []])` prefix
 // idiom compare natively.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { ResolvedIndex } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import type { json } from "@hhs3/json";
+import type { ResolvedIndex } from "@hhs3/rdb_adapter";
 
 import type { IndexEntryRecord, RowRecord } from "./idb_schema.js";
 

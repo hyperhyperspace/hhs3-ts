@@ -13,7 +13,7 @@ import {
     type KeyId,
     type OwnIdentity,
     type SigningName,
-} from "@hyper-hyper-space/hhs3_crypto";
+} from "@hhs3/crypto";
 import { scrypt } from "@noble/hashes/scrypt.js";
 import {
     base64ToBytes,
@@ -24,7 +24,7 @@ import {
     encodePublicKey,
     type KeyRecord,
     type KeyVault,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 
 import { idbRequest, idbTransactionDone, openDatabase } from "./idb.js";
 

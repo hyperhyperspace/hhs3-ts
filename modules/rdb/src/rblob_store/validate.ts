@@ -6,8 +6,8 @@
 //   checkBlobStoreOp          ops; returns the decoded chunk bytes, so the
 //                             positional checks never decode twice
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { validationFailure, validationOk, ValidationResult, ValidationFailure } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { validationFailure, validationOk, ValidationResult, ValidationFailure } from "@hhs3/mvt";
 
 import { isValidName } from "../rschema/validate.js";
 import { filesAccessReason, authorReason, refVersionReason } from "../rfiles/access.js";

@@ -15,8 +15,8 @@
 // the release the RDb was created at ('^<major>'): patches and minors are
 // adopted automatically, a new major waits until the app widens the range.
 
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash } from "@hhs3/crypto";
+import type { RContext } from "@hhs3/mvt";
 
 import { ensureDeployGate } from "../rdeploy_gate/rdeploy_gate.js";
 import { semverInRange } from "../rcatalog/semver.js";

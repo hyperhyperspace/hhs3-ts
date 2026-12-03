@@ -6,10 +6,10 @@
 // found by walking both differences (each entry loaded once), then presence is
 // computed at both ends.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { DeltaAccumulator, DeltaChanges, Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import type { DeltaAccumulator, DeltaChanges, Version } from "@hhs3/mvt";
 
 import { walkNewEntries } from "../rfiles/walk.js";
 import type { FileMapChanges, FileMapDelta, ListedFile } from "./interfaces.js";

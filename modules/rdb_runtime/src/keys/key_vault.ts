@@ -1,4 +1,4 @@
-import type { KeyId, OwnIdentity, SigningName } from "@hyper-hyper-space/hhs3_crypto";
+import type { KeyId, OwnIdentity, SigningName } from "@hhs3/crypto";
 
 import type { StoredPublicKey } from "./identity.js";
 

@@ -1,6 +1,6 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import type { PeerInfo, TopicId, Transport } from '@hyper-hyper-space/hhs3_mesh';
+import { testing } from '@hhs3/util';
+import type { KeyId } from '@hhs3/crypto';
+import type { PeerInfo, TopicId, Transport } from '@hhs3/mesh';
 import {
     BroadcastChannelDiscovery,
     BroadcastChannelTransportProvider,

@@ -5,7 +5,7 @@ import {
     type ProjectedRow,
     type QuerySnapshot,
     type QuerySubscription,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import { useProjection } from "./context.js";
 

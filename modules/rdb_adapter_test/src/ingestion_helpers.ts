@@ -1,13 +1,13 @@
 // Helpers the ingestion suites share: target wrappers, the writer record as
 // RdbProjection keeps it, and reads of rdb and of the target.
 
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Row, RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { Row, RTableGroup } from "@hhs3/rdb";
 import {
     AdapterConfig, AuthorSetting, BidirectionalTarget, DEFAULT_KEY_DOMAIN, IngestSettle, KeyIndex, OpEvent, projectGroup,
     QueryableTarget, RowAction, rowToUpsertAction, WriterRecordStore,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/rdb_adapter";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 
 // A target whose FIRST commitIngest is silently dropped, then delegates as
 // normal: a crash in the window AFTER the rdb append but BEFORE the target's

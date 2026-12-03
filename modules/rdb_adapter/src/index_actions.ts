@@ -13,9 +13,9 @@
 // A declaration whose table or columns are not (yet) projected is PENDING, not
 // an error: it becomes complete when a later delta adds what it needs.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { isValidName, type RSchemaView } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
+import { isValidName, type RSchemaView } from "@hhs3/rdb";
 
 import {
     AdapterConfig, AUTHOR_INDEX_COLUMN, IndexDecl, IndexSpec, ResolvedIndex, SchemaAction,

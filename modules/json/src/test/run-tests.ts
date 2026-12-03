@@ -1,4 +1,4 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import { checkFormat, Type, Format, FormatOptions } from '../format.js';
 import { Literal, LiteralMap } from '../literal.js';
 import { isLiteral, isWellFormedString, literalProblem, MAX_LITERAL_DEPTH, toStringNormalized } from '../normalize.js';

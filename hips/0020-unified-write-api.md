@@ -65,7 +65,7 @@ The suite's tables hold strings, one decimal, and, for null writes, nullable str
 ### `RowWriter`
 
 ```ts
-// @hyper-hyper-space/hhs3_rdb_adapter
+// @hhs3/rdb_adapter
 export type KeyValue = { pk: string };                              // a serialized public key, in base64
 export type RowValues = { [column: string]: json.Literal | KeyValue | null | undefined };
 

@@ -1,8 +1,8 @@
 // RBlobStoreView: the store at a version. Contents are read by chain tail
 // (RBlobStore.readFile), so the view only resolves the bound group it observes.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import { Version } from "@hhs3/mvt";
 
 import type { RBlobStore, RBlobStoreView } from "./interfaces.js";
 

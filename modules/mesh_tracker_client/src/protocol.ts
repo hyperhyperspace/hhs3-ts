@@ -2,7 +2,7 @@
 // channel. Each message type operates on lists of topics so that heartbeats,
 // bulk queries, and bulk leaves collapse into a single round-trip.
 
-import type { TopicId, PeerInfo } from '@hyper-hyper-space/hhs3_mesh';
+import type { TopicId, PeerInfo } from '@hhs3/mesh';
 
 // ---- client → server -------------------------------------------------------
 

@@ -4,8 +4,8 @@
 // Authorship is implicit in the insert op; there is no separate owner/recipient
 // payload field, but the authored id space remains partitioned by author key.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId, sha256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId, sha256, stringToUint8Array } from "@hhs3/crypto";
 
 export function deriveRowId(uuid: string, author?: KeyId): B64Hash {
     const canonical: json.Literal = author === undefined

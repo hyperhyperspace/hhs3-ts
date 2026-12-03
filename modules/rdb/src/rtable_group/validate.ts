@@ -4,11 +4,11 @@
 // resolved schema version, identity/liveness, FK targets, ref-advance
 // monotonicity + canDeploy, bundle sequential cut) lives in validate_ops.ts.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 import {
     isRefAdvancePayload, refAdvanceFormat,
     validationFailure, validationOk, ValidationResult, wrapValidationFailure,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import {
     createTableGroupFormat, CreateTableGroupPayload,

@@ -5,7 +5,7 @@ Reaches an [rhost](../rhost) host from a Node app, given the host's folder. It i
 `openProjection(dir)` opens the host's projection for an app in one call: the projection's SQLite file, a `SqliteTarget` over it, the client on the same handle, the host's commits forwarded to the target, and a `QueryEngine` over it, which is the app's query source.
 
 ```ts
-import { openProjection } from '@hyper-hyper-space/hhs3_rhost_client_node';
+import { openProjection } from '@hhs3/rhost_client_node';
 
 const { source, client, close } = openProjection('my-app/hosts/default');
 
@@ -28,8 +28,8 @@ await close();                                       // the watch, the engine, t
 
 ```ts
 import Database from 'better-sqlite3';
-import { SqliteTarget } from '@hyper-hyper-space/hhs3_rdb_adapter_sqlite';
-import { openClient, projectionPath } from '@hyper-hyper-space/hhs3_rhost_client_node';
+import { SqliteTarget } from '@hhs3/rdb_adapter_sqlite';
+import { openClient, projectionPath } from '@hhs3/rhost_client_node';
 
 const dir = 'my-app/hosts/default';
 const db = new Database(projectionPath(dir));        // my-app/hosts/default/db/data.sqlite by default

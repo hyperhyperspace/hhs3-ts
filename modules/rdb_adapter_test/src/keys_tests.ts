@@ -1,11 +1,11 @@
 // Conformance-style tests for rdb_keys: author_key_id, registerKey, duplicate collapse.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { deriveRowId } from "@hyper-hyper-space/hhs3_rdb";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { deriveRowId } from "@hhs3/rdb";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 import {
     DEFAULT_KEY_DOMAIN, KeyIndex, MemoryTarget, projectGroup,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import { createGroup } from "./group_fixture.js";
 import { TargetFactory, memoryHarness } from "./projection_reader.js";

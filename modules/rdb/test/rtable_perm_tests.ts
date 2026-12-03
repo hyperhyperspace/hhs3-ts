@@ -1,9 +1,9 @@
-import { assertTrue, assertFalse, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { Version } from "@hyper-hyper-space/hhs3_mvt";
-import { signPayload, serializePublicKeyToBase64, formatValidationFailure, ValidationRejectedError } from "@hyper-hyper-space/hhs3_mvt";
+import { assertTrue, assertFalse, assertEquals } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { Version } from "@hhs3/mvt";
+import { signPayload, serializePublicKeyToBase64, formatValidationFailure, ValidationRejectedError } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
@@ -11,7 +11,7 @@ import { RTableGroupImpl, rTableGroupFactory } from "../src/rtable_group/group.j
 import { tableSigningContext } from "../src/rtable_group/payload.js";
 import { deriveRowId } from "../src/rtable/hash.js";
 import type { TableDef, Predicate } from "../src/rschema/payload.js";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
+import type { RContext } from "@hhs3/mvt";
 import type { RTableView } from "../src/rtable/interfaces.js";
 import {
     createUsersGroup, registerIdentity, grantCap, revokeCap, findCapGrants,

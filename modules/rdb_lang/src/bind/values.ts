@@ -1,9 +1,9 @@
-import { createBasicCrypto, getSigningSuite, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import type { KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import { computeKeyId, deserializePublicKeyFromBase64, serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import type { ColumnDef, RowWrite } from "@hyper-hyper-space/hhs3_rdb";
-import { normalizeBigint, normalizeDecimal, normalizeBase64, columnValueValidReason } from "@hyper-hyper-space/hhs3_rdb";
+import { createBasicCrypto, getSigningSuite, HASH_SHA256 } from "@hhs3/crypto";
+import type { KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import { computeKeyId, deserializePublicKeyFromBase64, serializePublicKeyToBase64 } from "@hhs3/mvt";
+import type { ColumnDef, RowWrite } from "@hhs3/rdb";
+import { normalizeBigint, normalizeDecimal, normalizeBase64, columnValueValidReason } from "@hhs3/rdb";
 
 import type { ValueExpr } from "../syntax/ast.js";
 import type { LangBindContext, LangValue } from "./context.js";

@@ -1,6 +1,6 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { MemoryDirectory, collectBytes, type FileDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { MemoryDirectory, collectBytes, type FileDirectory } from "@hhs3/rdb_projection";
 
 import { HandleDirectory } from "../src/index.js";
 import { FakeDirectoryHandle } from "./fake_handles.js";

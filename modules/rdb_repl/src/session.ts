@@ -5,10 +5,10 @@ import {
     type RdbWorkspace,
     type RefAutoUpdateMode,
     type SessionView,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 
-import type { IssueReporter } from "@hyper-hyper-space/hhs3_mesh";
-import type { SyncMeshFactory } from "@hyper-hyper-space/hhs3_rhost";
+import type { IssueReporter } from "@hhs3/mesh";
+import type { SyncMeshFactory } from "@hhs3/rhost";
 
 import type { FilesDirectoryFactory, ProjectionTargetFactory, ProjectSessionEntry } from "./projection/types.js";
 import type { SyncSessionEntry } from "./sync/types.js";
@@ -27,7 +27,7 @@ export type ProjectionErrorHandler = (message: string) => void;
 export type TextFileReader = (path: string) => Promise<string>;
 
 export { type RefAutoUpdateMode, type SessionView };
-export { KeyPassphraseRequiredError } from "@hyper-hyper-space/hhs3_rdb_runtime";
+export { KeyPassphraseRequiredError } from "@hhs3/rdb_runtime";
 
 export type ReplSessionOptions = {
     workspace: RdbWorkspace;

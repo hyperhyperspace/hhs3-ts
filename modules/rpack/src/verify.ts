@@ -6,17 +6,17 @@
 // hashes with SHA-256; a catalog declaring another hash algorithm isn't
 // supported yet.
 
-import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { version, type RContext, type Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { version, type RContext, type Version } from "@hhs3/mvt";
 import {
     compareSemver, isValidSemver, parseSemver,
     RBLOB_STORE_TYPE_ID, RCATALOG_TYPE_ID, RDB_TYPE_ID, RDEPLOY_GATE_TYPE_ID, RFILE_MAP_TYPE_ID, RSCHEMA_TYPE_ID, RTABLE_GROUP_TYPE_ID,
     rBlobStoreFactory, rCatalogFactory, rDbFactory, rDeployGateFactory, rFileMapFactory, rSchemaFactory, rTableGroupFactory,
     RSchemaImpl, type RSchema,
-} from "@hyper-hyper-space/hhs3_rdb";
-import { MemDagBackend, Replica } from "@hyper-hyper-space/hhs3_replica";
+} from "@hhs3/rdb";
+import { MemDagBackend, Replica } from "@hhs3/replica";
 
 import { isPatchVersion, PATCH_MAJOR_BASE } from "./model.js";
 

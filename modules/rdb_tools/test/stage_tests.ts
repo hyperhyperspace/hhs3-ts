@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 
-import { createBasicCrypto, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import { KeyStore } from "@hyper-hyper-space/hhs3_rhost_node";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import { KeyStore } from "@hhs3/rhost_node";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { runBin, type Run } from "./run_bin.js";
 

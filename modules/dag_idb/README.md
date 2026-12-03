@@ -7,8 +7,8 @@ Multiple DAGs share a single IndexedDB database, keyed by a numeric `dagId`.
 ## Usage
 
 ```typescript
-import { IdbDagDb } from '@hyper-hyper-space/hhs3_dag_idb';
-import { sha256 } from '@hyper-hyper-space/hhs3_crypto';
+import { IdbDagDb } from '@hhs3/dag_idb';
+import { sha256 } from '@hhs3/crypto';
 
 const db = await IdbDagDb.open('my-data', { hashSuite: sha256 });
 

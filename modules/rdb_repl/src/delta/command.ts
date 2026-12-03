@@ -1,6 +1,6 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { RSchemaDelta, RTableGroup, RTableGroupDelta, RTableGroupDeltaStrategy } from "@hyper-hyper-space/hhs3_rdb";
-import { resolveVersionRef, rootCtx, type RootResolveContext } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { B64Hash } from "@hhs3/crypto";
+import type { RSchemaDelta, RTableGroup, RTableGroupDelta, RTableGroupDeltaStrategy } from "@hhs3/rdb";
+import { resolveVersionRef, rootCtx, type RootResolveContext } from "@hhs3/rdb_runtime";
 import type { ReplSession } from "../session.js";
 import { formatDelta } from "../format/delta.js";
 import type { GroupDeltaPayload, SchemaDeltaPayload } from "./payload.js";

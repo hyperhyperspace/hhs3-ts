@@ -15,17 +15,17 @@
 // SCHEMA statements on schemas of its parents, compiled against the parents'
 // views the way the binder compiles an ALTER SCHEMA.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { version as versionOf } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import { version as versionOf } from "@hhs3/mvt";
 import {
     catalogGroupHash,
     type CreateRCatalogPayload, type CreateRSchemaPayload, type MigrationRule, type RSchema, type RSchemaView, type SchemaParamDecl, type TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 import {
     buildAlterColumnsOf, compileMigrationRules, compileSchemaParamDecls, parseScript,
     type AstScript, type AstStatement, type AuthorExpr, type LangDiagnostic, type MigrationRuleExpr, type SchemaParamDeclExpr, type TextSpan, type VersionExpr,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
-import { LanguageError, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_lang";
+import { LanguageError, RdbRuntime } from "@hhs3/rdb_runtime";
 
 import { canonicalEntryOrder, type ReleaseEntry, type SchemaReleaseFile, type SchemaReleaseStep } from "./format.js";
 import { createStandIns, replaceKeys, type KeyDirectory } from "./keys.js";

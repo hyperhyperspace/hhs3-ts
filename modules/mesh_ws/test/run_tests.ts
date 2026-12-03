@@ -1,9 +1,9 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import {
     WsTransportProvider,
     type WsClientCtor,
 } from '../src/ws_transport_provider.js';
-import type { Transport } from '@hyper-hyper-space/hhs3_mesh';
+import type { Transport } from '@hhs3/mesh';
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
     if (a.length !== b.length) return false;

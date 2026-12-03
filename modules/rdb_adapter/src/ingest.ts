@@ -14,11 +14,11 @@
 // decides it when it builds the entry; rejects flow back through the
 // orchestrator.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { KeyId } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import type { KeyId } from "@hhs3/crypto";
 import {
     BundleWrite, deriveRowId, InsertRowPayload, RowOpPayload, RowWrite, rowWriteParts, RSchemaView, TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import {
     AdapterConfig, CapturedBatch, CapturedChange, CapturedValues, IngestRejection, SyncMapping,

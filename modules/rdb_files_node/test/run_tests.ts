@@ -3,9 +3,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { MemoryDirectory, collectBytes, type FileDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { MemoryDirectory, collectBytes, type FileDirectory } from "@hhs3/rdb_projection";
 
 import { NodeDirectory, TMP_DIR } from "../src/index.js";
 

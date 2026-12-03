@@ -1,6 +1,6 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
-import { MemoryTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { MemoryTarget } from "@hhs3/rdb_adapter";
 
 import {
     createIngestionSuite, createIngestionSuiteWithEndsInNewCycles, createKeysSuite, createProjectionSuite, createProjectionParitySuite,

@@ -1,6 +1,6 @@
-import { sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { sha256 } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 import { dag, Dag } from "../src/index.js";
 import { MemLevelIndexStore } from "../src/idx/level/level_idx_mem_store.js";
 

@@ -4,9 +4,9 @@
 // query engine, and the client. The engine is the query source, and
 // source.openWriter() the writer.
 
-import { QueryEngine } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { IdbTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_idb";
-import { browserProjectionDatabase, type RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
+import { QueryEngine } from "@hhs3/rdb_adapter";
+import { IdbTarget } from "@hhs3/rdb_adapter_idb";
+import { browserProjectionDatabase, type RhostClient } from "@hhs3/rhost_client";
 
 import { openClient, openIfPresent } from "./client.js";
 

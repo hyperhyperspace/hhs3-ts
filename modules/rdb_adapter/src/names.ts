@@ -6,7 +6,7 @@
 // Collision checking lives in schema_actions.ts (it owns the schema shape); the
 // row planner trusts the already-validated names and only needs the mapping.
 
-import type { FKs, IdProvider } from "@hyper-hyper-space/hhs3_rdb";
+import type { FKs, IdProvider } from "@hhs3/rdb";
 
 import {
     AdapterConfig, DEFAULT_AUTHOR_COLUMN, DEFAULT_CROSS_GROUP_FK_SUFFIX, DEFAULT_FK_ID_SUFFIX,

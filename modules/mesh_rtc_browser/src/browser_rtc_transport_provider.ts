@@ -1,7 +1,7 @@
 // Browser WebRTC transport. Signaling uses the platform WebSocket. The peer
 // connection is the platform RTCPeerConnection unless a test injects one.
 
-import type { OwnIdentity } from '@hyper-hyper-space/hhs3_crypto';
+import type { OwnIdentity } from '@hhs3/crypto';
 import {
     RtcTransportProvider,
     type RtcCandidateInit,
@@ -11,7 +11,7 @@ import {
     type RtcPeerLike,
     type RtcTransportProviderOptions,
     type SignalSocket,
-} from '@hyper-hyper-space/hhs3_mesh_rtc';
+} from '@hhs3/mesh_rtc';
 
 export interface BrowserRtcTransportProviderOptions {
     identity: OwnIdentity;

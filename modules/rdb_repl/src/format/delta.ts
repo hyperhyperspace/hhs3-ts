@@ -1,6 +1,6 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import { formatOpVoidDetail, type OpVerdictChange, type RTableChanges } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
+import { formatOpVoidDetail, type OpVerdictChange, type RTableChanges } from "@hhs3/rdb";
 import type { DeltaPayload } from "../delta/payload.js";
 import { schemaChangeRows, versionHashes } from "../delta/payload.js";
 import type { ReplSession } from "../session.js";

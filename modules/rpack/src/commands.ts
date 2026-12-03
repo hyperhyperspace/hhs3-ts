@@ -3,9 +3,9 @@
 // (work/<version>/); rpack.json maps the released folders to their releases.
 // The CLI (rdb_tools) finds the folder, parses arguments and prints the lines.
 
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { compareSemver, isValidSemver } from "@hyper-hyper-space/hhs3_rdb";
-import type { KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { compareSemver, isValidSemver } from "@hhs3/rdb";
+import type { KeyVault } from "@hhs3/rdb_runtime";
 
 import { hintReadOnlyFiles } from "./catalog_diff.js";
 import { formatDraft, formatStatus, formatStatusError, formatUpgrade, statusHeader, statusSummary, type RebuiltRelease, type ReleasePreview } from "./format_draft.js";
@@ -28,7 +28,7 @@ import {
 } from "./schema_pack.js";
 import { formatWhere, isBlankSql, maximalImportedVersions, readSource, SourceError } from "./source.js";
 import { stripCatalogVersion, writeSource } from "./write_source.js";
-import { parseScript } from "@hyper-hyper-space/hhs3_rdb_lang";
+import { parseScript } from "@hhs3/rdb_lang";
 
 export class RpackError extends Error {
     constructor(message: string, readonly lines: string[] = []) {

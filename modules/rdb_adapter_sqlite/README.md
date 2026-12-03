@@ -6,8 +6,8 @@ Installing it needs Node 22.14.0 or later, and an `allowScripts` entry when inst
 
 ```typescript
 import Database from 'better-sqlite3';
-import { projectGroup } from '@hyper-hyper-space/hhs3_rdb_adapter';
-import { SqliteTarget } from '@hyper-hyper-space/hhs3_rdb_adapter_sqlite';
+import { projectGroup } from '@hhs3/rdb_adapter';
+import { SqliteTarget } from '@hhs3/rdb_adapter_sqlite';
 
 const path = 'my-projection.sqlite';
 const db = new Database(path);

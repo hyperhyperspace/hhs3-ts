@@ -295,7 +295,7 @@ The module ships three concrete `PeerDiscovery` implementations.
 A read-only source that yields a fixed `PeerInfo[]` provided at construction, **only for matching topics**. Results are shuffled (Fisher-Yates) on each `discover()` call so that epidemic gossip converges effectively. `announce()` and `leave()` are no-ops.
 
 ```typescript
-import { StaticDiscovery } from '@hyper-hyper-space/hhs3_mesh';
+import { StaticDiscovery } from '@hhs3/mesh';
 
 const bootstrap = new StaticDiscovery(
     [{ keyId: 'abc…', addresses: ['ws://seed1.example.com:9000'] }],
@@ -311,7 +311,7 @@ const bootstrap = new StaticDiscovery(
 A priority-based composite that chains multiple `PeerDiscovery` sources. Layers are grouped by numeric priority (lower = higher priority) and processed in ascending order. Within a priority group, all sources run **in parallel** and their results are merged into a single stream.
 
 ```typescript
-import { DiscoveryStack } from '@hyper-hyper-space/hhs3_mesh';
+import { DiscoveryStack } from '@hhs3/mesh';
 
 const stack = new DiscoveryStack([
     { source: replicaDiscovery, priority: 0 },   // best: synced peer set
@@ -343,7 +343,7 @@ for await (const peer of stack.discover(myTopic, undefined, 10)) {
 An opt-in `PeerDiscovery` implementation that probes **existing authenticated connections** in the `ConnectionPool` for additional topics. For each pooled connection, it sends a `topic_interest` control message and waits for `topic_accept` or `topic_reject`. Accepted peers are yielded as `PeerInfo` so the swarm can adopt them without opening a new transport connection.
 
 ```typescript
-import { PoolReuseDiscovery, DiscoveryStack } from '@hyper-hyper-space/hhs3_mesh';
+import { PoolReuseDiscovery, DiscoveryStack } from '@hhs3/mesh';
 
 const reuseDiscovery = new PoolReuseDiscovery(mesh.pool);
 
@@ -384,8 +384,8 @@ const authenticator = createNoiseAuthenticator(config);
 ### Initiator only (no listening)
 
 ```typescript
-import { Mesh, createNoiseAuthenticator } from '@hyper-hyper-space/hhs3_mesh';
-import { ed25519, sha256, stringToUint8Array } from '@hyper-hyper-space/hhs3_crypto';
+import { Mesh, createNoiseAuthenticator } from '@hhs3/mesh';
+import { ed25519, sha256, stringToUint8Array } from '@hhs3/crypto';
 
 const { publicKey, secretKey } = await ed25519.generateKeyPair();
 const identity = { suite: 'ed25519', key: publicKey };
@@ -420,10 +420,10 @@ mesh.close();
 ```typescript
 import {
     Mesh, createNoiseAuthenticator, PoolReuseDiscovery, DiscoveryStack,
-} from '@hyper-hyper-space/hhs3_mesh';
+} from '@hhs3/mesh';
 import {
     ed25519, sha256, stringToUint8Array, keyIdFromPublicKey,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 
 const { publicKey, secretKey } = await ed25519.generateKeyPair();
 const identity = { suite: 'ed25519', key: publicKey };

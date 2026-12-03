@@ -11,8 +11,8 @@
 // p2p concurrency void/reinstate flips flow through (projectGroup), and its
 // row is reverted to rdb's, with the changes still pending on top.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { RTableGroup } from "@hhs3/rdb";
 
 import {
     AdapterConfig, BidirectionalTarget, IngestResult, MaterializationTarget, PendingChangesError,

@@ -5,7 +5,7 @@
 import {
     renderGroupParams, renderIdent, renderLiteral, renderMigrationRule, renderSchemaParamDecls, renderSourceCreators, renderSourceFiles, renderSourceGroup, renderSourceParams, renderSourceSchema,
     type SourceKeyLabels,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
+} from "@hhs3/rdb_lang";
 
 import type { ReleaseDraft } from "./draft.js";
 import { isPatchVersion } from "./model.js";

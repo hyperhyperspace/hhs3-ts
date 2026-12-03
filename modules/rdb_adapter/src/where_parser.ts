@@ -1,7 +1,7 @@
 // A small predicate parser for the query builder. It is not C-SQL: no EXISTS,
 // no joins, no OFFSET. Parameters are `:name`.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { json } from "@hhs3/json";
 
 import { QueryRefusedError, type BoundOperand, type BoundWhereExpr } from "./types.js";
 

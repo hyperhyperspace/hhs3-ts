@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import { assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals } from "@hhs3/util/dist/test.js";
 
 import { runBin } from "./run_bin.js";
 

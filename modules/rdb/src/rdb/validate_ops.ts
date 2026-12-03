@@ -13,14 +13,14 @@
 //                     set at `at`, and of the declared type; afterwards every
 //                     param the target declares is set.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { KeyId, PublicKey, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { KeyId, PublicKey, HashSuite } from "@hhs3/crypto";
+import type { B64Hash } from "@hhs3/crypto";
 import {
     RContext, Version,
     validationFailure, validationOk, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId } from "@hhs3/mvt";
 
 import type { CatalogIndex } from "../rcatalog/resolve.js";
 import { CreateRDbPayload, UpdateCatalogPayload, SchemaCreator, ParamValue } from "./payload.js";

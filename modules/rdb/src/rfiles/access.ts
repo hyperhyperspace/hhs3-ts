@@ -20,13 +20,13 @@
 //
 // A missing bound group object throws (the sync layer defers), never rejects.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash, KeyId, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import type { B64Hash, KeyId, PublicKey } from "@hhs3/crypto";
 import {
     RContext, ScopedDag, Version, ValidationResult, SigningScope, RefAdvancePayload,
     validationFailure, validationOk, verifyPayloadSignature,
     resolveRefVersionAtPosition, canonicalVersion, validateRefAdvanceMonotonicity, validateRefVersionShape, extractRefVersion,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import {
     Predicate, TableDef, splitTableRef, whereEqualities, MAX_NAME_LENGTH, MAX_QUALIFIED_NAME_LENGTH, MAX_HASH_LENGTH,

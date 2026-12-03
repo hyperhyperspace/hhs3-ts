@@ -1,13 +1,13 @@
-import { assertTrue, assertFalse, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { TopicId } from "@hyper-hyper-space/hhs3_mesh";
-import { sha256 } from "@hyper-hyper-space/hhs3_crypto";
+import { assertTrue, assertFalse, assertEquals } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { KeyId, OwnIdentity } from "@hhs3/crypto";
+import type { TopicId } from "@hhs3/mesh";
+import { sha256 } from "@hhs3/crypto";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
 import { RTableGroupImpl, rTableGroupFactory } from "../src/rtable_group/group.js";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
+import type { RContext } from "@hhs3/mvt";
 import {
     createUsersGroup, registerIdentity, grantCap, revokeCap,
     USERS_PEER_CAP,

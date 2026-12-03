@@ -1,4 +1,4 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash } from "@hhs3/crypto";
 
 export type ValidationFailure = {
     reason: string;

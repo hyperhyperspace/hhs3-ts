@@ -2,10 +2,10 @@
 // is the canonical base64 of a public key of a registered signing suite, and
 // if not, why. The writer, every registerKey and lookupKey run it.
 
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import {
     createIdentity, sha256, SIGNING_ED25519, SIGNING_ED25519_ML_DSA_65, SIGNING_ML_DSA_65, type PublicKey,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 
 import { serializePublicKeyToBase64, validateKey } from '../src/authorship.js';
 

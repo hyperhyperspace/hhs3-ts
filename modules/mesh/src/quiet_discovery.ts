@@ -2,7 +2,7 @@
 // down or flaky source (typically a tracker) cannot abort a DiscoveryStack or
 // take down a backup layer running alongside it.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
 import type { PeerDiscovery, PeerInfo, TopicId } from './discovery.js';
 
 export class QuietDiscovery implements PeerDiscovery {

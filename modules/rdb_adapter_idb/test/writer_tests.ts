@@ -4,9 +4,9 @@
 
 import "fake-indexeddb/auto";
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { projectGroup, QueryEngine, syncGroup, TARGET_FORMAT, WriteRefusedError } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { projectGroup, QueryEngine, syncGroup, TARGET_FORMAT, WriteRefusedError } from "@hhs3/rdb_adapter";
+import { createFkGroup, createTypedGroup, inTime, rdbRows, recordWriter, unhandledRejections, until } from "@hhs3/rdb_adapter_test";
 
 import { IdbTarget } from "../src/idb_target.js";
 import { CAPTURE_CONFIG, FORMAT_KEY } from "../src/idb_schema.js";

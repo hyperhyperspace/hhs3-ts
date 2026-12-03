@@ -396,8 +396,8 @@ While a host runs, the app works on its projection, `db/data.sqlite` unless conf
 
 ```ts
 import Database from 'better-sqlite3';
-import { isHostStatus } from '@hyper-hyper-space/hhs3_rhost_client';
-import { openClient, projectionPath } from '@hyper-hyper-space/hhs3_rhost_client_node';
+import { isHostStatus } from '@hhs3/rhost_client';
+import { openClient, projectionPath } from '@hhs3/rhost_client_node';
 
 const dir = 'my-app/hosts/default';
 const db = new Database(projectionPath(dir));          // projection.path from host.json or app.json
@@ -424,7 +424,7 @@ if (isHostStatus(status) && status.upgradeRequired) { /* ask the user to update 
 The recommended setup keeps all configuration in the app folder, even when rhost runs inside the app rather than in its own processes. The same folder then works with the CLI.
 
 ```ts
-import { openApp } from '@hyper-hyper-space/hhs3_rhost_node';
+import { openApp } from '@hhs3/rhost_node';
 
 const app = await openApp('./my-app');
 await app.start();                     // every host
@@ -445,9 +445,9 @@ A browser has no folder and no socket. Pass the same `app.json` as an object, wi
 `serve(app, host)` is what a tab calls. The tab that gets the lock runs the host. A tab that finds the lock held stays queued, and `serve` resolves once the current host has answered status; when the holder closes, that tab starts the host. A tab that never calls `serve` stays a client. `stop()` tells the queued tabs not to start. The next `serve()` clears that.
 
 ```ts
-import { Rhost } from '@hyper-hyper-space/hhs3_rhost';
-import { browserPlatform, serve } from '@hyper-hyper-space/hhs3_rhost_browser';
-import { parseReleaseFile } from '@hyper-hyper-space/hhs3_rpack';
+import { Rhost } from '@hhs3/rhost';
+import { browserPlatform, serve } from '@hhs3/rhost_browser';
+import { parseReleaseFile } from '@hhs3/rpack';
 import config from './app.json';
 
 const text = await (await fetch('/catalogs/editor-2.0.1-5d0e4b19.rpack')).text();

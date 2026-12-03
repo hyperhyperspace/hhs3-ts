@@ -3,7 +3,7 @@
 // in parallel and results are merged. The stack yields deduplicated peers until
 // targetPeers is reached or all sources are exhausted.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
 import type { PeerInfo, PeerDiscovery, TopicId } from './discovery.js';
 
 export interface DiscoveryLayer {

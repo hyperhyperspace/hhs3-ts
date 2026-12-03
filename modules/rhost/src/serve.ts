@@ -4,7 +4,7 @@
 import {
     decodeRequest, encodeMessage,
     type ClientRequest, type HostStatus, type ServerMessage,
-} from "@hyper-hyper-space/hhs3_rhost_client";
+} from "@hhs3/rhost_client";
 
 import type { Host } from "./host.js";
 

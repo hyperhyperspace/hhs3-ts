@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-hyper-space/hhs3_rdb_repl",
+  "name": "@hhs3/rdb_repl",
   "version": "0.1.0",
   "description": "Portable presentation and command tooling for HHSv3 RDb",
   "type": "module",
@@ -14,15 +14,15 @@
   "author": "Santiago Bazerque",
   "license": "MIT",
   "dependencies": {
-    "@hyper-hyper-space/hhs3_crypto": "^0.1.0",
-    "@hyper-hyper-space/hhs3_mesh": "^0.1.0",
-    "@hyper-hyper-space/hhs3_mvt": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_adapter": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_lang": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_projection": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_runtime": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rhost": "^0.1.0"
+    "@hhs3/crypto": "^0.1.0",
+    "@hhs3/mesh": "^0.1.0",
+    "@hhs3/mvt": "^0.1.0",
+    "@hhs3/rdb": "^0.1.0",
+    "@hhs3/rdb_adapter": "^0.1.0",
+    "@hhs3/rdb_lang": "^0.1.0",
+    "@hhs3/rdb_projection": "^0.1.0",
+    "@hhs3/rdb_runtime": "^0.1.0",
+    "@hhs3/rhost": "^0.1.0"
   },
   "devDependencies": {
     "typescript": "6.0.3"

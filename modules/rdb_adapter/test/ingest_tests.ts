@@ -3,8 +3,8 @@
 // foreign group (cross-group) or many rows are cheap and deterministic - no
 // crypto, no RTableGroup. End-to-end FK ingestion runs in the conformance suite.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { deriveRowId, FKs, RSchemaView, TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { deriveRowId, FKs, RSchemaView, TableDef } from "@hhs3/rdb";
 
 import { CapturedBatch } from "../src/types.js";
 import { changesToEntries, IngestPlan, KeyLookup, MappingLookup, NodeContext, planDatabaseEntries, SubjectRow } from "../src/ingest.js";

@@ -2,15 +2,15 @@
 // the user set up for one host: its database, key and network, plus the
 // sections it overrides).
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { B64Hash } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
 import {
     parseMeshConfig,
     type MeshConfig,
     type MeshTransports,
     type ScopedMeshConfig,
-} from "@hyper-hyper-space/hhs3_mesh";
-import { validateIndexSpec, type IndexDecl, type IndexSpec } from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/mesh";
+import { validateIndexSpec, type IndexDecl, type IndexSpec } from "@hhs3/rdb_adapter";
 
 import { parseAllowSource, type AllowSource, type ListedAt } from "./sync.js";
 

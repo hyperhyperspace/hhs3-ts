@@ -1,6 +1,6 @@
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { formatValidationFailure } from "@hyper-hyper-space/hhs3_mvt";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
+import { json } from "@hhs3/json";
+import { formatValidationFailure } from "@hhs3/mvt";
 
 import { validateRSchemaPayloadFormat as validateRSchemaPayloadFormatResult } from "../src/rschema/validate.js";
 import { CreateRSchemaPayload, SchemaUpdatePayload, RSCHEMA_TYPE_ID } from "../src/rschema/payload.js";

@@ -13,8 +13,8 @@ import {
     type KeyId,
     type OwnIdentity,
     type PublicKey,
-} from '@hyper-hyper-space/hhs3_crypto';
-import { deserializePublicKey } from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
+import { deserializePublicKey } from '@hhs3/crypto';
 
 export const DELEGATE_LABEL = 'hhs3-rtc-delegate-v1';
 export const POSSESS_LABEL = 'hhs3-rtc-register-v1';

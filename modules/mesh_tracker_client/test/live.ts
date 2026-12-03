@@ -1,17 +1,17 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import {
     createIdentity,
     random,
     sha256,
     KEM_X25519_HKDF,
     SIGNING_ED25519,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 import {
     createAuthenticator,
     type PeerInfo,
     type TopicId,
-} from '@hyper-hyper-space/hhs3_mesh';
-import { WsTransportProvider } from '@hyper-hyper-space/hhs3_mesh_ws';
+} from '@hhs3/mesh';
+import { WsTransportProvider } from '@hhs3/mesh_ws';
 import { TrackerClient } from '../src/tracker_client.js';
 import {
     DEFAULT_INTERNET_TRACKER,

@@ -10,12 +10,12 @@
 // The initial-vs-delta decision is the target's checkpoint: absent -> full
 // backfill (schema + a live-row scan); present -> group.computeDelta from it.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
 import type {
     OpVerdictChange, Row, RSchemaView, RTableGroup, RTableGroupDelta, RTableGroupView,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import {
     AdapterConfig, isIndexTarget, MaterializationTarget, OpEvent, RowAction, SchemaAction, versionsEqual,

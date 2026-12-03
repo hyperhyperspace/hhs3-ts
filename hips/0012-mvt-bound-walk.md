@@ -274,7 +274,7 @@ No rdb test changes. A test that has to change means the move changed behavior.
 - Treating an `'at'` reference's ref-advances as unstable must fail `[RBOUND08]` and `[DBOUND06]`.
 - Treating an undeclared ref id as stable, which is today's fallback, must fail `[RBOUND09]`.
 
-**Build.** rdb resolves `@hyper-hyper-space/hhs3_mvt` through the package `main`, which is `dist/index.js`. Run `npm run build` in `modules/mvt` before the rdb tests or a typecheck sees the new exports.
+**Build.** rdb resolves `@hhs3/mvt` through the package `main`, which is `dist/index.js`. Run `npm run build` in `modules/mvt` before the rdb tests or a typecheck sees the new exports.
 
 ---
 

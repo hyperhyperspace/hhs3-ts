@@ -1,5 +1,5 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { RSchemaView, RTableGroupView, Row } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import type { RSchemaView, RTableGroupView, Row } from "@hhs3/rdb";
 
 import type { AdapterConfig } from "../../src/types.js";
 import {

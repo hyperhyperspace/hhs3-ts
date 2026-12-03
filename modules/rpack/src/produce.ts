@@ -8,13 +8,13 @@
 //   4. fixpoint: the model read back from the new release must equal
 //      target-catalog.sql's, and no stand-in key may appear in the file
 
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { deserializePublicKeyFromBase64, version as versionOf } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { deserializePublicKeyFromBase64, version as versionOf } from "@hhs3/mvt";
 import {
     catalogGroupHash, RCatalogImpl, RSchemaImpl,
     type CatalogFilesDef, type CatalogGroupChange, type CatalogGroupDef, type CatalogReleaseSpec, type SchemaCreator,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { exportRelease } from "./export.js";
 import { releaseFileName, serializeReleaseFile, type ReleaseFile } from "./format.js";

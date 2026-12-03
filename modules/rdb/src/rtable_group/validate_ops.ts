@@ -48,18 +48,18 @@
 // restriction witness or FK target CONCURRENT with the write voids it at the
 // merge (a causally-later delete is inert).
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId, PublicKey, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId, PublicKey, HashSuite } from "@hhs3/crypto";
 import {
     RContext, ScopedDag, CausalDag, Version, version,
     validationFailure, validationOk, ValidationResult, wrapValidationFailure,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 import {
     isRefAdvancePayload, extractRefVersion, validateRefAdvanceMonotonicity, validateRefVersionShape,
     canonicalVersion, refVersionAtOrAbove,
     extractAuthor, verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { RefAdvancePayload, SigningScope } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { RefAdvancePayload, SigningScope } from "@hhs3/mvt";
 
 import type { RSchema, RSchemaView } from "../rschema/interfaces.js";
 import type { Predicate, SchemaCreator } from "../rschema/payload.js";

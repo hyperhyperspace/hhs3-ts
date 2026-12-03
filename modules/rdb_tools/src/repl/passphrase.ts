@@ -1,6 +1,6 @@
 import { stdout as output } from "node:process";
 import type { Interface } from "node:readline/promises";
-import type { PassphraseRequest } from "@hyper-hyper-space/hhs3_rdb_repl";
+import type { PassphraseRequest } from "@hhs3/rdb_repl";
 
 import { WorkspaceSession } from "../session/session.js";
 import { canPromptForKeys, closePromptTty, createPromptInterface } from "./prompt_tty.js";

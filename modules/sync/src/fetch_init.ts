@@ -1,8 +1,8 @@
-import type { B64Hash, HashSuite } from '@hyper-hyper-space/hhs3_crypto';
-import { dag } from '@hyper-hyper-space/hhs3_dag';
-import type { Swarm, SwarmPeer } from '@hyper-hyper-space/hhs3_mesh';
-import type { Payload } from '@hyper-hyper-space/hhs3_mvt';
-import { extractCreatePayloadType } from '@hyper-hyper-space/hhs3_mvt';
+import type { B64Hash, HashSuite } from '@hhs3/crypto';
+import { dag } from '@hhs3/dag';
+import type { Swarm, SwarmPeer } from '@hhs3/mesh';
+import type { Payload } from '@hhs3/mvt';
+import { extractCreatePayloadType } from '@hhs3/mvt';
 
 import { encode, decode } from './codec.js';
 import type { InitRequest, SyncMsg } from './protocol.js';

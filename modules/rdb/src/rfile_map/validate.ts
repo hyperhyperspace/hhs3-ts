@@ -3,9 +3,9 @@
 // rule, portable path, canonical hashes). Positional checks are in
 // validate_ops.ts.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { validationFailure, validationOk, ValidationResult, ValidationFailure } from "@hyper-hyper-space/hhs3_mvt";
-import type { RefAdvancePayload } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { validationFailure, validationOk, ValidationResult, ValidationFailure } from "@hhs3/mvt";
+import type { RefAdvancePayload } from "@hhs3/mvt";
 
 import { isValidName } from "../rschema/validate.js";
 import { filesAccessReason, authorReason, refVersionReason } from "../rfiles/access.js";

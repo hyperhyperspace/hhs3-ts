@@ -1,4 +1,4 @@
-import type { NameOrHashRef } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { NameOrHashRef } from "@hhs3/rdb_lang";
 
 import type { RdbSession } from "./session.js";
 import type { RootResolveContext } from "../workspace/root_index.js";

@@ -13,13 +13,13 @@
 // concurrent add-table of the same name on two branches) are NOT validity
 // errors — they merge by per-slot LWW at resolution time.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { KeyId, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { KeyId, PublicKey } from "@hhs3/crypto";
 import {
     RContext, Version,
     validationFailure, validationOk, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId } from "@hhs3/mvt";
 
 import { CreateRSchemaPayload, SchemaUpdatePayload, SchemaCreator } from "./payload.js";
 import { validateMigrationRule, validateRSchemaPayloadFormat, type ValidateReason } from "./validate.js";

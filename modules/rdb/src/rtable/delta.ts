@@ -21,10 +21,10 @@
 // Diffing uses deltaRowState (LWW written values, no default fallback) over the
 // END horizon's columns. See ../rtable/view.ts.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
-import { Version, DeltaChanges, DeltaAccumulator } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
+import { Version, DeltaChanges, DeltaAccumulator } from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import { killedRowIds, tableOpsFromGroupPayload } from "../rtable_group/scopes.js";

@@ -3,7 +3,7 @@
 `NodeDirectory`: a [file mount](../rdb_projection#file-mounts)'s folder on the local filesystem, the `FileDirectory` [rhost_node](../rhost_node) hands to each `projection.files` entry.
 
 ```ts
-import { NodeDirectory } from '@hyper-hyper-space/hhs3_rdb_files_node';
+import { NodeDirectory } from '@hhs3/rdb_files_node';
 
 const media = await NodeDirectory.open('hosts/default/files/media');   // creates the folder
 await projection.reconcileFiles([{ name: 'media', path: 'files/media' }], () => media);

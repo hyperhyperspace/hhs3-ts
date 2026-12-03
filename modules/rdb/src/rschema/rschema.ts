@@ -33,18 +33,18 @@
 // RSchema does not sync on its own (no startSync): the RDb orchestrates
 // sync for its members later if needed.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import type { KeyId, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Entry, position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, HASH_SHA256 } from "@hhs3/crypto";
+import type { KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import { dag, Entry, position } from "@hhs3/dag";
 
 import {
     Payload, RObjectFactory, RContext, LoadObjectOptions,
     Version, ForeignDep, Delta, DeltaAccumulator,
     formatValidationFailure, ValidationRejectedError, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hyper-hyper-space/hhs3_mvt";
-import { signPayload as signPayloadHelper, serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
+import { signPayload as signPayloadHelper, serializePublicKeyToBase64 } from "@hhs3/mvt";
 
 import type { RSchema as RSchemaContract, RSchemaView as RSchemaViewContract, SchemaUpdateOptions } from "./interfaces.js";
 import { CreateRSchemaPayload, SchemaUpdatePayload, RSCHEMA_TYPE_ID, DEFAULT_SCHEMA_VERSION } from "./payload.js";

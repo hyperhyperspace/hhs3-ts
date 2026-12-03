@@ -6,16 +6,16 @@
 // or one added earlier in the same statement. A FILES binds a group of the
 // release, so FILES items compile after every group of the statement.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { version as versionOf, type Version } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hhs3/crypto";
+import { version as versionOf, type Version } from "@hhs3/mvt";
 import {
     catalogGroupHash, filesAccessReason, filesViewReason, groupViewReason, rowsTableReason, rowTemplateReason, whereEqualities,
     type BoundGroupView,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 import type {
     CatalogFilesDef, CatalogGroupChange, CatalogGroupDef, CatalogParamDecl, CatalogRowTemplate, ColumnDef, ParentFold, Predicate, RSchemaView, TableMaps,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import type {
     CatalogChangeExpr, CatalogFilesExpr, CatalogGroupExpr, CatalogParamDeclExpr, NameOrHashRef, ParamAssignment, ValueExpr,

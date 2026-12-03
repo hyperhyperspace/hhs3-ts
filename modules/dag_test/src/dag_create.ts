@@ -1,7 +1,7 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Dag, MetaProps, position, Position } from "@hyper-hyper-space/hhs3_dag";
-import { MultiMap } from "@hyper-hyper-space/hhs3_util";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { B64Hash } from "@hhs3/crypto";
+import { dag, Dag, MetaProps, position, Position } from "@hhs3/dag";
+import { MultiMap } from "@hhs3/util";
+import { json } from "@hhs3/json";
 
 const createDeterministicMeta = (nodeIndex: number, prng: PRNG): MetaProps => ({
     bucket: json.toSet([Boolean(nodeIndex % 4).toString()]),

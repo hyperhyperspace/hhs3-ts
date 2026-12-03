@@ -6,8 +6,8 @@
 // deltas. An identical resolved index is left in place, so re-applying a spec
 // does not rebuild indexes that already match.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
 
 import {
     CheckpointMovedError, IndexSpec, IndexTarget, isIndexTarget, MaterializationTarget, SchemaAction,

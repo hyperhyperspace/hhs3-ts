@@ -6,9 +6,9 @@
 // A sound revision bound for a type whose verdicts read barriers or other
 // objects is walkRevisionBound (revision_bound.ts), not the meet.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Position, position } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import type { B64Hash } from "@hhs3/crypto";
+import { dag, Position, position } from "@hhs3/dag";
+import { json } from "@hhs3/json";
 
 import type { DeltaAccumulator, DeltaChanges, Version } from "./mvt.js";
 

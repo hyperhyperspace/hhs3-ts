@@ -19,7 +19,7 @@
 // view.ts is sequentially awaited; if per-row work is ever run in parallel on
 // one view, mint one evaluation per branch.
 
-import { VerdictEvaluation } from "@hyper-hyper-space/hhs3_mvt";
+import { VerdictEvaluation } from "@hhs3/mvt";
 
 import type { OpVoidDetail } from "./op_void.js";
 

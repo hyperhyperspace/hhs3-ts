@@ -2,10 +2,10 @@
 // long it bootstraps. Bob is the newcomer, Carol another member, Dave a member
 // who is removed, and Eve was never added.
 
-import { assertEquals, assertFalse, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertFalse, assertTrue } from "@hhs3/util/dist/test.js";
 
-import type { HostStatus } from "@hyper-hyper-space/hhs3_rhost_client";
-import type { ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+import type { HostStatus } from "@hhs3/rhost_client";
+import type { ReleaseFile } from "@hhs3/rpack";
 
 import { Rhost, type Host, type HostRecord } from "../src/index.js";
 

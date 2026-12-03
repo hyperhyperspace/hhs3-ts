@@ -1,6 +1,6 @@
 import { benchmarkSuite as forkBench } from "./forking_benchmarks.js";
 import { coverBenchmarkSuite as coverBench } from "./cover_benchmarks.js";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 async function main() {
 

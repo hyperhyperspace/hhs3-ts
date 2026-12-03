@@ -1,4 +1,4 @@
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 import { schemaActionsTests } from "./schema_actions_tests.js";
 import { rowActionsTests } from "./row_actions_tests.js";
@@ -10,7 +10,7 @@ import { queryEvalTests } from "./query_eval_tests.js";
 import { queryMonitorTests } from "./query_monitor_tests.js";
 import { memoryLocalTests } from "./memory_local_tests.js";
 import { targetFormatTests } from "./target_format_tests.js";
-import { parseTestFilters } from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+import { parseTestFilters } from "@hhs3/rdb_adapter_test_gen";
 
 async function main() {
     const allTests = new Map<string, Array<{ name: string, invoke: () => Promise<void> }>>();

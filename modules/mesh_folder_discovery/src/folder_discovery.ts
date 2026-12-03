@@ -6,9 +6,9 @@
 import { mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { random } from '@hyper-hyper-space/hhs3_crypto';
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import type { PeerDiscovery, PeerInfo, TopicId } from '@hyper-hyper-space/hhs3_mesh';
+import { random } from '@hhs3/crypto';
+import type { KeyId } from '@hhs3/crypto';
+import type { PeerDiscovery, PeerInfo, TopicId } from '@hhs3/mesh';
 
 const DEFAULT_TTL_MS = 180_000;
 const DEFAULT_HEARTBEAT_MS = 60_000;

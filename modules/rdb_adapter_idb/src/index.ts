@@ -1,7 +1,7 @@
 // rdb_adapter_idb: the IndexedDB-backed MaterializationTarget for the
 // engine-neutral rdb_adapter. The only engine-specific artifacts are IdbTarget
 // and its virtual IDB facade; the vocabulary, planners, and orchestrator live
-// in @hyper-hyper-space/hhs3_rdb_adapter.
+// in @hhs3/rdb_adapter.
 
 export { IdbTarget, type IdbTargetOptions } from "./idb_target.js";
 export {

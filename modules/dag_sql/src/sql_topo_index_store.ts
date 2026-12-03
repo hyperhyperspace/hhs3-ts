@@ -1,5 +1,5 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { TopoIndexStore } from "@hyper-hyper-space/hhs3_dag/dist/idx/topo/topo_idx.js";
+import { B64Hash } from "@hhs3/crypto";
+import type { TopoIndexStore } from "@hhs3/dag/dist/idx/topo/topo_idx.js";
 
 import { SqlConnection } from "./sql_connection.js";
 

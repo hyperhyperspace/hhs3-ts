@@ -6,17 +6,17 @@
 //     serial id, NOT an opaque row_hash, because both groups are co-projected);
 //   - reactive re-sync when rdb advances after open.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version, RContext } from "@hyper-hyper-space/hhs3_mvt";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { CatalogGroupDef, TableDef, TableMaps } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import type { Version, RContext } from "@hhs3/mvt";
+import { json } from "@hhs3/json";
+import type { CatalogGroupDef, TableDef, TableMaps } from "@hhs3/rdb";
 import {
     RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory, RDbImpl, rDbFactory, deriveRowId,
     RCatalogImpl, rCatalogFactory, RDeployGateImpl, rDeployGateFactory, catalogGroupHash, deployCatalogRelease,
-} from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryTarget, type OpEvent, type ProjectedRow, type QuerySubscription, type BidirectionalTarget, type CapturedBatch, type CapturedChangeId, type ChangeRecord, type IngestSettle, type SyncMapping, type StoredOpEvent, type SchemaAction, type RowAction, type OpEventQuery } from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb";
+import { MemoryTarget, type OpEvent, type ProjectedRow, type QuerySubscription, type BidirectionalTarget, type CapturedBatch, type CapturedChangeId, type ChangeRecord, type IngestSettle, type SyncMapping, type StoredOpEvent, type SchemaAction, type RowAction, type OpEventQuery } from "@hhs3/rdb_adapter";
 
 import { createMockRContext } from "../../rdb/test/mock_rcontext.js";
 import { RdbProjection, opEventPushable } from "../src/index.js";

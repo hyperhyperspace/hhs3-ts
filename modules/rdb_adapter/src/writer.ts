@@ -11,10 +11,10 @@
 // What depends on the schema view or on history stays with ingestion: readonly
 // columns, FK validity, ALLOW rules and voiding (HIP-20's Checks).
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { getHashSuite, keyIdFromPublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { deserializePublicKeyFromBase64, validateKey } from "@hyper-hyper-space/hhs3_mvt";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
+import { json } from "@hhs3/json";
+import { getHashSuite, keyIdFromPublicKey } from "@hhs3/crypto";
+import { deserializePublicKeyFromBase64, validateKey } from "@hhs3/mvt";
+import type { ColumnType } from "@hhs3/rdb";
 
 import { WriteRefusedError, type KeyValue, type RowValues, type WriteRefusal, type WriterRecord } from "./types.js";
 

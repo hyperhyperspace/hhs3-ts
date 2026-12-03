@@ -13,7 +13,7 @@ A tiny, dependency-free, kernel-driven file change watcher for HHSv3.
 ## Usage
 
 ```ts
-import { watchFile } from "@hyper-hyper-space/hhs3_file_watch";
+import { watchFile } from "@hhs3/file_watch";
 
 const handle = watchFile("/path/to/db.sqlite-wal", () => {
     // wake up and re-read

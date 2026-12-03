@@ -7,8 +7,8 @@
 // runs topic negotiation via the mux control channel, and delegates
 // authorization to per-swarm PeerAuthorizers.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import type { IssueReporter } from '@hyper-hyper-space/hhs3_util';
+import type { KeyId } from '@hhs3/crypto';
+import type { IssueReporter } from '@hhs3/util';
 import type { PeerDiscovery, PeerInfo } from './discovery.js';
 import type { TopicId } from './discovery.js';
 import type { PeerAuthenticator } from './authenticator.js';

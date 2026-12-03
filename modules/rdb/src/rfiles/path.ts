@@ -16,7 +16,7 @@
 // Case-fold collisions are legal here; mounts give the colliding files
 // distinct disk names.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
 export const MAX_PATH_BYTES = 1024;
 export const MAX_PATH_SEGMENTS = 32;

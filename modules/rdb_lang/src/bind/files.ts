@@ -8,8 +8,8 @@
 //         author); TO needs the host's local files.
 //   LIST  an optional path prefix, and an optional section filter.
 
-import type { KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { decodeCanonicalBase64, filePathReason, type FileSource } from "@hyper-hyper-space/hhs3_rdb";
+import type { KeyId, OwnIdentity } from "@hhs3/crypto";
+import { decodeCanonicalBase64, filePathReason, type FileSource } from "@hhs3/rdb";
 
 import { SpannedError } from "../diagnostics.js";
 import type { AuthorExpr, GetFileStatement, KeyOwnerExpr, ListFilesStatement, NameRef, PutFileStatement } from "../syntax/ast.js";

@@ -4,7 +4,7 @@
 // identity. The authenticator is constructed with the local signing key already
 // bound; concrete implementations are provided separately.
 
-import type { PublicKey, KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { PublicKey, KeyId } from '@hhs3/crypto';
 import type { Transport } from './transport.js';
 
 export interface AuthenticatedChannel {

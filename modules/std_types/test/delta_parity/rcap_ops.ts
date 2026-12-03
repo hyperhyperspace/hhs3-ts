@@ -1,6 +1,6 @@
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
+import type { Version } from "@hhs3/mvt";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
 
 import { RCap } from "../../src/types/rcap/rcap.js";
 import type { RCapView } from "../../src/types/rcap/interfaces.js";

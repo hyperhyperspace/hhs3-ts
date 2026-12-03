@@ -1,5 +1,5 @@
-import { deployCatalogRelease, deriveRowId } from "@hyper-hyper-space/hhs3_rdb";
-import { formatValidationFailure, ValidationRejectedError } from "@hyper-hyper-space/hhs3_mvt";
+import { deployCatalogRelease, deriveRowId } from "@hhs3/rdb";
+import { formatValidationFailure, ValidationRejectedError } from "@hhs3/mvt";
 
 import { DiagnosticBag, err, ok, Result, SpannedError } from "../diagnostics.js";
 import type { BoundExecutableStatement, BoundStatement } from "../bind/bind.js";

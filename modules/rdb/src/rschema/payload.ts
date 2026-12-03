@@ -16,9 +16,9 @@
 // their json.Format validators, and related model defaults. Semantic
 // validation beyond format structure is in validate.ts.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { KeyId } from "@hhs3/crypto";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import { MAX_SEMVER_LENGTH } from "../semver.js";
 

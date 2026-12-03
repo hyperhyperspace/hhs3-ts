@@ -5,10 +5,10 @@
 //
 // A remove needs no matching add: removing an absent element changes nothing.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 import {
     ScopedDag, Version, ValidationResult, validationFailure, validationOk, wrapValidationFailure,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import type { FilesAccessControl } from "../rfiles/access.js";
 import { checkFileMapOp } from "./validate.js";

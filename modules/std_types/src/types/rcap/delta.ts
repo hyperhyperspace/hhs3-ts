@@ -14,14 +14,14 @@
 // capability that reappears revives every pair written before its delete, so
 // finalize also adds every pair of it, walked or not.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { dag } from "@hhs3/dag";
 import {
     version, Version, Delta, DeltaChanges, DeltaAccumulator,
     walkDelta, requireExtendingFork, walkRevisionBound,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { RevisionBoundHost, RevisionBoundVisitor } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { RevisionBoundHost, RevisionBoundVisitor } from "@hhs3/mvt";
 
 import { CapPayload } from "./payload.js";
 

@@ -1,10 +1,10 @@
-import { assertTrue, assertFalse, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { set } from "@hyper-hyper-space/hhs3_util";
-import { HASH_SHA256, createBasicCrypto, createIdentity, SIGNING_ED25519, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import type { DeltaChanges, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertTrue, assertFalse, assertEquals } from "@hhs3/util/dist/test.js";
+import { set } from "@hhs3/util";
+import { HASH_SHA256, createBasicCrypto, createIdentity, SIGNING_ED25519, stringToUint8Array } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { version } from "@hhs3/mvt";
+import type { DeltaChanges, Version } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RCap, rCapFactory } from "../src/types/rcap/rcap.js";

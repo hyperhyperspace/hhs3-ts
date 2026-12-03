@@ -10,7 +10,7 @@
 // fractional digits than the column scale) are REJECTED (undefined), never
 // rounded.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
 import type { ColumnType, ColumnConstraints } from "./payload.js";
 

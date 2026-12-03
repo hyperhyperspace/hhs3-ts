@@ -18,10 +18,10 @@
 // Catalog DAGs are small: the index loads every entry and computes causal
 // pasts directly, with no meta indexing.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { Entry } from "@hyper-hyper-space/hhs3_dag";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { Entry } from "@hhs3/dag";
+import type { Version } from "@hhs3/mvt";
 
 import {
     CatalogGroupDef, CatalogFilesDef, CatalogParamDecl, CatalogReleaseBody, CreateRCatalogPayload,

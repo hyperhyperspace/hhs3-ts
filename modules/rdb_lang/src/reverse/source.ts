@@ -3,8 +3,8 @@
 // or BY: schemas and groups are named, and a release supplies the versions,
 // the pins and the signatures.
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { CatalogParamDecl, CatalogRowTemplate, Predicate, SchemaParamDecl, TableDef, TableMaps } from "@hyper-hyper-space/hhs3_rdb";
+import type { json } from "@hhs3/json";
+import type { CatalogParamDecl, CatalogRowTemplate, Predicate, SchemaParamDecl, TableDef, TableMaps } from "@hhs3/rdb";
 
 import { renderBindingTableMap, renderGroupParams, renderIdent, renderLiteral, renderPredicate, renderSchemaParamDecls, renderTableDef } from "./render.js";
 

@@ -1,6 +1,6 @@
-import { B64Hash, sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { set } from "@hyper-hyper-space/hhs3_util";
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { B64Hash, sha256 } from "@hhs3/crypto";
+import { set } from "@hhs3/util";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 
 import { computeMeet, dag } from "../src/index.js";
 

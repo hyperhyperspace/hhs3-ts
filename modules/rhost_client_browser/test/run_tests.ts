@@ -3,19 +3,19 @@ import "fake-indexeddb/auto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
-import { createBasicCrypto, createIdentity, HASH_BLAKE3, HASH_SHA256, keyIdFromPublicKey, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import type { BroadcastChannelCtor } from "@hyper-hyper-space/hhs3_mesh_bc";
-import type { RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { IdbTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_idb";
-import { MemoryDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
-import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import { Rhost, type AppConfig, type FilesMountConfig, type MeshConfig } from "@hyper-hyper-space/hhs3_rhost";
-import { browserProjectionDatabase, isHostStatus, type ClientEvent } from "@hyper-hyper-space/hhs3_rhost_client";
-import { browserPlatform, createQueueLocks, serve, type BrowserFiles } from "@hyper-hyper-space/hhs3_rhost_browser";
-import { exportRelease, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { createBasicCrypto, createIdentity, HASH_BLAKE3, HASH_SHA256, keyIdFromPublicKey, SIGNING_ED25519 } from "@hhs3/crypto";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
+import type { BroadcastChannelCtor } from "@hhs3/mesh_bc";
+import type { RCatalogImpl } from "@hhs3/rdb";
+import { IdbTarget } from "@hhs3/rdb_adapter_idb";
+import { MemoryDirectory } from "@hhs3/rdb_projection";
+import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import { Rhost, type AppConfig, type FilesMountConfig, type MeshConfig } from "@hhs3/rhost";
+import { browserProjectionDatabase, isHostStatus, type ClientEvent } from "@hhs3/rhost_client";
+import { browserPlatform, createQueueLocks, serve, type BrowserFiles } from "@hhs3/rhost_browser";
+import { exportRelease, type ReleaseFile } from "@hhs3/rpack";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { openClient, openProjection } from "../src/index.js";
 

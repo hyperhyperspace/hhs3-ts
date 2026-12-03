@@ -7,11 +7,11 @@
 //   const actions = rowActionsForDelta(delta, endView, group.getId(), config);
 //   await target.apply(schemaActions, actions, to);   // see project.ts
 
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import type { json } from "@hhs3/json";
+import type { B64Hash } from "@hhs3/crypto";
 import {
     deriveTableId, RSchemaView, RTableChanges, RTableGroupDelta,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { AdapterConfig, RowAction } from "./types.js";
 import { projectedColumnName, projectedIdentityColumnName, providerColumnRole, targetTableName } from "./names.js";

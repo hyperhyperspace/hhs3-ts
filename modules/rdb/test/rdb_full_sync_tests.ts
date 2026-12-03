@@ -2,16 +2,16 @@
 // MemDagBackend). See rdb_full_sync_harness.ts for shared wiring and
 // catalog_fixture.ts for the catalog-based database builders.
 
-import { assertTrue, assertEquals, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createIdentity, SIGNING_ED25519, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import type { IssueReport } from "@hyper-hyper-space/hhs3_util";
-import type { TopicId } from "@hyper-hyper-space/hhs3_mesh";
-import type { RObject, RObjectFactory, RContext, Payload, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { validationOk, validationFailure, RootScopedDag, ScopedDagSubscription, serializePublicKeyToBase64, version } from "@hyper-hyper-space/hhs3_mvt";
-import { Replica, MemDagBackend } from "@hyper-hyper-space/hhs3_replica";
+import { assertTrue, assertEquals, assertFalse } from "@hhs3/util/dist/test.js";
+import { createIdentity, SIGNING_ED25519, HASH_SHA256 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { dag, position } from "@hhs3/dag";
+import type { IssueReport } from "@hhs3/util";
+import type { TopicId } from "@hhs3/mesh";
+import type { RObject, RObjectFactory, RContext, Payload, Version } from "@hhs3/mvt";
+import { validationOk, validationFailure, RootScopedDag, ScopedDagSubscription, serializePublicKeyToBase64, version } from "@hhs3/mvt";
+import { Replica, MemDagBackend } from "@hhs3/replica";
 
 import { RSchemaImpl } from "../src/rschema/rschema.js";
 import type { TableDef, MigrationRule } from "../src/rschema/payload.js";

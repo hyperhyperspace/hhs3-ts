@@ -1,10 +1,10 @@
 // HIP-29's cycle: no projection over a pending change, the warning for a group
 // without a writer key, the retry after an error, and one lock per target.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
-import { IDENTITIES_TABLE, registerIdentity, usersSchemaTables, type RTableGroupImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { ChainSchemaChangeError, CheckpointMovedError, MemoryTarget, type BidirectionalTarget } from "@hyper-hyper-space/hhs3_rdb_adapter";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { RContext } from "@hhs3/mvt";
+import { IDENTITIES_TABLE, registerIdentity, usersSchemaTables, type RTableGroupImpl } from "@hhs3/rdb";
+import { ChainSchemaChangeError, CheckpointMovedError, MemoryTarget, type BidirectionalTarget } from "@hhs3/rdb_adapter";
 
 import { RdbProjection } from "../src/index.js";
 import { addGroups, makeDatabase, makeIdentity, newCtx, open, poll } from "./projection_tests.js";

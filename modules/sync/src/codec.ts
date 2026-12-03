@@ -1,4 +1,4 @@
-import { json } from '@hyper-hyper-space/hhs3_json';
+import { json } from '@hhs3/json';
 
 import type { SyncMsg } from './protocol.js';
 

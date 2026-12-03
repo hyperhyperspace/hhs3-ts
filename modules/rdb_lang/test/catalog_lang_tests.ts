@@ -1,10 +1,10 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
 import {
     catalogFilesHash, catalogGroupHash, deriveRowId,
     type RBlobStoreImpl, type RFileMapImpl, type RSchemaImpl, type RTableGroupImpl,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { bind } from "../src/bind/bind.js";
 import { execute } from "../src/exec/execute.js";

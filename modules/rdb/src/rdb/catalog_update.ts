@@ -25,13 +25,13 @@
 // Local deploys never wait on the admin's own gate; the admin's replica adopts
 // through the policy once the commit lands.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
 import {
     Version, formatValidationFailure, refVersionAtOrAbove,
     ValidationRejectedError,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { Payload } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { Payload } from "@hhs3/mvt";
 
 import type { RSchema } from "../rschema/interfaces.js";
 import type { RTableGroupImpl } from "../rtable_group/group.js";

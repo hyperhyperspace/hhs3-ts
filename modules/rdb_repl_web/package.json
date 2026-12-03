@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-hyper-space/hhs3_rdb_repl_web",
+  "name": "@hhs3/rdb_repl_web",
   "version": "0.1.0",
   "description": "Ephemeral browser REPL for HHSv3 RDB",
   "private": true,
@@ -12,12 +12,12 @@
     "test": "TS_NODE_PROJECT=./tsconfig.test.json node --import ../../register.mjs ./test/run_tests.ts"
   },
   "dependencies": {
-    "@hyper-hyper-space/hhs3_crypto": "^0.1.0",
-    "@hyper-hyper-space/hhs3_mesh": "^0.1.0",
-    "@hyper-hyper-space/hhs3_mesh_browser": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_adapter": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_repl": "^0.1.0",
-    "@hyper-hyper-space/hhs3_rdb_runtime": "^0.1.0"
+    "@hhs3/crypto": "^0.1.0",
+    "@hhs3/mesh": "^0.1.0",
+    "@hhs3/mesh_browser": "^0.1.0",
+    "@hhs3/rdb_adapter": "^0.1.0",
+    "@hhs3/rdb_repl": "^0.1.0",
+    "@hhs3/rdb_runtime": "^0.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.2.0",

@@ -15,9 +15,9 @@
 // replica whatever order entries were admitted in. Entries are hashed with
 // SHA-256, like root object ids.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, sha256 } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
 
 import { AdmitPayload, CreateDeployGatePayload, RDEPLOY_GATE_TYPE_ID } from "./payload.js";
 

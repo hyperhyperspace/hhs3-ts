@@ -51,7 +51,7 @@ export { ParamError, parseParamText, resolveParams } from "./params.js";
 export type { HostPlatform, HostStore } from "./platform.js";
 // What a start refuses with when a projection target can't be rebuilt without
 // losing something (StartOptions.forceRebuild), from rdb_adapter.
-export { OutdatedProjectionError, TARGET_FORMAT, type TargetFormatInfo } from "@hyper-hyper-space/hhs3_rdb_adapter";
+export { OutdatedProjectionError, TARGET_FORMAT, type TargetFormatInfo } from "@hhs3/rdb_adapter";
 export {
     DEFAULT_HOST,
     Host,

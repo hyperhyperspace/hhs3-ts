@@ -1,8 +1,8 @@
 import { createServer } from 'node:net';
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import { createIdentity, sha256, SIGNING_ED25519 } from '@hyper-hyper-space/hhs3_crypto';
-import { publicOriginFor, SignalServer } from '@hyper-hyper-space/hhs3_mesh_signal';
-import type { Transport } from '@hyper-hyper-space/hhs3_mesh';
+import { testing } from '@hhs3/util';
+import { createIdentity, sha256, SIGNING_ED25519 } from '@hhs3/crypto';
+import { publicOriginFor, SignalServer } from '@hhs3/mesh_signal';
+import type { Transport } from '@hhs3/mesh';
 import { NodeRtcTransportProvider, openNodeSignaling } from '../src/index.js';
 
 async function freePort(): Promise<number> {

@@ -1,5 +1,5 @@
-import type { CatalogUpdateResult } from "@hyper-hyper-space/hhs3_rdb";
-import type { LangExecutionResult } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { CatalogUpdateResult } from "@hhs3/rdb";
+import type { LangExecutionResult } from "@hhs3/rdb_lang";
 import {
     createBindContext,
     executeText,
@@ -9,7 +9,7 @@ import {
     resolveRowIdPrefix,
     type AuthInteractionContext,
     type ScriptRunResult as RuntimeScriptRunResult,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 import { renderStatementMain } from "./format/table.js";
 import type { ReplSession } from "./session.js";
 

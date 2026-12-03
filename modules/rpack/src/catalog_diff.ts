@@ -12,9 +12,9 @@
 //     a change, which covers every group the parents disagree on;
 //   - new params are declared; a removed or retyped param is refused.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import { collectExistsAtoms, filesSchemaReason, splitTableRef, versionKey, type CatalogParamDecl, type TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import { collectExistsAtoms, filesSchemaReason, splitTableRef, versionKey, type CatalogParamDecl, type TableDef } from "@hhs3/rdb";
 
 import {
     creatorsKey, filesDifferences, filesKey, groupDifferences, literalKey, orderByBindings, type CatalogModel, type FilesModel, type GroupModel,

@@ -1,4 +1,4 @@
-import { testing, type IssueReport } from '@hyper-hyper-space/hhs3_util';
+import { testing, type IssueReport } from '@hhs3/util';
 import {
     sha256,
     stringToUint8Array,
@@ -10,8 +10,8 @@ import {
     KEM_ML_KEM_768,
     KEM_X25519_HKDF_ML_KEM_768,
     createIdentity,
-} from '@hyper-hyper-space/hhs3_crypto';
-import type { KeyId, PublicKey, OwnIdentity } from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
+import type { KeyId, PublicKey, OwnIdentity } from '@hhs3/crypto';
 
 import { createMemTransportPair, MemTransportProvider } from '../src/mem_transport.js';
 import { ConnectionPool, connectionKey } from '../src/connection_pool.js';

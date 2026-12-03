@@ -1,7 +1,7 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import type { KeyDirectory } from "../src/keys.js";
-import type { TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import type { TableDef } from "@hhs3/rdb";
 
 import { modelDifferences, type CatalogModel, type SchemaModel } from "../src/model.js";
 import { readSource } from "../src/source.js";

@@ -20,15 +20,15 @@
 // the release's foreign deps, so the synchronizer only validates once they are
 // present; a missing schema object here is an infrastructure error (throw).
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId, PublicKey, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId, PublicKey, HashSuite } from "@hhs3/crypto";
 import {
     RContext, Version, version,
     formatValidationFailure, validationFailure, validationOk, ValidationResult, wrapValidationFailure,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 import {
     verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId, refVersionAtOrAbove,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import type { RSchema, RSchemaView } from "../rschema/interfaces.js";
 import { RSCHEMA_TYPE_ID, splitTableRef, parseParamTerm, parseRowFieldTerm, whereEqualities, ColumnType, type IdProvider, type TableDef } from "../rschema/payload.js";

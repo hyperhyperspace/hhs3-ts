@@ -4,9 +4,9 @@
 // is the current one: a part left stale by an input not wired to it fails
 // there.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
-import type { HostStatus } from "@hyper-hyper-space/hhs3_rhost_client";
+import type { HostStatus } from "@hhs3/rhost_client";
 
 import { Rhost, type Host } from "../src/index.js";
 

@@ -1,5 +1,5 @@
 import { levelBackendSuite, topoBackendSuite, levelParitySuite, topoParitySuite, growthEventSuite, walWatcherSuite, sqliteDagDbSuite } from "./sqlite_dag_tests.js";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 async function main() {
 

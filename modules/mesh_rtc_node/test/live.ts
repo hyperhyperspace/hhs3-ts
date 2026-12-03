@@ -1,6 +1,6 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import { createIdentity, sha256, SIGNING_ED25519 } from '@hyper-hyper-space/hhs3_crypto';
-import type { Transport } from '@hyper-hyper-space/hhs3_mesh';
+import { testing } from '@hhs3/util';
+import { createIdentity, sha256, SIGNING_ED25519 } from '@hhs3/crypto';
+import type { Transport } from '@hhs3/mesh';
 import { NodeRtcTransportProvider } from '../src/index.js';
 
 const SIGNAL_BASE = 'wss://signal.mypeer.net:4612';

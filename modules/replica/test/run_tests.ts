@@ -4,7 +4,7 @@ import { replicaSyncTests } from "./replica_sync_tests.js";
 import { replicaFullSyncTests } from "./replica_full_sync_tests.js";
 import { replicaPermissionedSyncTests } from "./replica_permissioned_sync_tests.js";
 import { replicaFetchTests } from "./replica_fetch_tests.js";
-import { testing } from "@hyper-hyper-space/hhs3_util";
+import { testing } from "@hhs3/util";
 
 async function main() {
 

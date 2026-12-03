@@ -1,4 +1,4 @@
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
 
 export type AuthInteractionContext = {
     canPrompt?: () => boolean;

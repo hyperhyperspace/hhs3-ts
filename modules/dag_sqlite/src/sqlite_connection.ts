@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
-import { SqlConnection, SqlRow } from "@hyper-hyper-space/hhs3_dag_sql";
-import { LruMap } from "@hyper-hyper-space/hhs3_util";
+import { SqlConnection, SqlRow } from "@hhs3/dag_sql";
+import { LruMap } from "@hhs3/util";
 
 // How many prepared statements a connection keeps. The texts dag_sql sends are
 // a fixed set of a few dozen, so the limit is only reached by a caller that

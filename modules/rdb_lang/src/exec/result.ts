@@ -1,7 +1,7 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { CatalogUpdateResult, Row, RowQuery } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import type { Version } from "@hhs3/mvt";
+import type { CatalogUpdateResult, Row, RowQuery } from "@hhs3/rdb";
 
 import type { CreatePlan } from "../compile/create.js";
 import type { RenderVersionScope } from "../reverse/aliases.js";

@@ -5,9 +5,9 @@
 import {
     SIGNING_ED25519, KEM_X25519_HKDF,
     type SigningName, type KemName,
-} from '@hyper-hyper-space/hhs3_crypto';
-import { createAuthenticator } from '@hyper-hyper-space/hhs3_mesh';
-import { WsTransportProvider } from '@hyper-hyper-space/hhs3_mesh_ws';
+} from '@hhs3/crypto';
+import { createAuthenticator } from '@hhs3/mesh';
+import { WsTransportProvider } from '@hhs3/mesh_ws';
 import { loadOrCreateIdentity, generateIdentity, saveIdentity, identityKeyId } from './identity.js';
 import { TrackerServer } from './tracker_server.js';
 

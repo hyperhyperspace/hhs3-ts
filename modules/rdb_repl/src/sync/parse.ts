@@ -1,5 +1,5 @@
-import { parseMeshConfig, type MeshConfig } from "@hyper-hyper-space/hhs3_mesh";
-import type { AllowSource } from "@hyper-hyper-space/hhs3_rhost";
+import { parseMeshConfig, type MeshConfig } from "@hhs3/mesh";
+import type { AllowSource } from "@hhs3/rhost";
 
 export const SYNC_USAGE =
     'Usage: \\sync fetch #<rdb-id> as <local-id> [<mesh-json>|@<file>]\n' +

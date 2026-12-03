@@ -1,4 +1,4 @@
-import { assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals } from "@hhs3/util/dist/test.js";
 
 import { formatPredicate, formatRestrictionFailureReason, renderStringLiteral } from "../src/rschema/format_predicate.js";
 import type { Operand, Predicate, Where } from "../src/rschema/payload.js";
@@ -259,7 +259,7 @@ export const formatPredicateTests = {
 };
 
 async function main() {
-    const { testing } = await import("@hyper-hyper-space/hhs3_util");
+    const { testing } = await import("@hhs3/util");
     console.log('Running format_predicate tests\n');
     for (const test of formatPredicateTests.tests) {
         testing.exitIfFailed(await testing.run(test.name, test.invoke));

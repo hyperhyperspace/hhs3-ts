@@ -1,5 +1,5 @@
-import { B64Hash, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Dag } from "@hyper-hyper-space/hhs3_dag";
+import { B64Hash, HashSuite } from "@hhs3/crypto";
+import { dag, Dag } from "@hhs3/dag";
 
 import { DagBackend, DagEntry } from "./replica.js";
 

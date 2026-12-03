@@ -2,11 +2,11 @@
 // keystore, the release files the app ships, the mesh, and the projection
 // target. rhost itself is browser-safe; each platform is not.
 
-import type { BidirectionalTarget, TargetFormatInfo } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import type { FileDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
-import type { KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import type { DagBackend } from "@hyper-hyper-space/hhs3_replica";
-import type { ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+import type { BidirectionalTarget, TargetFormatInfo } from "@hhs3/rdb_adapter";
+import type { FileDirectory } from "@hhs3/rdb_projection";
+import type { KeyVault } from "@hhs3/rdb_runtime";
+import type { DagBackend } from "@hhs3/replica";
+import type { ReleaseFile } from "@hhs3/rpack";
 
 import type { FilesMountConfig, HostKeyConfig, HostRecord, ProjectionConfig } from "./config.js";
 import type { Connection } from "./serve.js";

@@ -1,9 +1,9 @@
 // Regressions for the pre-existing bugs fixed alongside IMPORT_PATCHES.
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { formatValidationFailure, version, type Version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { formatValidationFailure, version, type Version } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { validateSchemaParams } from "../src/rschema/validate.js";

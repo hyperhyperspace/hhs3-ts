@@ -1,4 +1,4 @@
-import { assertEquals, assertFalse, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertFalse, assertTrue } from "@hhs3/util/dist/test.js";
 
 import {
     buildVersion, importSchema, initProject, logReleases, newVersion, publishRelease, releaseVersion, RpackError, statusOf,

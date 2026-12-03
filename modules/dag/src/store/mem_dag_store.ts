@@ -1,5 +1,5 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
 import { DagGrowth, DagGrowthListener, DagStore, TxResult } from "./dag_store.js";
 import { Entry, Header, Position } from "../dag_defs.js";
 

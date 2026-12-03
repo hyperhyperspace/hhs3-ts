@@ -11,9 +11,9 @@
 // The genesis names the group and its schema, so the gate id derives from
 // them alone (see mirror.ts) and every replica computes the same one.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash } from "@hhs3/crypto";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import { MAX_HASH_LENGTH } from "../rschema/payload.js";
 

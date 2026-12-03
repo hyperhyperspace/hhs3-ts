@@ -4,8 +4,8 @@
 //                                   the payload
 //   validate_ops.ts               - signatures, parents, schemas at the pins
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { validationFailure, validationOk, ValidationResult } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { validationFailure, validationOk, ValidationResult } from "@hhs3/mvt";
 
 import { isValidName, isValidSchemaName, isValidTableRef, validatePredicate } from "../rschema/validate.js";
 import { filesAccessReason } from "../rfiles/access.js";

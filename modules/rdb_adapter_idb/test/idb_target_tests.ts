@@ -1,16 +1,16 @@
 import "fake-indexeddb/auto";
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { serializePublicKeyToBase64, type Version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import { json } from "@hhs3/json";
+import { serializePublicKeyToBase64, type Version } from "@hhs3/mvt";
 import {
     PendingChangesError, projectGroup, SchemaAction, DEFAULT_AUTHOR_COLUMN, syncGroup, type ResolvedIndex,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 import {
     createGroup, sameVersion,
     TargetHarness, ProjectionReader, ReadRow, RowValues,
     IngestionHarness, LocalMutator,
-} from "@hyper-hyper-space/hhs3_rdb_adapter_test";
+} from "@hhs3/rdb_adapter_test";
 
 import { IdbTarget } from "../src/idb_target.js";
 import { FacadeRequest, FacadeTransaction } from "../src/idb_facade.js";

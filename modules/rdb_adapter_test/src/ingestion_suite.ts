@@ -8,19 +8,19 @@
 // that a following projection converges). Engine-specific capture mechanics
 // (triggers vs an in-memory outbox) are irrelevant here - only the contract.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import { deriveRowId, MigrationRule, Row, RTableGroup, TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { json } from "@hhs3/json";
+import type { Version } from "@hhs3/mvt";
+import { deriveRowId, MigrationRule, Row, RTableGroup, TableDef } from "@hhs3/rdb";
 import {
     AdapterConfig, BidirectionalTarget, CapturedBatch, CapturedChange, CapturedChangeId, ChangeRecord, CheckpointMovedError, DEFAULT_KEY_DOMAIN, IngestSettle,
     ingestChanges, KeyIndex, MemoryTarget, OpEvent, OpEventQuery, PendingChangesError, projectGroup, QueryableTarget, RowAction,
     rowToUpsertAction,
     SchemaAction, StoredOpEvent, SyncMapping, syncGroup, WriterRecordStore, type RowWriter, type WritableTarget,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import { leaveEndsToNewCycles } from "@hyper-hyper-space/hhs3_rdb_adapter/testing";
+} from "@hhs3/rdb_adapter";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
+import { leaveEndsToNewCycles } from "@hhs3/rdb_adapter/testing";
 
 import {
     createAnonymousGroup, createFkGroup, createFlipGroup, createGroup, createNullsGroup, createTypedGroup, GroupFixture, makeIdentity,

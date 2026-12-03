@@ -1,16 +1,16 @@
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 import {
     createBasicCrypto, HASH_SHA256, SIGNING_ED25519, KEM_X25519_HKDF,
     sha256, createIdentity,
     stringToUint8Array,
-} from "@hyper-hyper-space/hhs3_crypto";
-import type { NetworkAddress, PeerInfo, TopicId } from "@hyper-hyper-space/hhs3_mesh";
+} from "@hhs3/crypto";
+import type { NetworkAddress, PeerInfo, TopicId } from "@hhs3/mesh";
 import {
     Mesh, StaticDiscovery, MemTransportProvider, createAuthenticator,
-} from "@hyper-hyper-space/hhs3_mesh";
+} from "@hhs3/mesh";
 import { Replica, MemDagBackend } from "../src/index.js";
-import { RSet, rSetFactory } from "@hyper-hyper-space/hhs3_std_types";
-import type { RContext } from "@hyper-hyper-space/hhs3_mvt";
+import { RSet, rSetFactory } from "@hhs3/std_types";
+import type { RContext } from "@hhs3/mvt";
 
 const crypto = createBasicCrypto();
 const hashSuite = crypto.hash(HASH_SHA256);

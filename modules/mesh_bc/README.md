@@ -29,7 +29,7 @@ Late tabs still connect: they query, dial `bc://…`, existing tabs accept on `l
 import {
     BroadcastChannelTransportProvider,
     BroadcastChannelDiscovery,
-} from '@hyper-hyper-space/hhs3_mesh_bc';
+} from '@hhs3/mesh_bc';
 
 const transport = new BroadcastChannelTransportProvider();
 await transport.listen(transport.localAddress, (t) => {

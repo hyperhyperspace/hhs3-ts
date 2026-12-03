@@ -1,7 +1,7 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { formatValidationFailure, ValidationRejectedError, Version, version } from "@hyper-hyper-space/hhs3_mvt";
-import type { CatalogUpdateResult, RDbImpl, RSchema, RTableGroup, RTableView } from "@hyper-hyper-space/hhs3_rdb";
-import { splitTableRef } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import { formatValidationFailure, ValidationRejectedError, Version, version } from "@hhs3/mvt";
+import type { CatalogUpdateResult, RDbImpl, RSchema, RTableGroup, RTableView } from "@hhs3/rdb";
+import { splitTableRef } from "@hhs3/rdb";
 import {
     bind,
     deployLabelsFor,
@@ -15,7 +15,7 @@ import {
     TextSpan,
     VersionExpr,
     VersionScope,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
+} from "@hhs3/rdb_lang";
 
 import { KeyPassphraseRequiredError } from "./session.js";
 import { RdbSession } from "./session.js";

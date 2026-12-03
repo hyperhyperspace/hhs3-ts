@@ -56,7 +56,7 @@ A `SyncSession` is created with a `SyncTarget` (DAG + replicated object + hash s
 ## Usage
 
 ```typescript
-import { createSyncSession } from '@hyper-hyper-space/hhs3_sync';
+import { createSyncSession } from '@hhs3/sync';
 
 const session = createSyncSession(
     {

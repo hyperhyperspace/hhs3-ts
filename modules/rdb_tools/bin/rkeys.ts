@@ -18,8 +18,8 @@ import { promises as fs } from "node:fs";
 import { resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";
 
-import { createBasicCrypto, HASH_SHA256, keyIdFromPublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { decodePublicKey, defaultKeystorePath, KeyStore, type StoredKeyRecord } from "@hyper-hyper-space/hhs3_rhost_node";
+import { createBasicCrypto, HASH_SHA256, keyIdFromPublicKey } from "@hhs3/crypto";
+import { decodePublicKey, defaultKeystorePath, KeyStore, type StoredKeyRecord } from "@hhs3/rhost_node";
 
 import { ttyPrompter } from "../src/host/tty_prompter.js";
 

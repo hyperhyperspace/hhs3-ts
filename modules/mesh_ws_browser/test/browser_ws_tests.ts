@@ -1,7 +1,7 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import { WebSocket as NodeWs } from 'ws';
-import type { Transport } from '@hyper-hyper-space/hhs3_mesh';
-import { WsTransportProvider } from '@hyper-hyper-space/hhs3_mesh_ws';
+import type { Transport } from '@hhs3/mesh';
+import { WsTransportProvider } from '@hhs3/mesh_ws';
 import { BrowserWsTransportProvider, type WebSocketCtor } from '../src/index.js';
 
 const NodeWsCtor = NodeWs as unknown as WebSocketCtor;

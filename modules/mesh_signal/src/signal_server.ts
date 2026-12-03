@@ -5,9 +5,9 @@
 // and the possession proof.
 
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
-import { random } from '@hyper-hyper-space/hhs3_crypto';
-import { keyIdFromPublicKey, sha256 } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
+import { random } from '@hhs3/crypto';
+import { keyIdFromPublicKey, sha256 } from '@hhs3/crypto';
 import {
     decodePublicKey,
     encodeSignalMessage,
@@ -16,7 +16,7 @@ import {
     verifyPossession,
     type DelegationWire,
     type SignalMessage,
-} from '@hyper-hyper-space/hhs3_mesh_rtc';
+} from '@hhs3/mesh_rtc';
 
 export interface SignalServerOptions {
     host?: string;

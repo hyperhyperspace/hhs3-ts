@@ -63,7 +63,7 @@ DAG entries are composed by a payload, a metadata section (not included in the h
 To create DAGs, do as follows:
 
 ```typescript
-import { sha256 } from '@hyper-hyper-space/hhs3_crypto';
+import { sha256 } from '@hhs3/crypto';
 
 // DAG with flat indexing
 const store1 = new dag.store.MemDagStorage();

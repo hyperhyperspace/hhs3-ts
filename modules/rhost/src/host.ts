@@ -3,18 +3,18 @@
 // The hosts share only what the app ships: its releases, params, allow list
 // and projection.
 
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { parseMeshConfig, type IssueReporter } from "@hyper-hyper-space/hhs3_mesh";
-import { deserializePublicKeyFromBase64, serializePublicKeyToBase64, type ScopedDag, type Version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { parseMeshConfig, type IssueReporter } from "@hhs3/mesh";
+import { deserializePublicKeyFromBase64, serializePublicKeyToBase64, type ScopedDag, type Version } from "@hhs3/mvt";
 import {
     CatalogUpdateError, RDbImpl, catalogStatus, compareSemver, deployCatalogRelease,
     type CatalogParamDecl, type ParamValue, type RCatalogImpl,
-} from "@hyper-hyper-space/hhs3_rdb";
-import { OutdatedProjectionError, projectionFormatCheck } from "@hyper-hyper-space/hhs3_rdb_adapter";
-import type { RdbProjection } from "@hyper-hyper-space/hhs3_rdb_projection";
-import { RdbRuntime, type KeyRecord, type KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import type { ClientParam, ClientRelease, HostStatus, ProjectionState, RhostClient } from "@hyper-hyper-space/hhs3_rhost_client";
-import { installRelease, releaseTag, type ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rdb";
+import { OutdatedProjectionError, projectionFormatCheck } from "@hhs3/rdb_adapter";
+import type { RdbProjection } from "@hhs3/rdb_projection";
+import { RdbRuntime, type KeyRecord, type KeyVault } from "@hhs3/rdb_runtime";
+import type { ClientParam, ClientRelease, HostStatus, ProjectionState, RhostClient } from "@hhs3/rhost_client";
+import { installRelease, releaseTag, type ReleaseFile } from "@hhs3/rpack";
 
 import { inProcessClient } from "./client.js";
 import {

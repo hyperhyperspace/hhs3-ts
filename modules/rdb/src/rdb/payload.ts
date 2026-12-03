@@ -19,9 +19,9 @@
 //                   only, with the params that release first needs. When the
 //                   RDb declares creators it must be signed by one of them.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { createPayloadTypeFormat } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import {
     MAX_NAME_LENGTH, MAX_NOTE_LENGTH,

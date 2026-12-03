@@ -1,4 +1,4 @@
-import type { FKs, MigrationRule, Restriction } from "@hyper-hyper-space/hhs3_rdb";
+import type { FKs, MigrationRule, Restriction } from "@hhs3/rdb";
 
 import type { MigrationRuleExpr } from "../syntax/ast.js";
 import { columnSetFromTableDecl, type ColumnsOf, type RuleScope } from "./rule_scope.js";

@@ -1,6 +1,6 @@
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity, B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { version, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { OwnIdentity, B64Hash } from "@hhs3/crypto";
+import { version, Version } from "@hhs3/mvt";
 
 import { createMockRContext } from "../mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../../src/rschema/rschema.js";

@@ -1,5 +1,5 @@
 {
-  "name": "@hyper-hyper-space/hhs3_json",
+  "name": "@hhs3/json",
   "version": "0.1.0",
   "description": "Support for using content-addressing on JSON data for HHSv3",
   "type": "module",
@@ -19,7 +19,7 @@
   "author": "Santiago Bazerque",
   "license": "MIT",
   "devDependencies": {
-    "@hyper-hyper-space/hhs3_util": "^0.1.0",
+    "@hhs3/util": "^0.1.0",
     "typescript": "6.0.3",
     "ts-node": "^10.9.2",
     "@types/node": "^22.2.0"

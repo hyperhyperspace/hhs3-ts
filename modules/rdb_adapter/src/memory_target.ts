@@ -21,10 +21,10 @@
 // Values are stored as their logical json.Literal (no engine coercion), so the
 // read accessors return exactly what was projected.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import type { B64Hash, KeyId } from "@hhs3/crypto";
+import type { ColumnType } from "@hhs3/rdb";
+import type { Version } from "@hhs3/mvt";
 
 import { compareSortTuples, evalWhere, normalizeOrder, projectColumns, rowOnSide } from "./query_eval.js";
 import { checkQuery, queryColumnType, type QueryShape } from "./query_check.js";

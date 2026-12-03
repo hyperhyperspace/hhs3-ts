@@ -2,9 +2,9 @@
 // then sees an ordinary Transport. connect() rejects once, whether signaling
 // or ICE used up the budget.
 
-import { random } from '@hyper-hyper-space/hhs3_crypto';
-import type { KeyId, OwnIdentity } from '@hyper-hyper-space/hhs3_crypto';
-import type { NetworkAddress, Transport, TransportProvider } from '@hyper-hyper-space/hhs3_mesh';
+import { random } from '@hhs3/crypto';
+import type { KeyId, OwnIdentity } from '@hhs3/crypto';
+import type { NetworkAddress, Transport, TransportProvider } from '@hhs3/mesh';
 import { parseRtcAddress, rtcAddressFor } from './address.js';
 import { RtcByteTransport } from './byte_transport.js';
 import { delegationToWire, signDelegation, signPossession, verifyDelegation } from './codec.js';

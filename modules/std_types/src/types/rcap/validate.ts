@@ -1,10 +1,10 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { KeyId } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import { KeyId } from "@hhs3/crypto";
 
 import {
     RContext, Version,
     validationFailure, validationOk, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
 
 import { verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId } from "../../authorship.js";
 import type { KeyLookup } from "../../authorship.js";

@@ -142,7 +142,7 @@ We solve these problems with a **single-table reactive query engine and DAG comp
 2. **Narrow, Sound In-Memory Relevance Filtering:**
    - An ignore is a **proof** that a commit cannot change the query result; anything short of a proof re-runs the query and lets snapshot comparison drop no-op wakes.
    - Every active single-table monitor remembers `cachedRowIds: Set<number>` (the `id`s in its last delivered snapshot), plus the sort tuple of its cursor (`cursorTuple`) and last cached row (`lastRowTuple`) when `.before(id)` / `.after(id)` / `.limit(n)` are used.
-   - **Busy path (`apply` upserts/deletes):** Remote traffic arrives as full post-images. They are tested with `evalWhere(whereAst, values)` (using `likeMatch` from `@hyper-hyper-space/hhs3_rdb` and SQL `NULL` semantics across all targets) combined with `cachedRowIds.has(localId)`, anchor-row tracking (`localId === anchorId`), and keyset bounds ordered by SQLite's UTF-8 binary / Unicode code-point order.
+   - **Busy path (`apply` upserts/deletes):** Remote traffic arrives as full post-images. They are tested with `evalWhere(whereAst, values)` (using `likeMatch` from `@hhs3/rdb` and SQL `NULL` semantics across all targets) combined with `cachedRowIds.has(localId)`, anchor-row tracking (`localId === anchorId`), and keyset bounds ordered by SQLite's UTF-8 binary / Unicode code-point order.
    - **Quiet path (every `local` commit, `settle` reverts, schema actions, IPC `reconnect`):** These mark every monitor on the named tables dirty (every monitor, for `reconnect`). Local writes are this database's own edits, not the busy stream, so a `local` event names tables only: no row images, no `toLogical` conversion on the hot path, and no partial predicate evaluation.
 3. **One Commit Listener per Target: Post-Commit Shim + Coalesced WAL Watcher + Drain Announces Its Batch:**
    - Targets opt in one by one (`MemoryTarget` $\to$ `SqliteTarget` $\to$ `IdbTarget`) via duck-typed interfaces in `rdb_adapter`: **`QueryableTarget`** and **`ReactiveChangeTarget`**. `ReactiveChangeTarget` replaces `ChangeSignalSource`: `RdbProjection` schedules its 50ms debounced `syncDatabase` when it sees `{ source: 'local' }`, so each target keeps one listener set.
@@ -163,7 +163,7 @@ We solve these problems with a **single-table reactive query engine and DAG comp
 
 ## 3. Change Capture & Cross-Process Pipeline
 
-### 3.1. Duck-Typed Interface 1: `ReactiveChangeTarget` (`@hyper-hyper-space/hhs3_rdb_adapter`)
+### 3.1. Duck-Typed Interface 1: `ReactiveChangeTarget` (`@hhs3/rdb_adapter`)
 
 ```ts
 // A row written by apply(), in TARGET VOCABULARY. Table/column names are target
@@ -258,7 +258,7 @@ export function isReactiveChangeTarget(t: object): t is ReactiveChangeTarget {
 When the UI or a background observer (e.g., an alerts/monitoring service) runs in a separate process (`rhost_client_node`) or a non-serving browser tab (`rhost_client_browser`):
 
 1. **`watchCommits` on the `rhost_client` Protocol:**
-   - Extend `ClientRequest` in `@hyper-hyper-space/hhs3_rhost_client/src/protocol.ts` with `{ id, method: 'watchCommits' }` (unwatched via `{ id, method: 'unwatch', watch }`).
+   - Extend `ClientRequest` in `@hhs3/rhost_client/src/protocol.ts` with `{ id, method: 'watchCommits' }` (unwatched via `{ id, method: 'unwatch', watch }`).
    - Update `ServerMessage` and `decodeServerMessage` in `protocol.ts` so `watchCommits` pushes (`TargetCommitEvent`) are typed alongside `HostStatus` pushes. The channel stays strictly read-only and carries nothing that signs.
    - In `modules/rhost/src/serve.ts`, when a client sends `watchCommits`, the Host registers a listener on its projection target's `ReactiveChangeTarget`—streaming `local`, `apply`, and `settle` `TargetCommitEvent`s over `run/rhost.sock` or `BroadcastChannel`—and then replies `{ id, result: null }` to confirm registration.
    - **Send-failure & backpressure termination (`serveClient` & `rhost_node/src/socket.ts`):** In `rhost_node/src/socket.ts`, `socket.write(line)` returns `false` when the kernel/stream buffer is full (and does not throw), or `socket.destroyed` is true. Update `Connection.send(line)` (and `serveClient`) so that if `socket.destroyed` is true, `socket.write(line)` returns `false`, or `send` throws, `serveClient` treats the watch as dead, removes it, and closes/destroys the connection. The client then detects the closed socket, reconnects, and catches up via the registration-ack `reconnect`.
@@ -322,19 +322,19 @@ A commit batch is evaluated as a unit: **if any change in the commit is dirty fo
 
 ### 5.1. Module Placement & Unified Semantics (`rdb_adapter` vs `rdb_projection`)
 
-Because multi-process clients (`rhost_client_node`, `rhost_client_browser`) run queries and monitors over a target without instantiating `RdbProjection`, the query builder, predicate parser, evaluator, and C1 monitor engine all live in **`@hyper-hyper-space/hhs3_rdb_adapter`** (which already depends on `@hyper-hyper-space/hhs3_rdb` for `likeMatch`, and has zero dependency on `rdb_lang`), and **`@hyper-hyper-space/hhs3_rdb_projection`** delegates `projection.selectFrom()` and `projection.monitor()` to the same engine:
+Because multi-process clients (`rhost_client_node`, `rhost_client_browser`) run queries and monitors over a target without instantiating `RdbProjection`, the query builder, predicate parser, evaluator, and C1 monitor engine all live in **`@hhs3/rdb_adapter`** (which already depends on `@hhs3/rdb` for `likeMatch`, and has zero dependency on `rdb_lang`), and **`@hhs3/rdb_projection`** delegates `projection.selectFrom()` and `projection.monitor()` to the same engine:
 - **`BoundWhereExpr` & `where_parser.ts`:** Parses `.where("channel_id = :id AND ...", params)` into `BoundWhereExpr` templates (supporting `=`, `!=`, `<`, `<=`, `>`, `>=`, `IS NULL`, `IS NOT NULL`, `IN`, `NOT IN`, `LIKE`, `AND`, `OR`, `NOT`, `+`, `-`, `*`, `length`).
 - **`evalWhere(expr: BoundWhereExpr | undefined, row: Record<string, json.Literal | null>, localId?: number): boolean`:**
   - Treats any missing key on `row` as `null` (an `apply` post-image may omit a `NULL` column), and resolves the table's `id` column from `localId` when not present on `row`.
   - Enforces **SQL `NULL` semantics**: any comparison with `null` other than `IS NULL` / `IS NOT NULL` produces `unknown`, which `WHERE` treats as `false`.
-  - Calls **`likeMatch` from `@hyper-hyper-space/hhs3_rdb`** (`modules/rdb/src/rschema/expr.ts`) for `LIKE`: case-sensitive, Unicode code-point semantics, `%` any run, `_` one code point, `\` escape.
+  - Calls **`likeMatch` from `@hhs3/rdb`** (`modules/rdb/src/rschema/expr.ts`) for `LIKE`: case-sensitive, Unicode code-point semantics, `%` any run, `_` one code point, `\` escape.
 - **The `SELECT` Order Comparator (`compareProjectedValues` / `compareSortTuples`):**
   - The far-edge and cursor-side ignore rules are sound **only when they use the exact order `executeQuery` returns** (not `orderRows` / `compareNumericStr` from `rdb`, which sorts nulls last and orders `bigint`/`decimal` numerically).
   - In projected storage (`sqliteType` in `sqlite_target.ts` and `idb_index_keys.ts`), `integer` and `float` are numbers, `boolean` is `0`/`1`, and `string`, `bigint`, `decimal`, `bytes`, and `json` are stored as `TEXT` (ordered lexically so native B-tree indexes serve `ORDER BY`).
   - **Text Order is SQLite's UTF-8 Binary (Unicode Code-Point) Order:** SQLite's default `BINARY` collation compares UTF-8 bytes, which follows Unicode **code-point** order (`codePointAt`), *not* JavaScript's `<` / `>` UTF-16 code-unit order (which disagrees on supplementary-plane characters above `U+FFFF`). `compareProjectedValues` compares strings by Unicode code points so `compareSortTuples`, `MemoryTarget`, `IdbTarget`, and SQLite's native index order agree on every string.
   - **`NULL` is smaller than every non-null value** (`ASC` puts `NULL` first; `DESC` puts `NULL` last).
 
-### 5.2. Duck-Typed Interface 2: `QueryableTarget` (`@hyper-hyper-space/hhs3_rdb_adapter`)
+### 5.2. Duck-Typed Interface 2: `QueryableTarget` (`@hhs3/rdb_adapter`)
 
 ```ts
 export type OrderDirection = 'asc' | 'desc';
@@ -375,7 +375,7 @@ export function isQueryableTarget(t: object): t is QueryableTarget {
 - **`MemoryTarget`:** Short-circuits `id = X` / `id IN (...)` via direct `Map.get(id)` lookups; otherwise scans `state.rows`, filters via `evalWhere`, applies the `cursor` tuple bound (`<` for `before`, `>` for `after` using `compareSortTuples`), sorts by `orderBy`, and slices `limit`.
 - **`SqliteTarget`:**
   - Resolves `cursor` (reading the anchor row by PK if needed, falling back to `cachedValues`), compiles `where` + the lexicographic keyset bound into a parameterized `SELECT ... FROM "table" WHERE ... ORDER BY ... LIMIT ...`, and converts stored values via `toLogical(...)`.
-  - **`LIKE` is `likeMatch`:** Do **not** set `PRAGMA case_sensitive_like` (which only flips ASCII case, lacks C-SQL's `\` escape semantics, and mutates global connection behavior for the app's own SQL). Instead, register a deterministic scalar function on the connection (e.g., `rdb_like_match(value, pattern)`) backed by `likeMatch` from `@hyper-hyper-space/hhs3_rdb`, and compile `LIKE` predicates in `executeQuery` to call it. Then `evalWhere` and the SQL `SELECT` call the exact same function.
+  - **`LIKE` is `likeMatch`:** Do **not** set `PRAGMA case_sensitive_like` (which only flips ASCII case, lacks C-SQL's `\` escape semantics, and mutates global connection behavior for the app's own SQL). Instead, register a deterministic scalar function on the connection (e.g., `rdb_like_match(value, pattern)`) backed by `likeMatch` from `@hhs3/rdb`, and compile `LIKE` predicates in `executeQuery` to call it. Then `evalWhere` and the SQL `SELECT` call the exact same function.
 - **`IdbTarget`:**
   - Direct PK lookups on `ROWS` (`[table, id]`) when `where` is `id = X` or `id IN (...)`.
   - **Index prefix + `id` cursor range:** Because `idb_index_keys.ts` stores every index entry as `[table, indexName, ...keyValues, id]`, an equality filter on the indexed columns combined with an order/cursor on `id` (e.g., `WHERE channel_id = 33 ORDER BY id DESC BEFORE 1000 LIMIT 50`) executes as a **single bounded range scan** inside the `[table, indexName, 33, ...]` prefix (using `indexEntryRange`), never scanning rows from other channels.
@@ -466,7 +466,7 @@ export interface QuerySubscription<T> {
   - Within a `ProjectedRow[]`, any row whose columns are shallow-equal to the previous snapshot's row with the same `id` reuses the previous `ProjectedRow` object reference.
   - Within a query-set `{ messages, profiles }`, if `messages` updates while `profiles` did not re-run (or its rows did not change), `snapshot.data.profiles` preserves the exact same `Array` reference.
 - **Framework Adapters:**
-  - **React (`@hyper-hyper-space/hhs3_react`):** `useQuery` computes the canonical value fingerprint of `queryOrQuerySet`, retains the `QuerySubscription` across renders as long as the fingerprint is unchanged (even when the caller passes freshly constructed `TableQuery` instances or parameter arrays each render), and binds `sub.subscribe` and `sub.getSnapshot` to `useSyncExternalStore`.
+  - **React (`@hhs3/react`):** `useQuery` computes the canonical value fingerprint of `queryOrQuerySet`, retains the `QuerySubscription` across renders as long as the fingerprint is unchanged (even when the caller passes freshly constructed `TableQuery` instances or parameter arrays each render), and binds `sub.subscribe` and `sub.getSnapshot` to `useSyncExternalStore`.
   - **Svelte (`svelte/store`):** A 5-line helper `{ subscribe(run) { run(sub.getSnapshot()); return sub.subscribe(() => run(sub.getSnapshot())); } }` adapts `QuerySubscription` to the Svelte store contract.
   - **Signals / Vanilla JS / Headless Node:** Subscribe via `sub.subscribe(() => { const s = sub.getSnapshot(); ... })` or `await sub.whenReady()`.
 
@@ -474,16 +474,16 @@ export interface QuerySubscription<T> {
 
 ## 7. Layered Implementation Plan
 
-### Layer 1: Target Capability Interfaces, `SELECT` Comparator, `evalWhere`, & `MemoryTarget` (`@hyper-hyper-space/hhs3_rdb_adapter`)
+### Layer 1: Target Capability Interfaces, `SELECT` Comparator, `evalWhere`, & `MemoryTarget` (`@hhs3/rdb_adapter`)
 - **Files:**
   - `modules/rdb_adapter/src/types.ts`: Define `TargetRowChange` (apply only), `TargetCommitEvent` (`local` with `tables`, `apply`, `settle` with `StoredOpEvent[]`, and `'reconnect'`), `ReactiveChangeTarget` (replacing `ChangeSignalSource`), `BoundWhereExpr`, `CursorBound` (`side: 'before' | 'after'`), `SingleTableQueryPlan`, `ProjectedRow`, `QueryableTarget`.
-  - `modules/rdb_adapter/src/query_eval.ts`: Implement `evalWhere` (missing keys as `null`, `id` from `localId`, SQL `NULL` semantics, `likeMatch` from `@hyper-hyper-space/hhs3_rdb`) and `compareSortTuples` (matching projected storage `SELECT` order: `NULL` smallest, UTF-8 binary / Unicode code-point comparison for `TEXT`-stored `string`/`bigint`/`decimal`/`bytes`, numeric for `integer`/`float`/`boolean`, default `id ASC`, `id` tiebreaker in last key's direction).
+  - `modules/rdb_adapter/src/query_eval.ts`: Implement `evalWhere` (missing keys as `null`, `id` from `localId`, SQL `NULL` semantics, `likeMatch` from `@hhs3/rdb`) and `compareSortTuples` (matching projected storage `SELECT` order: `NULL` smallest, UTF-8 binary / Unicode code-point comparison for `TEXT`-stored `string`/`bigint`/`decimal`/`bytes`, numeric for `integer`/`float`/`boolean`, default `id ASC`, `id` tiebreaker in last key's direction).
   - `modules/rdb_adapter/src/memory_target.ts`: Implement `ReactiveChangeTarget` (`local` from `record()` and the drain rule, `apply`, `settle` with `StoredOpEvent[]`, `notifyExternalCommit`) and `QueryableTarget` (`executeQuery` with `.before(id)` and `.after(id)` keyset seek).
 - **Tests (`modules/rdb_adapter/test`):**
   - Unit tests for `evalWhere` (`likeMatch`, `NULL` / missing-key edge cases) and `compareSortTuples` (including Unicode code-point vs. UTF-16 surrogate-pair ordering, lexical `TEXT` ordering for `bigint`/`decimal` strings, and `NULL`-smallest ordering).
   - Unit tests verifying `MemoryTarget` emits target-vocabulary `TargetCommitEvent`s and executes `SingleTableQueryPlan` with `before` and `after` bounds on both `id` and non-`id` sort orders.
 
-### Layer 2: Predicate Parser, Fluent Builder, C1 Monitor & Query-Set DAG (`@hyper-hyper-space/hhs3_rdb_adapter` & `@hyper-hyper-space/hhs3_rdb_projection`)
+### Layer 2: Predicate Parser, Fluent Builder, C1 Monitor & Query-Set DAG (`@hhs3/rdb_adapter` & `@hhs3/rdb_projection`)
 - **Files:**
   - `modules/rdb_adapter/src/where_parser.ts`: Parse predicate strings + parameter maps (`ParamValue | ColumnSetRef`) into `BoundWhereExpr` templates.
   - `modules/rdb_adapter/src/query_builder.ts`: `TableQuery`, `ColumnSetRef`, `.selectFrom()`, `.select()`, `.where()`, `.orderBy()`, `.before()`, `.after()`, `.limit()`, `.col()`, canonical value fingerprinting.
@@ -504,10 +504,10 @@ export interface QuerySubscription<T> {
   - `StoredOpEvent` filtering & log-id cursor advance: a rejected local insert reverts the row and delivers the failure event matched via `localId`; an off-screen concurrency void advances `lastSeenEventId` and does **not** attach later if that row subsequently enters the page; `{ source: 'reconnect' }` refreshes rows while leaving `lastSeenEventId` intact.
   - Error handling: a failed initial query sets `loading: false` and `error`, resolving `whenReady()`.
 
-### Layer 3: `SqliteTarget` Implementation, Commit Shim, Coalesced WAL Wake & Drain Rule (`@hyper-hyper-space/hhs3_rdb_adapter_sqlite`)
+### Layer 3: `SqliteTarget` Implementation, Commit Shim, Coalesced WAL Wake & Drain Rule (`@hhs3/rdb_adapter_sqlite`)
 - **Files:**
   - `modules/rdb_adapter_sqlite/src/sqlite_target.ts`:
-    - Implement `QueryableTarget.executeQuery` (compiling `SingleTableQueryPlan` + `before`/`after` lexicographic tuple seek to parameterized SQLite `SELECT`, registering `likeMatch` from `@hyper-hyper-space/hhs3_rdb` as a custom SQLite function instead of touching `PRAGMA case_sensitive_like`, and mapping rows via `toLogical`).
+    - Implement `QueryableTarget.executeQuery` (compiling `SingleTableQueryPlan` + `before`/`after` lexicographic tuple seek to parameterized SQLite `SELECT`, registering `likeMatch` from `@hhs3/rdb` as a custom SQLite function instead of touching `PRAGMA case_sensitive_like`, and mapping rows via `toLogical`).
     - Implement `ReactiveChangeTarget`:
       - Update `fireIfOutboxGrew()` to read the ids and tables in `rdb_outbox`, emit `{ source: 'local', tables }` for ids not in `this.emittedOutboxIds: Set<number>`, and replace `this.emittedOutboxIds` with the set of ids currently present in `rdb_outbox`.
       - Add `noteLocalCommit()` and a transaction-depth-aware `Database` commit shim that calls `fireIfOutboxGrew()` once after the outermost commit (staying quiet on rollback and during `apply()`).
@@ -518,7 +518,7 @@ export interface QuerySubscription<T> {
   - Run the full Layer 2 reactive query & DAG test suite against `SqliteTarget` (both file-backed WAL and `:memory:`).
   - Verify that a shimmed SQLite write fires `{ source: 'local' }` synchronously on outermost commit, that a rolled-back `db.transaction()` stays quiet and its burned `AUTOINCREMENT` id never stalls subsequent outbox reads, that an out-of-order outbox id (`11` visible before `10`) emits `11` and later emits `10` via `emittedOutboxIds`, that a row committed after the last watcher check but before `drainChanges()` is announced by the drain rule before `commitIngest()` deletes it, that a multi-frame `apply()` WAL burst coalesces to one empty outbox read with zero `local` events, and that `evalWhere` and `compareSortTuples` agree with SQLite `SELECT` on `NULL`, `likeMatch`, supplementary-plane Unicode strings, and `TEXT`-stored `bigint`/`decimal` ordering.
 
-### Layer 4: `IdbTarget` Implementation & Payload Poke (`@hyper-hyper-space/hhs3_rdb_adapter_idb`)
+### Layer 4: `IdbTarget` Implementation & Payload Poke (`@hhs3/rdb_adapter_idb`)
 - **Files:**
   - `modules/rdb_adapter_idb/src/idb_target.ts` & `idb_facade.ts`:
     - Implement `QueryableTarget.executeQuery`: PK lookup on `ROWS`, composite index prefix + `id` range scan on `INDEX_ENTRIES` (`[table, indexName, ...key, id]` via `idb_index_keys.ts`), PK range scan on `ROWS`, and `ROWS` table scan fallback.
@@ -527,7 +527,7 @@ export interface QuerySubscription<T> {
   - Run the full Layer 2 reactive query & DAG test suite against `IdbTarget`.
   - Verify that a same-tab `IdbFacade` write paints before `syncDatabase` even if `sync()` runs immediately, that a second tab receives `local`, `apply`, and `settle` commit events over `BroadcastChannel` without duplicating rows, and that an indexed equality + `id` cursor seek scans only the matching index prefix.
 
-### Layer 5: Multi-Process Commit Streaming (`@hyper-hyper-space/hhs3_rhost`, `@hyper-hyper-space/hhs3_rhost_node`, & `@hyper-hyper-space/hhs3_rhost_client*`)
+### Layer 5: Multi-Process Commit Streaming (`@hhs3/rhost`, `@hhs3/rhost_node`, & `@hhs3/rhost_client*`)
 - **Files:**
   - `modules/rhost_client/src/types.ts` & `protocol.ts`: Add `watchCommits` request, update `ServerMessage` push typing / `decodeServerMessage` so `watchCommits` pushes are typed separately from `HostStatus` pushes, and add `commits.watch(listener)` on `RhostClient`.
   - `modules/rhost_node/src/socket.ts` & `modules/rhost/src/serve.ts`:
@@ -540,7 +540,7 @@ export interface QuerySubscription<T> {
     - When the 50ms `syncDatabase` finishes, both Process B and Process C receive `apply` / `settle` over `watchCommits`.
     - A `false` return from `socket.write` or a dropped socket closes the watch, triggers `{ source: 'reconnect' }` on registration ack, refreshes active client monitors, and leaves `lastSeenEventId` intact.
 
-### Layer 6: React Bindings Package (`@hyper-hyper-space/hhs3_react`)
+### Layer 6: React Bindings Package (`@hhs3/react`)
 - **Files:**
   - `modules/react/package.json`, `tsconfig.json`
   - `modules/react/src/context.ts`: `ProjectionProvider` (accepting any `QuerySource`—an in-process `RdbProjection` or a client-side target) and `useProjection()`.

@@ -4,4 +4,4 @@ export {
     type DeltaPayload,
     type GroupDeltaPayload,
     type SchemaDeltaPayload,
-} from "@hyper-hyper-space/hhs3_rdb_repl";
+} from "@hhs3/rdb_repl";

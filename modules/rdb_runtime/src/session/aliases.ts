@@ -1,4 +1,4 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash } from "@hhs3/crypto";
 
 import type { KeyVault } from "../keys/key_vault.js";
 import type { RdbWorkspace } from "../workspace/workspace.js";

@@ -1,4 +1,4 @@
-import type { LangDiagnostic } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { LangDiagnostic } from "@hhs3/rdb_lang";
 
 // `firstLine` is the line of `file` the diagnosed text starts on; spans are
 // relative to that text.

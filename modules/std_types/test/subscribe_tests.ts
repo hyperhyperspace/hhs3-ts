@@ -1,6 +1,6 @@
-import { RContext, RootScopedDag, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { RContext, RootScopedDag, Version } from "@hhs3/mvt";
 import { RSet, rSetFactory } from "../src/types/rset/rset.js";
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
 import { createMockRContext } from "./mock_rcontext.js";
 
 function createTestCtx(): RContext {

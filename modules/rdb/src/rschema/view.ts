@@ -3,8 +3,8 @@
 // All DAG access happens when the view is built (RSchemaImpl resolves and
 // caches the state per version); the view itself is a pure reader.
 
-import { B64Hash, KeyId } from "@hyper-hyper-space/hhs3_crypto";
-import { Version } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash, KeyId } from "@hhs3/crypto";
+import { Version } from "@hhs3/mvt";
 
 import type { RSchema, RSchemaView } from "./interfaces.js";
 import type { SchemaCreator, SchemaParamDecl } from "./payload.js";

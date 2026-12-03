@@ -15,7 +15,7 @@
 // Nothing here touches the DAG, identities, or voiding: it is value math over
 // a row's resolved column values.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
 import type { ColumnType, CmpOp, Operand, RuleOperand } from "./payload.js";
 import { compareNumericStr, isCanonicalBigint, parseDecimal, bigintArith, decimalArith } from "./canonical.js";

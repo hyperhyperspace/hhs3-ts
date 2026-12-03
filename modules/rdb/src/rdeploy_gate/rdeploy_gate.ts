@@ -18,17 +18,17 @@
 // synced, local appends are the only time its validation can run, so admit()
 // validates every entry regardless of selfValidate.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, HASH_SHA256 } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
 
 import {
     Payload, RObjectFactory, RContext, LoadObjectOptions,
     Version, version, ForeignDep, Delta, DeltaAccumulator, View, RObject,
     formatValidationFailure, validationFailure, validationOk, ValidationRejectedError, ValidationResult,
     validateCreatePayloadType,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
 
 import type { RDeployGate as RDeployGateContract } from "./interfaces.js";
 import {

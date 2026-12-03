@@ -1,15 +1,15 @@
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
 import {
     IDENTITIES_TABLE, identityRow, RSchemaImpl, rSchemaFactory, RTableGroupImpl, rTableGroupFactory, TableDef,
     usersSchemaTables,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
-import { createMockRContext } from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+import { createMockRContext } from "@hhs3/rdb_adapter_test_gen";
 import { changesToEntries, type IngestPlan, type MappingLookup } from "../../src/ingest.js";
 
 import { generateCapturedBatch } from "./ingest_generate.js";
-import { resolveFuzzSweepOptions, type ResolvedFuzzSweepOptions } from "@hyper-hyper-space/hhs3_rdb_adapter_test_gen";
+import { resolveFuzzSweepOptions, type ResolvedFuzzSweepOptions } from "@hhs3/rdb_adapter_test_gen";
 
 const crypto = createBasicCrypto();
 const hashSuite = crypto.hash(HASH_SHA256);

@@ -1,5 +1,5 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { MultiMap, PriorityQueue } from "@hyper-hyper-space/hhs3_util";
+import { B64Hash } from "@hhs3/crypto";
+import { MultiMap, PriorityQueue } from "@hhs3/util";
 import { checkFilter, EntryMetaFilter, EntryPredicate, ForkPosition, Position } from "../../dag_defs.js";
 import { DagIndex } from "../../idx/dag_idx.js";
 import { position } from "../../dag.js";

@@ -1,5 +1,5 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { assertEquals, assertFalse, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { json } from "@hhs3/json";
+import { assertEquals, assertFalse, assertTrue } from "@hhs3/util/dist/test.js";
 
 import {
     buildVersion, initProject, logReleases, newVersion, releaseVersion, RpackError, setBase, statusOf, type RpackContext,

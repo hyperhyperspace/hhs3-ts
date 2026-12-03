@@ -2,7 +2,7 @@
 // Incoming frames are normalized to plain Uint8Array (browsers deliver
 // ArrayBuffer when binaryType is 'arraybuffer').
 
-import type { Transport, NetworkAddress } from '@hyper-hyper-space/hhs3_mesh';
+import type { Transport, NetworkAddress } from '@hhs3/mesh';
 
 export class BrowserWsTransport implements Transport {
 

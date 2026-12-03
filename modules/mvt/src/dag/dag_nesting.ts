@@ -1,7 +1,7 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { checkFilter, Dag, DagGrowth, DagGrowthListener, Entry, EntryMetaFilter, EntryPredicate, ForkPosition, joinFilters, MetaProps, position, Position } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { Literal } from "@hyper-hyper-space/hhs3_json/dist/literal.js";
+import { B64Hash } from "@hhs3/crypto";
+import { checkFilter, Dag, DagGrowth, DagGrowthListener, Entry, EntryMetaFilter, EntryPredicate, ForkPosition, joinFilters, MetaProps, position, Position } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import { Literal } from "@hhs3/json/dist/literal.js";
 
 import { formatValidationFailure, ValidationRejectedError, ValidationResult } from "../validation.js";
 

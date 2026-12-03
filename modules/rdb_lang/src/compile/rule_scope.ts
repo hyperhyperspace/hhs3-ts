@@ -1,5 +1,5 @@
-import type { RSchemaView } from "@hyper-hyper-space/hhs3_rdb";
-import type { TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import type { RSchemaView } from "@hhs3/rdb";
+import type { TableDef } from "@hhs3/rdb";
 
 import type { MigrationRuleExpr, TableDecl } from "../syntax/ast.js";
 

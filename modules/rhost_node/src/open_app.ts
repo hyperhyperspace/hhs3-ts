@@ -1,8 +1,8 @@
 import { promises as fs } from "node:fs";
 import { join, resolve } from "node:path";
 
-import type { IssueReporter } from "@hyper-hyper-space/hhs3_mesh";
-import { Rhost, parseAppConfig, type AppConfig } from "@hyper-hyper-space/hhs3_rhost";
+import type { IssueReporter } from "@hhs3/mesh";
+import { Rhost, parseAppConfig, type AppConfig } from "@hhs3/rhost";
 
 import { nodePlatform, type NodePlatformOptions } from "./platform.js";
 

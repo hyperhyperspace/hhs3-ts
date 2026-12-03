@@ -3,19 +3,19 @@
 // and rdb's row, on every target the factory gives. Tables are projected under
 // their schema names, as the ingestion suites project them.
 
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 import {
     createBasicCrypto, createIdentity, HASH_BLAKE3, keyIdFromPublicKey, sha256, SIGNING_ED25519, SIGNING_ED25519_ML_DSA_65, SIGNING_ML_DSA_65,
     type OwnIdentity, type PublicKey,
-} from "@hyper-hyper-space/hhs3_crypto";
-import { deriveRowId, type Row, type RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
-import { serializePublicKeyToBase64, type Version } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/crypto";
+import { deriveRowId, type Row, type RTableGroup } from "@hhs3/rdb";
+import { serializePublicKeyToBase64, type Version } from "@hhs3/mvt";
 import {
     DEFAULT_KEY_DOMAIN, ingestChanges, isWritableTarget, keyValue, projectGroup, QueryEngine, QueryRefusedError, WriteRefusedError,
     type AdapterConfig, type AuthorSetting, type BidirectionalTarget, type CapturedChange, type KeyIndex, type ParamValue,
     type OpEvent, type OpEventQuery, type ProjectedRow, type QueryableTarget, type ReactiveChangeTarget, type RowIdentityIndex, type RowValues, type RowWriter,
     type TargetCommitEvent, type WritableTarget,
-} from "@hyper-hyper-space/hhs3_rdb_adapter";
+} from "@hhs3/rdb_adapter";
 
 import { createAnonymousGroup, createFkGroup, createGatedGroup, createTypedGroup, makeIdentity, type GroupFixture } from "./group_fixture.js";
 import type { IngestionFactory, IngestionHarness } from "./ingestion_suite.js";

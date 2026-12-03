@@ -2,9 +2,9 @@
 // rhost/<app>/<host>/<mount path>. A picked folder is a different
 // HandleDirectory constructor; the platform does not ask for one.
 
-import { HandleDirectory } from "@hyper-hyper-space/hhs3_rdb_files_web";
-import { browserFilePath } from "@hyper-hyper-space/hhs3_rhost_client";
-import type { FilesMountConfig } from "@hyper-hyper-space/hhs3_rhost";
+import { HandleDirectory } from "@hhs3/rdb_files_web";
+import { browserFilePath } from "@hhs3/rhost_client";
+import type { FilesMountConfig } from "@hhs3/rhost";
 
 export function opfsDirectory(app: string, host: string, mount: FilesMountConfig): Promise<HandleDirectory> {
     return HandleDirectory.opfs(browserFilePath(app, host, mount.path));

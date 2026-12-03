@@ -1,12 +1,12 @@
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
 import type {
     AstStatement,
     BoundStatement,
     LangBindContext,
     LangDiagnostic,
     LangExecutionResult,
-} from "@hyper-hyper-space/hhs3_rdb_lang";
-import { bind, execute } from "@hyper-hyper-space/hhs3_rdb_lang";
+} from "@hhs3/rdb_lang";
+import { bind, execute } from "@hhs3/rdb_lang";
 
 import type { RdbSession } from "./session.js";
 import {

@@ -8,7 +8,7 @@ WebSocket transport for the **`mesh`** module. Implements the `Transport` and `T
 ## Usage
 
 ```typescript
-import { WsTransportProvider } from '@hyper-hyper-space/hhs3_mesh_ws';
+import { WsTransportProvider } from '@hhs3/mesh_ws';
 
 const ws = new WsTransportProvider();
 const wss = new WsTransportProvider('wss');

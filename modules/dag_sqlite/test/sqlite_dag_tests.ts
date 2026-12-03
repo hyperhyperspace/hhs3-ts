@@ -1,12 +1,12 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { dag } from "@hyper-hyper-space/hhs3_dag";
-import { sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { dag } from "@hhs3/dag";
+import { sha256 } from "@hhs3/crypto";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 import Database from "better-sqlite3";
 
-import { createBackendTestSuite, createParitySuite, createGrowthEventSuite } from "@hyper-hyper-space/hhs3_dag_test";
+import { createBackendTestSuite, createParitySuite, createGrowthEventSuite } from "@hhs3/dag_test";
 import { SqliteDagDb } from "../src/sqlite_dag_db.js";
 
 function tmpDbPath(label: string): string {

@@ -1,8 +1,8 @@
 import {
     rBlobStoreFactory, rCatalogFactory, rDbFactory, rDeployGateFactory, rFileMapFactory, rSchemaFactory, rTableGroupFactory,
-} from "@hyper-hyper-space/hhs3_rdb";
-import type { Replica } from "@hyper-hyper-space/hhs3_replica";
-import { rSetFactory } from "@hyper-hyper-space/hhs3_std_types";
+} from "@hhs3/rdb";
+import type { Replica } from "@hhs3/replica";
+import { rSetFactory } from "@hhs3/std_types";
 
 export function registerRdbTypes(replica: Replica): void {
     replica.registerType('hhs/rdb_v1', rDbFactory);

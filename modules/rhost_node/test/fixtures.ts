@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 
-import { createBasicCrypto, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import type { RCatalogImpl } from "@hyper-hyper-space/hhs3_rdb";
-import { MemoryKeyVault, RdbRuntime } from "@hyper-hyper-space/hhs3_rdb_runtime";
-import type { HostSetup } from "@hyper-hyper-space/hhs3_rhost";
-import { exportRelease, releaseFileName, serializeReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import type { RCatalogImpl } from "@hhs3/rdb";
+import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import type { HostSetup } from "@hhs3/rhost";
+import { exportRelease, releaseFileName, serializeReleaseFile } from "@hhs3/rpack";
 
 import { createNodeSyncMeshFactory, initApp, KeyStore } from "../src/index.js";
 

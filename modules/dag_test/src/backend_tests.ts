@@ -1,7 +1,7 @@
-import { dag, Dag, position, Position } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { set } from "@hyper-hyper-space/hhs3_util";
-import { assertTrue, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { dag, Dag, position, Position } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import { set } from "@hhs3/util";
+import { assertTrue, assertEquals } from "@hhs3/util/dist/test.js";
 
 import { createD1, createD3 } from "./dag_create.js";
 

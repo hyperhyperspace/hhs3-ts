@@ -14,12 +14,12 @@
 // Files are written pretty-printed with sorted keys, so the same release
 // always serializes to the same bytes; parsing accepts any JSON layout.
 
-import { B64Hash, base64, sha256, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { B64Hash, base64, sha256, stringToUint8Array } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
 import {
     migrationRuleFormat, schemaParamDeclFormat, tableDefFormat,
     type MigrationRule, type SchemaParamDecl, type TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { isPatchVersion, PATCH_VERSION_RESERVED } from "./model.js";
 

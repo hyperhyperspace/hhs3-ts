@@ -24,14 +24,14 @@
 // variant has a pinned configuration where it decides a wrong answer, so a
 // change to the fixture that loses the counterexample fails a test.
 
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { set } from "@hyper-hyper-space/hhs3_util";
-import { createBasicCrypto, HASH_SHA256, keyIdFromPublicKey, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import type { B64Hash, OwnIdentity, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { EntryMetaFilter, EntryPredicate, Position } from "@hyper-hyper-space/hhs3_dag";
-import { version, refVersionAtOrAbove, truthOf, allTruth, anyTruth, everyTruth, someTruth, FALSE, undecidedOn } from "@hyper-hyper-space/hhs3_mvt";
-import type { PendingRefAdvance, Truth, Verdict, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { assertTrue } from "@hhs3/util/dist/test.js";
+import { set } from "@hhs3/util";
+import { createBasicCrypto, HASH_SHA256, keyIdFromPublicKey, SIGNING_ED25519 } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import type { EntryMetaFilter, EntryPredicate, Position } from "@hhs3/dag";
+import { version, refVersionAtOrAbove, truthOf, allTruth, anyTruth, everyTruth, someTruth, FALSE, undecidedOn } from "@hhs3/mvt";
+import type { PendingRefAdvance, Truth, Verdict, Version } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";

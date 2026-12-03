@@ -1,12 +1,12 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
 import { Replica, MemDagBackend } from "../src/index.js";
-import { TypeRegistryMap, RootScopedDag } from "@hyper-hyper-space/hhs3_mvt";
-import { RSet, rSetFactory, RCap, rCapFactory } from "@hyper-hyper-space/hhs3_std_types";
-import { SqliteDagDb } from "@hyper-hyper-space/hhs3_dag_sqlite";
+import { TypeRegistryMap, RootScopedDag } from "@hhs3/mvt";
+import { RSet, rSetFactory, RCap, rCapFactory } from "@hhs3/std_types";
+import { SqliteDagDb } from "@hhs3/dag_sqlite";
 
 const crypto = createBasicCrypto();
 const hashSuite = crypto.hash(HASH_SHA256);

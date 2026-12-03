@@ -2,9 +2,9 @@
 // schema releases into a catalog repository's imports/ folder, and resolving
 // catalog releases for rhost.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { compareSemver, isValidSchemaName } from "@hyper-hyper-space/hhs3_rdb";
-import { parseScript, renderIdent, renderLiteral } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { B64Hash } from "@hhs3/crypto";
+import { compareSemver, isValidSchemaName } from "@hhs3/rdb";
+import { parseScript, renderIdent, renderLiteral } from "@hhs3/rdb_lang";
 
 import {
     isSchemaReleaseFile, parseAnyReleaseFile, parseSchemaReleaseFile, releaseFileName, releaseName, releaseTag, serializeReleaseFile,

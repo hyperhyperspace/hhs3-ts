@@ -25,14 +25,14 @@
 // observes still due, then one settle transaction, and the ingest result from
 // the records.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import { json } from "@hhs3/json";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
 import {
     canonicalVersion, formatValidationFailure, refVersionAtOrAbove, ValidationRejectedError,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { CausalDag, ValidationFailure, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { deriveRowId, observeOrder } from "@hyper-hyper-space/hhs3_rdb";
-import type { BundleWrite, PreparedEntry, RowEnvelopePayload, RowOpPayload, RSchemaView, RTableGroup, RTableGroupDelta } from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/mvt";
+import type { CausalDag, ValidationFailure, Version } from "@hhs3/mvt";
+import { deriveRowId, observeOrder } from "@hhs3/rdb";
+import type { BundleWrite, PreparedEntry, RowEnvelopePayload, RowOpPayload, RSchemaView, RTableGroup, RTableGroupDelta } from "@hhs3/rdb";
 
 import {
     AdapterConfig, BidirectionalTarget, CapturedChange, ChainSchemaChangeError, DEFAULT_KEY_DOMAIN, IngestRejection, IngestResult,

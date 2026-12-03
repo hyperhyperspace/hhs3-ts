@@ -36,9 +36,9 @@
 //   - Tracker + caps: any PeerDiscovery + createUsersPeerAuthorizer (connect-time)
 //   - RDb directory: UsersPeerDirectory.discover reads endpoints + cap filter
 
-import { B64Hash, KeyId, OwnIdentity, random, base64 } from "@hyper-hyper-space/hhs3_crypto";
-import { serializePublicKeyToBase64 } from "@hyper-hyper-space/hhs3_mvt";
-import type { RContext, Version } from "@hyper-hyper-space/hhs3_mvt";
+import { B64Hash, KeyId, OwnIdentity, random, base64 } from "@hhs3/crypto";
+import { serializePublicKeyToBase64 } from "@hhs3/mvt";
+import type { RContext, Version } from "@hhs3/mvt";
 
 import type { TableDef } from "../rschema/payload.js";
 import { RSchemaImpl } from "../rschema/rschema.js";

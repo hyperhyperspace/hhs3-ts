@@ -1,6 +1,6 @@
-import { applyMigrationRules, type MigrationRule, type TableDef } from "@hyper-hyper-space/hhs3_rdb";
-import { parseScript, type SourceKeyLabels } from "@hyper-hyper-space/hhs3_rdb_lang";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { applyMigrationRules, type MigrationRule, type TableDef } from "@hhs3/rdb";
+import { parseScript, type SourceKeyLabels } from "@hhs3/rdb_lang";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import type { ReleaseDraft } from "../src/draft.js";
 import { formatDraft, formatDraftSql, statusSummary } from "../src/format_draft.js";

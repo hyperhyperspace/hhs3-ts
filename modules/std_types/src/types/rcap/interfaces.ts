@@ -1,7 +1,7 @@
-import { B64Hash, KeyId, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
+import { B64Hash, KeyId, PublicKey } from "@hhs3/crypto";
+import type { OwnIdentity, HashSuite } from "@hhs3/crypto";
 
-import { Payload, RObject, SyncableObject, Version, View, ForeignDep, ValidationResult } from "@hyper-hyper-space/hhs3_mvt";
+import { Payload, RObject, SyncableObject, Version, View, ForeignDep, ValidationResult } from "@hhs3/mvt";
 
 import type { CapDefinition } from "./payload.js";
 

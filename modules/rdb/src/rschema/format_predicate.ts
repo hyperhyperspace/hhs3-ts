@@ -1,4 +1,4 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
 import type { Predicate, RuleOperand, Where, WhereGroup, WhereLeaf, WhereValue } from "./payload.js";
 import { parseParamTerm, parseRowFieldTerm, whereGroup } from "./payload.js";

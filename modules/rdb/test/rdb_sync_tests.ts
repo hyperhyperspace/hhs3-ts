@@ -1,7 +1,7 @@
-import { assertTrue, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import type { RContext, RObject } from "@hyper-hyper-space/hhs3_mvt";
+import { assertTrue, assertEquals } from "@hhs3/util/dist/test.js";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import type { RContext, RObject } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import {

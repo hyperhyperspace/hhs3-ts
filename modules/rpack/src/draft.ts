@@ -2,14 +2,14 @@
 // upgrade-manual.sql, to target-catalog.sql. Pure and keyless: the draft is
 // what `rpack build` writes and what `rpack release` signs.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Entry } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { version as versionOf } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Entry } from "@hhs3/dag";
+import { json } from "@hhs3/json";
+import { version as versionOf } from "@hhs3/mvt";
 import {
     applyMigrationRules, compareSemver, isValidSemver, parseSemver, resolveSchemaState, slotsTouchedByRule,
     type CatalogParamDecl, type ColumnType, type MigrationRule, type SchemaParamDecl, type TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import { diffCatalog, type CatalogChange, type Pin } from "./catalog_diff.js";
 import { canonicalEntryOrder, type SchemaReleaseStep } from "./format.js";

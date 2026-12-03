@@ -1,17 +1,17 @@
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, HASH_SHA256, KeyId, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, MetaProps, position } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, HASH_SHA256, KeyId, PublicKey } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { dag, MetaProps, position } from "@hhs3/dag";
 
 import {
     Payload, RObject, RObjectFactory, RContext, LoadObjectOptions, Version, View, ForeignDep,
     formatValidationFailure, ValidationRejectedError, ValidationResult, canonicalVersion,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
 
-import type { Mesh, Swarm } from "@hyper-hyper-space/hhs3_mesh";
-import { createSyncSession } from "@hyper-hyper-space/hhs3_sync";
-import type { SyncSession, SyncTarget } from "@hyper-hyper-space/hhs3_sync";
+import type { Mesh, Swarm } from "@hhs3/mesh";
+import { createSyncSession } from "@hhs3/sync";
+import type { SyncSession, SyncTarget } from "@hhs3/sync";
 
 import { deserializePublicKeyFromBase64, signPayload as signPayloadHelper } from "../../authorship.js";
 

@@ -7,12 +7,12 @@
 // effective values, with the defaults RSchemaView applies, so two spellings of
 // the same schema are equal.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 import {
     DEFAULT_CONCURRENT_DELETES, defaultRestrictionRule, parseSemver,
     type CatalogFilesDef, type CatalogGroupDef, type CatalogParamDecl, type ColumnDef, type FKs, type Predicate, type SchemaCreator, type SchemaParamDecl, type TableDef,
-} from "@hyper-hyper-space/hhs3_rdb";
-import type { SourceFiles, SourceGroup } from "@hyper-hyper-space/hhs3_rdb_lang";
+} from "@hhs3/rdb";
+import type { SourceFiles, SourceGroup } from "@hhs3/rdb_lang";
 
 import type { SchemaReleaseStep } from "./format.js";
 

@@ -7,10 +7,10 @@
 // up by KeyId during verification. This keeps authored payloads small,
 // which matters especially for post-quantum signing suites.
 
-import type { KeyId, PublicKey, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { base64, getSigningSuite, serializePublicKey, deserializePublicKey, keyIdFromPublicKey, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import type { HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import type { KeyId, PublicKey, OwnIdentity } from "@hhs3/crypto";
+import { base64, getSigningSuite, serializePublicKey, deserializePublicKey, keyIdFromPublicKey, stringToUint8Array } from "@hhs3/crypto";
+import type { HashSuite } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
 
 import type { Version } from "./mvt.js";
 import type { ValidationResult } from "./validation.js";

@@ -1,9 +1,9 @@
-import type { RObject } from "@hyper-hyper-space/hhs3_mvt";
+import type { RObject } from "@hhs3/mvt";
 import {
     CatalogUpdateResult, ColumnConstraints, ColumnDef, CreateRCatalogPayload, CreateRDbPayload, CreateRSchemaPayload, FKs,
     RCatalogImpl, RDbImpl, RSchemaImpl, Restriction, SchemaParamDecl, TableDef,
     deployCatalogRelease, normalizeBigint, normalizeDecimal,
-} from "@hyper-hyper-space/hhs3_rdb";
+} from "@hhs3/rdb";
 
 import type { ColumnDecl, ColumnTypeName, SchemaParamDeclExpr, TableDecl, ValueExpr } from "../syntax/ast.js";
 import { canonicalEncodeValue } from "../bind/values.js";

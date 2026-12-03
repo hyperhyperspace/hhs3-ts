@@ -1,4 +1,4 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { compileTable } from "../src/compile/create.js";
 import { lowerRestrictionPredicate, lowerRowFilter } from "../src/compile/query.js";
@@ -6,8 +6,8 @@ import { columnSetFromTableDecl, columnsOfFromTableDecls } from "../src/compile/
 import { parseStatement } from "../src/syntax/parser.js";
 import { createTestBindContext } from "./mock_bind_context.js";
 import type { CatalogGroupExpr } from "../src/syntax/ast.js";
-import { formatPredicate } from "@hyper-hyper-space/hhs3_rdb";
-import type { Where, WhereLeaf } from "@hyper-hyper-space/hhs3_rdb";
+import { formatPredicate } from "@hhs3/rdb";
+import type { Where, WhereLeaf } from "@hhs3/rdb";
 
 // The single group of `CREATE CATALOG c VERSION '1.0.0' AS (<body>)`.
 function catalogGroup(body: string): CatalogGroupExpr {

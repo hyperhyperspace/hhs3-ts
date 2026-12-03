@@ -1,5 +1,5 @@
-import { assertTrue, assertFalse } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { assertTrue, assertFalse } from "@hhs3/util/dist/test.js";
+import { json } from "@hhs3/json";
 
 import {
     ColumnDef, TableDef, tableDefFormat,

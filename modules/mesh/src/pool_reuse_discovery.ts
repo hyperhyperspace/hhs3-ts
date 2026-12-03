@@ -6,7 +6,7 @@
 // opening new ones. Applications concerned about topic cross-correlation
 // privacy should omit it.
 
-import type { KeyId } from '@hyper-hyper-space/hhs3_crypto';
+import type { KeyId } from '@hhs3/crypto';
 import type { PeerInfo, PeerDiscovery, TopicId } from './discovery.js';
 import type { NetworkAddress } from './transport.js';
 import { ConnectionPool, connectionKey } from './connection_pool.js';

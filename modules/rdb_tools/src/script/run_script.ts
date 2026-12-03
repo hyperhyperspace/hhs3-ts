@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { stdin as input } from "node:process";
 import { text } from "node:stream/consumers";
 
-import { scanStatement } from "@hyper-hyper-space/hhs3_rdb_lang";
+import { scanStatement } from "@hhs3/rdb_lang";
 
 import { closePromptTty, createPromptInterface } from "../repl/prompt_tty.js";
 import { WorkspaceSession } from "../session/session.js";

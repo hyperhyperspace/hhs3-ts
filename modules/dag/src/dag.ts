@@ -1,10 +1,10 @@
-import { B64Hash, HashSuite, stringToUint8Array } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { B64Hash, HashSuite, stringToUint8Array } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
 import { Entry, EntryMetaFilter, EntryPredicate, ForkPosition, Header, MetaProps, Position } from "./dag_defs.js";
 import { DagIndex } from "./idx/dag_idx.js";
 import { DagGrowthListener, DagStore } from "./store/dag_store.js";
 
-export { HashSuite } from "@hyper-hyper-space/hhs3_crypto";
+export { HashSuite } from "@hhs3/crypto";
 export * from "./dag_defs.js";
 export * from "./dag_meet.js";
 export type { DagGrowth, DagGrowthListener } from "./store/dag_store.js";

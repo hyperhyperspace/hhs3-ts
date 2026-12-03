@@ -32,7 +32,7 @@ A periodic heartbeat re-announces all active topics in a single ANNOUNCE message
 ## Usage
 
 ```typescript
-import { TrackerClient } from '@hyper-hyper-space/hhs3_mesh_tracker_client';
+import { TrackerClient } from '@hhs3/mesh_tracker_client';
 
 const client = new TrackerClient({
     trackerAddress: 'ws://tracker.example.com:4433',

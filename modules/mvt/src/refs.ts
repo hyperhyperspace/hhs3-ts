@@ -7,10 +7,10 @@
 // generic helpers; types still own authorization checks, barrier semantics, and
 // view-time reference resolution.
 
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { EntryPredicate, MetaProps, Position } from "@hyper-hyper-space/hhs3_dag";
-import { position } from "@hyper-hyper-space/hhs3_dag";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import type { B64Hash } from "@hhs3/crypto";
+import type { EntryPredicate, MetaProps, Position } from "@hhs3/dag";
+import { position } from "@hhs3/dag";
+import { json } from "@hhs3/json";
 
 import type { ScopedDag, CausalDag } from "./dag/dag_nesting.js";
 import { version } from "./mvt.js";

@@ -20,7 +20,7 @@
 // Everything is added before anything refers to it, and after phase 3 nothing
 // that stays refers to what phases 4 and 5 remove.
 
-import { collectExistsAtoms, splitTableRef, type MigrationRule, type SchemaParamDecl, type TableDef } from "@hyper-hyper-space/hhs3_rdb";
+import { collectExistsAtoms, splitTableRef, type MigrationRule, type SchemaParamDecl, type TableDef } from "@hhs3/rdb";
 
 import {
     effectiveConcurrentDeletes, effectiveFks, sameColumn, sameConcurrentDeletes, sameFks, sameIdProvider, sameParamDecl, sameRestrictions,

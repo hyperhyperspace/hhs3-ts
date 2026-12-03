@@ -1,7 +1,7 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
-import { B64Hash, sha256, stringToUint8Array } from '@hyper-hyper-space/hhs3_crypto';
-import { dag, Position } from '@hyper-hyper-space/hhs3_dag';
-import { json } from '@hyper-hyper-space/hhs3_json';
+import { testing } from '@hhs3/util';
+import { B64Hash, sha256, stringToUint8Array } from '@hhs3/crypto';
+import { dag, Position } from '@hhs3/dag';
+import { json } from '@hhs3/json';
 
 import { RootScopedDag } from '../src/dag/dag_nesting.js';
 import { version } from '../src/mvt.js';

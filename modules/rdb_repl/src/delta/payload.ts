@@ -1,6 +1,6 @@
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RSchemaDelta, RTableGroupDelta, TableChange } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
+import type { RSchemaDelta, RTableGroupDelta, TableChange } from "@hhs3/rdb";
 
 export type SchemaDeltaPayload = {
     kind: 'schema'; name: string; objectId: B64Hash; delta: RSchemaDelta;

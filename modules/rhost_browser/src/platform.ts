@@ -9,21 +9,21 @@
 // the lock, start() and project() on this tab get a hold whose release does
 // not free it.
 
-import { createBasicCrypto, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import { createBrowserMesh, type BrowserMeshOptions } from "@hyper-hyper-space/hhs3_mesh_browser";
-import { IdbTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_idb";
-import type { FileDirectory } from "@hyper-hyper-space/hhs3_rdb_projection";
-import type { KeyVault } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import { createBrowserMesh, type BrowserMeshOptions } from "@hhs3/mesh_browser";
+import { IdbTarget } from "@hhs3/rdb_adapter_idb";
+import type { FileDirectory } from "@hhs3/rdb_projection";
+import type { KeyVault } from "@hhs3/rdb_runtime";
 import {
     Rhost,
     type Connection, type FilesMountConfig, type HostKeyConfig, type HostPlatform, type ProjectionConfig,
     type StartOptions, type SyncMeshFactory, type TargetFormatInfo,
-} from "@hyper-hyper-space/hhs3_rhost";
+} from "@hhs3/rhost";
 import {
     browserClientChannel, browserHostsDatabase, browserKeysDatabase, browserLockName, browserProjectionDatabase,
     decodeServerMessage, encodeMessage, isBrowserChannelMessage,
-} from "@hyper-hyper-space/hhs3_rhost_client";
-import type { ReleaseFile } from "@hyper-hyper-space/hhs3_rpack";
+} from "@hhs3/rhost_client";
+import type { ReleaseFile } from "@hhs3/rpack";
 
 import { opfsDirectory, removeOpfsHost } from "./files.js";
 import { IdbHosts } from "./hosts.js";

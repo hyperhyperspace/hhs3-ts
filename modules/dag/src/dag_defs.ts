@@ -1,7 +1,7 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { Literal } from "@hyper-hyper-space/hhs3_json/dist/literal.js";
-import { MultiMap } from "@hyper-hyper-space/hhs3_util";
+import { B64Hash } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { Literal } from "@hhs3/json/dist/literal.js";
+import { MultiMap } from "@hhs3/util";
 
 // basic data types for reasoning about DAGs
 

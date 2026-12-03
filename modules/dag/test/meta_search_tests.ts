@@ -1,12 +1,12 @@
 import { dag, Entry, EntryMetaFilter, MetaProps, Position } from "../src/index.js";
 import { position } from "../src/index.js";
 
-import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { assertTrue } from "@hhs3/util/dist/test.js";
 
 import { createRandomDag, createD3 } from "./utils/dag_create.js";
-import { B64Hash, sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { set } from "@hyper-hyper-space/hhs3_util";
+import { B64Hash, sha256 } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { set } from "@hhs3/util";
 import { label } from "./utils/dag_diagram.js";
 
 const pp = (ns: Set<B64Hash>) => Array.from(ns).map(label).sort();

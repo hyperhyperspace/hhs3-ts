@@ -1,7 +1,7 @@
-import { B64Hash, BasicCrypto, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, Dag } from "@hyper-hyper-space/hhs3_dag";
+import { B64Hash, BasicCrypto, HashSuite } from "@hhs3/crypto";
+import { dag, Dag } from "@hhs3/dag";
 
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { json } from "@hhs3/json";
 
 import { CausalDag, ScopedDag } from "./dag/dag_nesting.js";
 import { ValidationResult, validationFailure, validationOk } from "./validation.js";

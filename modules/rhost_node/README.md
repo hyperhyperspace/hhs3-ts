@@ -25,7 +25,7 @@ Keys stay in the user's keystore: `RDB_KEYSTORE`, else `$RDB_HOME/keys.json`, el
 ## Library
 
 ```ts
-import { openApp } from '@hyper-hyper-space/hhs3_rhost_node';
+import { openApp } from '@hhs3/rhost_node';
 
 const app = await openApp('./my-app', { passphrase: async (key) => '...' });
 await app.create('default', { key: 'me', passphrase: 'env:EDITOR_PASS', mesh: { scope: 'internet' } });

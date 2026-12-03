@@ -11,9 +11,9 @@
 // non-member group projects as an opaque row_hash and is never made observable
 // here.
 
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import type { Version } from "@hyper-hyper-space/hhs3_mvt";
-import type { RTableGroup } from "@hyper-hyper-space/hhs3_rdb";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { Version } from "@hhs3/mvt";
+import type { RTableGroup } from "@hhs3/rdb";
 
 // One observer that binds a given foreign group, and the binding name it uses
 // (observe() needs the binding name to advance the right ref).

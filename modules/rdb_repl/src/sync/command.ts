@@ -1,8 +1,8 @@
-import { parseMeshConfig, type MeshConfig, type ScopedMeshConfig } from "@hyper-hyper-space/hhs3_mesh";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import type { Payload, RObject } from "@hyper-hyper-space/hhs3_mvt";
-import { RDB_TYPE_ID, type RDb } from "@hyper-hyper-space/hhs3_rdb";
-import { payloadName } from "@hyper-hyper-space/hhs3_rdb_runtime";
+import { parseMeshConfig, type MeshConfig, type ScopedMeshConfig } from "@hhs3/mesh";
+import type { B64Hash } from "@hhs3/crypto";
+import type { Payload, RObject } from "@hhs3/mvt";
+import { RDB_TYPE_ID, type RDb } from "@hhs3/rdb";
+import { payloadName } from "@hhs3/rdb_runtime";
 import {
     allowIsEveryone,
     columnLookup,
@@ -11,7 +11,7 @@ import {
     formatAllow,
     startDatabaseSync,
     validateAllowSources,
-} from "@hyper-hyper-space/hhs3_rhost";
+} from "@hhs3/rhost";
 
 import { formatSessionRows } from "../format/display.js";
 import type { ReplSession } from "../session.js";

@@ -83,16 +83,16 @@
 // sets of rows, and on each candidate a leaf the row's writes cannot satisfy
 // is false with nothing read.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, KeyId, PublicKey } from "@hyper-hyper-space/hhs3_crypto";
-import { EntryMetaFilter, EntryPredicate, Position, position } from "@hyper-hyper-space/hhs3_dag";
-import { version, Version, ScopedDag } from "@hyper-hyper-space/hhs3_mvt";
-import type { CausalDag, PendingRefAdvance } from "@hyper-hyper-space/hhs3_mvt";
-import { deserializePublicKeyFromBase64 } from "@hyper-hyper-space/hhs3_mvt";
+import { json } from "@hhs3/json";
+import { B64Hash, KeyId, PublicKey } from "@hhs3/crypto";
+import { EntryMetaFilter, EntryPredicate, Position, position } from "@hhs3/dag";
+import { version, Version, ScopedDag } from "@hhs3/mvt";
+import type { CausalDag, PendingRefAdvance } from "@hhs3/mvt";
+import { deserializePublicKeyFromBase64 } from "@hhs3/mvt";
 import {
     TRUE, FALSE, truthOf, verdictTruth, notTruth, allTruth, anyTruth, everyTruth, someTruth, seeThroughCover,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { Truth, Undecided, Verdict, VerdictEvaluation } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { Truth, Undecided, Verdict, VerdictEvaluation } from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import type { IncarnationId } from "../rschema/incarnation.js";

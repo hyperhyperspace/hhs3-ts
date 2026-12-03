@@ -6,16 +6,16 @@ import { PassThrough, Writable } from "node:stream";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hyper-hyper-space/hhs3_crypto";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
-import { stopAllProjections, stopAllSyncs } from "@hyper-hyper-space/hhs3_rdb_repl";
-import { SqliteTarget } from "@hyper-hyper-space/hhs3_rdb_adapter_sqlite";
+import { createBasicCrypto, createIdentity, HASH_SHA256, SIGNING_ED25519 } from "@hhs3/crypto";
+import { version } from "@hhs3/mvt";
+import { stopAllProjections, stopAllSyncs } from "@hhs3/rdb_repl";
+import { SqliteTarget } from "@hhs3/rdb_adapter_sqlite";
 import Database from "better-sqlite3";
-import type { ResolvedTableRef } from "@hyper-hyper-space/hhs3_rdb_lang";
-import { testing } from "@hyper-hyper-space/hhs3_util";
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import type { ResolvedTableRef } from "@hhs3/rdb_lang";
+import { testing } from "@hhs3/util";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
-import { createNodeSyncMeshFactory, KeyStore } from "@hyper-hyper-space/hhs3_rhost_node";
+import { createNodeSyncMeshFactory, KeyStore } from "@hhs3/rhost_node";
 import { nodeFilesDirectories } from "../src/files/folders.js";
 import { nodeLocalFiles } from "../src/files/local_files.js";
 import { runMetaCommand } from "../src/repl/meta.js";
@@ -28,7 +28,7 @@ import { evaluateObserveGateKey, scanKeystore } from "../src/session/authz_sugge
 import { resolveRowIdPrefix } from "../src/session/adapter.js";
 import { WorkspaceSession } from "../src/session/session.js";
 import { Workspace } from "../src/workspace/workspace.js";
-import { RTableGroupImpl } from "@hyper-hyper-space/hhs3_rdb";
+import { RTableGroupImpl } from "@hhs3/rdb";
 import { formatRows, formatRowsVertical } from "../src/format/rows.js";
 import {
     isTruncatable,

@@ -1,9 +1,9 @@
-import { testing } from '@hyper-hyper-space/hhs3_util';
+import { testing } from '@hhs3/util';
 import {
     createIdentity,
     sha256,
     SIGNING_ED25519,
-} from '@hyper-hyper-space/hhs3_crypto';
+} from '@hhs3/crypto';
 import {
     delegationToWire,
     encodeCloseFrame,

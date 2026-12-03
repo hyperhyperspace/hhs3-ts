@@ -5,8 +5,8 @@
 import {
     isBrowserChannelMessage,
     type BrowserChannelMessage,
-} from "@hyper-hyper-space/hhs3_rhost_client";
-import type { Connection } from "@hyper-hyper-space/hhs3_rhost";
+} from "@hhs3/rhost_client";
+import type { Connection } from "@hhs3/rhost";
 
 export type BrowserChannel = {
     postMessage(message: unknown): void;

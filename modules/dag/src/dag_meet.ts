@@ -1,4 +1,4 @@
-import { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
+import { B64Hash } from "@hhs3/crypto";
 import { Position } from "./dag_defs.js";
 
 /**

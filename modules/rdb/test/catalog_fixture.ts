@@ -9,12 +9,12 @@
 //     RDb, deployed through the catalog planner (which creates the member
 //     groups and their gates).
 
-import type { B64Hash, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
-import { createIdentity, SIGNING_ED25519, sha256 } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import type { RContext, Version } from "@hyper-hyper-space/hhs3_mvt";
-import { version } from "@hyper-hyper-space/hhs3_mvt";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import { createIdentity, SIGNING_ED25519, sha256 } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
+import { dag, position } from "@hhs3/dag";
+import type { RContext, Version } from "@hhs3/mvt";
+import { version } from "@hhs3/mvt";
 
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
 import type { CreateRSchemaPayload, Predicate, TableDef } from "../src/rschema/payload.js";

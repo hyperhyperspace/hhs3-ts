@@ -1,4 +1,4 @@
-import type { LangExecutionResult } from "@hyper-hyper-space/hhs3_rdb_lang";
+import type { LangExecutionResult } from "@hhs3/rdb_lang";
 import {
     createBindContext,
     executeText,
@@ -7,7 +7,7 @@ import {
     resolveFkRowId,
     resolveRowIdPrefix,
     type ScriptRunResult as RuntimeScriptRunResult,
-} from "@hyper-hyper-space/hhs3_rdb_runtime";
+} from "@hhs3/rdb_runtime";
 
 import { renderStatementMain } from "../format/table.js";
 import { toAuthInteractionContext } from "./auth_bridge.js";

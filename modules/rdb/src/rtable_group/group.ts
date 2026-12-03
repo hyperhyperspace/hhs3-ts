@@ -55,28 +55,28 @@
 // RTable on a TableScope projection (tableId = deriveTableId(groupId, name));
 // there is no table creation op.
 
-import { json } from "@hyper-hyper-space/hhs3_json";
-import { B64Hash, HASH_SHA256 } from "@hyper-hyper-space/hhs3_crypto";
-import type { OwnIdentity, KeyId, PublicKey, HashSuite } from "@hyper-hyper-space/hhs3_crypto";
-import { dag, position } from "@hyper-hyper-space/hhs3_dag";
-import type { Entry, MetaProps } from "@hyper-hyper-space/hhs3_dag";
+import { json } from "@hhs3/json";
+import { B64Hash, HASH_SHA256 } from "@hhs3/crypto";
+import type { OwnIdentity, KeyId, PublicKey, HashSuite } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
+import type { Entry, MetaProps } from "@hhs3/dag";
 
 import {
     Payload, RObjectFactory, RContext, LoadObjectOptions, NestingParent,
     Version, version, ForeignDep, DeltaAccumulator,
     formatValidationFailure, validationFailure, ValidationRejectedError, ValidationResult,
-} from "@hyper-hyper-space/hhs3_mvt";
-import { RootScopedDag, NestedScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import { RootScopedDag, NestedScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
 import {
     isRefAdvancePayload, extractRefVersion, extractAuthor, prepareRefAdvance, createRefAdvanceMeta,
     createRefAdvancePayload, resolveRefVersionAtPosition,
     canonicalVersion,
     resolveRefFoldAtPosition, widenRefAtUpwardFold,
-} from "@hyper-hyper-space/hhs3_mvt";
-import type { PendingRefAdvance, RefAdvancePayload, RefFold } from "@hyper-hyper-space/hhs3_mvt";
-import { signPayload as signPayloadHelper } from "@hyper-hyper-space/hhs3_mvt";
-import { TRUE, allTruth, verdictTruth } from "@hyper-hyper-space/hhs3_mvt";
-import type { Truth, Verdict, VerdictEvaluation } from "@hyper-hyper-space/hhs3_mvt";
+} from "@hhs3/mvt";
+import type { PendingRefAdvance, RefAdvancePayload, RefFold } from "@hhs3/mvt";
+import { signPayload as signPayloadHelper } from "@hhs3/mvt";
+import { TRUE, allTruth, verdictTruth } from "@hhs3/mvt";
+import type { Truth, Verdict, VerdictEvaluation } from "@hhs3/mvt";
 
 import type { RSchema, RSchemaView } from "../rschema/interfaces.js";
 import { existenceSlot, slotsWrittenBetween } from "../rschema/resolve.js";

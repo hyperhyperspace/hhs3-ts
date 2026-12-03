@@ -1,1 +1,1 @@
-export { formatDelta } from "@hyper-hyper-space/hhs3_rdb_repl";
+export { formatDelta } from "@hhs3/rdb_repl";

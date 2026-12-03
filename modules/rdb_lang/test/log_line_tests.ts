@@ -1,6 +1,6 @@
-import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { json } from "@hyper-hyper-space/hhs3_json";
-import type { SchemaUpdatePayload } from "@hyper-hyper-space/hhs3_rdb";
+import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
+import type { json } from "@hhs3/json";
+import type { SchemaUpdatePayload } from "@hhs3/rdb";
 
 import { firstNonCommentLine, renderLogOpLine } from "../src/reverse/log_line.js";
 import { renderOp, renderSchemaUpdate } from "../src/reverse/render.js";

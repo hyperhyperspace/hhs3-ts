@@ -5,11 +5,11 @@
 // this DAG (NestingParent), so one group position is a consistent snapshot of
 // all member tables.
 
-import type { B64Hash, KeyId, OwnIdentity } from "@hyper-hyper-space/hhs3_crypto";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
 import type { ObserveGateOptions } from "./validate_ops.js";
-import type { NestingParent, RObject, Version, View } from "@hyper-hyper-space/hhs3_mvt";
-import type { MetaProps } from "@hyper-hyper-space/hhs3_dag";
-import type { json } from "@hyper-hyper-space/hhs3_json";
+import type { NestingParent, RObject, Version, View } from "@hhs3/mvt";
+import type { MetaProps } from "@hhs3/dag";
+import type { json } from "@hhs3/json";
 
 import type { Predicate, SchemaCreator } from "../rschema/payload.js";
 import type { RSchemaView } from "../rschema/interfaces.js";

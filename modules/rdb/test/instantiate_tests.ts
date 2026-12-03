@@ -1,6 +1,6 @@
-import { assertTrue, assertFalse, assertEquals } from "@hyper-hyper-space/hhs3_util/dist/test.js";
-import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
-import { json } from "@hyper-hyper-space/hhs3_json";
+import { assertTrue, assertFalse, assertEquals } from "@hhs3/util/dist/test.js";
+import type { B64Hash } from "@hhs3/crypto";
+import { json } from "@hhs3/json";
 
 import {
     deriveGroupSeed, deriveGenesisRowUuid, instantiateGroup, groupIdOf, defaultDeployPredicate,

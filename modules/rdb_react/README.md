@@ -1,9 +1,9 @@
-# React bindings (`@hyper-hyper-space/hhs3_rdb_react`)
+# React bindings (`@hhs3/rdb_react`)
 
 React 18+ bindings for [reactive projection queries](../rdb_adapter#reactive-queries). Components subscribe to the queries they render over a projected database (`RdbProjection` or a standalone `QueryEngine` on `SqliteTarget` / `IdbTarget` / `MemoryTarget`) via `useSyncExternalStore`.
 
 ```tsx
-import { ProjectionProvider, useProjection, useQuery } from '@hyper-hyper-space/hhs3_rdb_react';
+import { ProjectionProvider, useProjection, useQuery } from '@hhs3/rdb_react';
 
 function RoomMessages({ roomId, beforeId }: { roomId: number; beforeId?: number }) {
   const source = useProjection();
