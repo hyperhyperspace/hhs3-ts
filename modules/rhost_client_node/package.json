@@ -13,11 +13,14 @@
   },
   "author": "Santiago Bazerque",
   "license": "MIT",
+  "engines": {
+    "node": "^22.14.0 || >=23.6.0"
+  },
   "dependencies": {
     "@hyper-hyper-space/hhs3_rdb_adapter": "^0.1.0",
     "@hyper-hyper-space/hhs3_rdb_adapter_sqlite": "^0.1.0",
     "@hyper-hyper-space/hhs3_rhost_client": "^0.1.0",
-    "better-sqlite3": "^12.11.1"
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
     "@hyper-hyper-space/hhs3_crypto": "^0.1.0",

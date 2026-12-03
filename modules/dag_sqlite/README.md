@@ -2,6 +2,8 @@
 
 SQLite bindings for the **`dag_sql`** storage layer. Provides a concrete `SqlConnection` using [`better-sqlite3`](https://github.com/WiseLibs/better-sqlite3) and a convenience `SqliteDagDb` class that manages schema initialization, DAG creation, and caching in a single file-backed database.
 
+Installing it needs Node 22.14.0 or later, and an `allowScripts` entry when installing from a lockfile: see [Building](../../README.md#building).
+
 ## Usage
 
 ```typescript

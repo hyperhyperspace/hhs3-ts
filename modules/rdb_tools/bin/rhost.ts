@@ -2,6 +2,8 @@
 // rhost: the hosts of one app on this device. Each host runs in its own
 // background process (`start`), or in the foreground (`serve`).
 
+// First, before any better-sqlite3 code runs: refuses a Node it would crash on.
+import "../src/node_floor.js";
 import { spawn } from "node:child_process";
 import { closeSync, promises as fs, writeSync } from "node:fs";
 import { homedir } from "node:os";

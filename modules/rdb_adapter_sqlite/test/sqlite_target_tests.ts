@@ -2,6 +2,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { assertEquals, assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import { LruMap } from "@hyper-hyper-space/hhs3_util";
 import { json } from "@hyper-hyper-space/hhs3_json";
 import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
 import type { ColumnType } from "@hyper-hyper-space/hhs3_rdb";
@@ -13,7 +14,7 @@ import {
     type GroupProjection, type IndexDecl, type IndexSpec, type ResolvedIndex,
 } from "@hyper-hyper-space/hhs3_rdb_adapter";
 import {
-    assertAtCheckpoints, beforeSettle, createFkGroup, createGroup, createTypedGroup, projectAs, sameVersion,
+    assertAtCheckpoints, beforeSettle, createFkGroup, createGroup, createTypedGroup, projectAs, recordWriter, sameVersion,
     TargetHarness, ProjectionReader, ReadRow, RowValues,
     IngestionHarness, LocalMutator, LocalValues,
 } from "@hyper-hyper-space/hhs3_rdb_adapter_test";
@@ -209,6 +210,23 @@ function tableInfo(db: Database.Database, table: string): ColInfo[] {
 
 function tableExists(db: Database.Database, table: string): boolean {
     return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table) !== undefined;
+}
+
+// Counts the statements prepared on a handle from here on, by whoever holds it.
+function countPrepares(db: Database.Database): { during(run: () => Promise<unknown>): Promise<number> } {
+    let prepares = 0;
+    const prepare = db.prepare.bind(db);
+    (db as unknown as { prepare: (sql: string) => Database.Statement }).prepare = (sql) => {
+        prepares++;
+        return prepare(sql);
+    };
+    return {
+        during: async (run) => {
+            const before = prepares;
+            await run();
+            return prepares - before;
+        },
+    };
 }
 
 function tmpDbPath(label: string): string {
@@ -1570,6 +1588,87 @@ export const sqliteSpecificTests = {
                     [{ kind: 'ensure-index', index: handIndex('by_hand', 'acct', 'ref') }], [], new Set(['v3'])),
                     'already exists', 'a name collision with an unmanaged index fails the apply');
                 db.close();
+            },
+        },
+        {
+            name: '[ADPTS-SQL37] a pass prepares a handful of statements whatever its row count: projecting more rows, and ingesting native writes',
+            invoke: async () => {
+                const rows = 150;
+                const db = new Database(':memory:');
+                const prepared = countPrepares(db);
+                const target = new SqliteTarget(db, { captureChanges: true });
+                try {
+                    const { group, admin } = await createGroup();
+                    const ledger = await group.getTable('ledger');
+                    for (let i = 0; i < 10; i++) await ledger.insert(`a${i}`, { ref: `A-${i}`, amount: '1.00' }, admin);
+                    await projectGroup(group, target);
+                    await recordWriter(target, 'auto', admin);
+
+                    // One statement per row would be `rows` of them, or several times that.
+                    for (let i = 0; i < rows; i++) await ledger.insert(`b${i}`, { ref: `B-${i}`, amount: '2.00' }, admin);
+                    const projecting = await prepared.during(() => projectGroup(group, target));
+                    assertTrue(projecting < 30, `projecting ${rows} more rows prepared ${projecting} statements`);
+                    assertEquals((db.prepare('SELECT COUNT(*) AS n FROM ledger').get() as { n: number }).n, 10 + rows, 'they were projected');
+
+                    const insert = db.prepare('INSERT INTO ledger (ref, amount) VALUES (?, ?)');
+                    db.transaction(() => { for (let i = 0; i < rows; i++) insert.run(`N-${i}`, '3.00'); })();
+                    const ingesting = await prepared.during(() => ingestChanges(group, target, { writer: admin }));
+                    assertTrue(ingesting < 30, `ingesting ${rows} native writes prepared ${ingesting} statements`);
+                    assertEquals((await groupRows(group, 'ledger')).length, 10 + 2 * rows, 'they were ingested');
+                } finally {
+                    target.close();
+                }
+            },
+        },
+        {
+            name: '[ADPTS-SQL38] a target keeps its 1,024 most recently used statements: a query\'s text carries its limit, and 1,100 limits leave the recent ones prepared and the first ones dropped',
+            invoke: async () => {
+                const db = new Database(':memory:');
+                const prepared = countPrepares(db);
+                const target = new SqliteTarget(db);
+                try {
+                    const { group, admin } = await createGroup();
+                    const ledger = await group.getTable('ledger');
+                    await ledger.insert('l1', { ref: 'R-1', amount: '1.00' }, admin);
+                    await projectGroup(group, target);
+
+                    const query = (limit: number) => target.executeQuery({ table: 'ledger', limit });
+                    await query(1);
+                    assertEquals(await prepared.during(() => query(1)), 0, 'the same query again prepares nothing');
+
+                    const distinct = await prepared.during(async () => { for (let limit = 2; limit <= 1100; limit++) await query(limit); });
+                    assertEquals(distinct, 1099, 'each new limit is a new text, prepared once');
+                    assertEquals(await prepared.during(() => query(1100)), 0, 'a recent text is still prepared');
+                    assertEquals(await prepared.during(() => query(1)), 1, 'the first text was dropped, and is prepared again when asked for');
+                } finally {
+                    target.close();
+                }
+            },
+        },
+        {
+            name: '[ADPTS-SQL39] the map that holds the statements keeps the most recently used entries',
+            invoke: async () => {
+                const map = new LruMap<string, object>(3);
+                const [a, b, c, d, e] = [{}, {}, {}, {}, {}];
+                map.set('a', a); map.set('b', b); map.set('c', c);
+                assertTrue(map.get('a') === a, 'an entry is given back as it was set');
+                assertTrue(map.get('z') === undefined, 'a missing key gives nothing');
+
+                map.set('d', d);
+                assertEquals([map.size, map.has('a'), map.has('b'), map.has('c'), map.has('d')].join(), '3,true,false,true,true',
+                    'a fourth entry drops the least recently used one: b, since a was just read');
+
+                assertTrue(map.has('c'), 'has() is not a use');
+                map.set('e', e);
+                assertEquals([map.has('a'), map.has('c'), map.has('d'), map.has('e')].join(), 'true,false,true,true',
+                    'so c, the least recently read or set, goes next');
+
+                map.set('a', e);
+                assertTrue(map.get('a') === e && map.size === 3, 'setting a key again replaces its value and adds no entry');
+
+                let refused = false;
+                try { new LruMap<string, object>(0); } catch (_e) { refused = true; }
+                assertTrue(refused, 'a limit below 1 is refused');
             },
         },
     ],

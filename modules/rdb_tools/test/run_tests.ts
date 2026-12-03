@@ -35,6 +35,7 @@ import {
     looksLikeSpeculativeHash,
     uniquePrefixes,
 } from "../src/format/display.js";
+import { floorTests } from "./floor_tests.js";
 import { hostTests } from "./host_tests.js";
 import { rkeysTests } from "./rkeys_tests.js";
 import { rpackTests } from "./rpack_tests.js";
@@ -1830,6 +1831,7 @@ CREATE DATABASE app_db USING CATALOG app WITH PARAMS (:admin = $me);
     ...rpackTests,
     ...rkeysTests,
     ...stageTests,
+    ...floorTests,
 ];
 
 async function runCommandNonInteractive(session: WorkspaceSession, command: string) {

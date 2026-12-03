@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import { dag } from "@hyper-hyper-space/hhs3_dag";
 import { sha256 } from "@hyper-hyper-space/hhs3_crypto";
 import { assertTrue } from "@hyper-hyper-space/hhs3_util/dist/test.js";
+import Database from "better-sqlite3";
 
 import { createBackendTestSuite, createParitySuite, createGrowthEventSuite } from "@hyper-hyper-space/hhs3_dag_test";
 import { SqliteDagDb } from "../src/sqlite_dag_db.js";
@@ -177,6 +178,44 @@ async function testCloseRejectsFurtherUse() {
     assertTrue(threw, "closed SqliteDagDb should reject further use");
 }
 
+// A connection prepares each SQL text once. Counted on every connection, by
+// replacing better-sqlite3's prepare for the length of the test.
+async function testStatementsArePreparedOnce() {
+    const tmpFile = tmpDbPath("prepared");
+    const db = await SqliteDagDb.open(tmpFile, { hashSuite: sha256 });
+
+    const prepare = Database.prototype.prepare;
+    let prepares = 0;
+    Database.prototype.prepare = function (this: Database.Database, ...args: Parameters<typeof prepare>) {
+        prepares++;
+        return prepare.apply(this, args);
+    } as typeof prepare;
+
+    try {
+        const d = (await db.getOrCreateDag("prepared-dag", { type: "test/dag" })).dag;
+
+        const first = await d.append({ n: 0 }, {});
+        let last = await d.append({ n: 1 }, {}, new Set([first]));
+        await d.loadHeader(first);
+
+        const beforeReads = prepares;
+        for (let i = 0; i < 1000; i++) {
+            await d.loadHeader(first);
+        }
+        assertTrue(prepares === beforeReads, "1,000 reads of a header prepared " + (prepares - beforeReads) + " statements");
+
+        const beforeAppends = prepares;
+        for (let i = 2; i < 40; i++) {
+            last = await d.append({ n: i }, {}, new Set([last]));
+        }
+        assertTrue(prepares === beforeAppends, "38 appends after the first two prepared " + (prepares - beforeAppends) + " statements");
+    } finally {
+        Database.prototype.prepare = prepare;
+        db.close();
+        cleanupDb(tmpFile);
+    }
+}
+
 async function testConcurrentAppendsToOneDag() {
     const tmpFile = tmpDbPath("concurrent");
     const db = await SqliteDagDb.open(tmpFile, { hashSuite: sha256 });
@@ -214,5 +253,6 @@ export const sqliteDagDbSuite = {
         { name: "[SQLITE_DB_02] listDags returns metadata", invoke: testListDagsReturnsMetadata },
         { name: "[SQLITE_DB_03] close rejects further use", invoke: testCloseRejectsFurtherUse },
         { name: "[SQLITE_DB_04] concurrent appends to one DAG are serialized", invoke: testConcurrentAppendsToOneDag },
+        { name: "[SQLITE_DB_05] a connection prepares each SQL text once: repeated reads and appends prepare no more statements", invoke: testStatementsArePreparedOnce },
     ],
 };

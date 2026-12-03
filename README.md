@@ -91,7 +91,15 @@ npm run build
 
 `npm run clean` removes the build output. `npm run clean:all` also removes `node_modules`.
 
-The latest LTS versions of Node (v24.20.0) and NPM (11.13.0) are supported.
+The latest LTS versions of Node (v24.20.0) and NPM (11.13.0) are supported. Node must be 22.14.0 or later (23.6.0 or later on Node 23): the SQLite modules use better-sqlite3 13, which does not load on an older Node.
+
+better-sqlite3 13 has its binaries inside the package and needs no build step. npm adds one anyway when it installs from a lockfile (`npm ci`, or `npm install` with a lockfile in place): `node-gyp rebuild` ([npm/cli#9837](https://github.com/npm/cli/issues/9837)). The step compiles nothing, but it fails on a machine without Python and `make`. From npm 11.16 on, an entry in the root `package.json` turns it off, and this repository has it:
+
+```json
+"allowScripts": { "better-sqlite3": false }
+```
+
+An app that depends on these modules needs the same entry in its own `package.json`. An older npm ignores the entry and runs the step: there a lockfile install needs Python and `make`, or `--ignore-scripts`. A global install (`npm install -g`) and `npx` use no lockfile and add no step.
 
 ### Tests
 

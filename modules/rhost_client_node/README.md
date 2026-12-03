@@ -1,6 +1,6 @@
 # rhost_client_node
 
-Reaches an [rhost](../rhost) host from a Node app, given the host's folder. It implements the [rhost_client](../rhost_client) interface without the replication stack. It depends on better-sqlite3, [rdb_adapter](../rdb_adapter) and [rdb_adapter_sqlite](../rdb_adapter_sqlite).
+Reaches an [rhost](../rhost) host from a Node app, given the host's folder. It implements the [rhost_client](../rhost_client) interface without the replication stack. It depends on better-sqlite3, [rdb_adapter](../rdb_adapter) and [rdb_adapter_sqlite](../rdb_adapter_sqlite). Installing it needs Node 22.14.0 or later, and an `allowScripts` entry when installing from a lockfile: see [Building](../../README.md#building).
 
 `openProjection(dir)` opens the host's projection for an app in one call: the projection's SQLite file, a `SqliteTarget` over it, the client on the same handle, the host's commits forwarded to the target, and a `QueryEngine` over it, which is the app's query source.
 

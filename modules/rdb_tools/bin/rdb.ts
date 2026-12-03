@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// First, before any better-sqlite3 code runs: refuses a Node it would crash on.
+import "../src/node_floor.js";
 import { readFile } from "node:fs/promises";
 import { stderr, stdin, stdout } from "node:process";
 import Database from "better-sqlite3";

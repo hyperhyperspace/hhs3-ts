@@ -2,6 +2,8 @@
 
 SQLite [`MaterializationTarget`](../rdb_adapter) for [rdb_adapter](../rdb_adapter): a self-contained, capture-provisioned backend that materializes Rdb groups into a [`better-sqlite3`](https://github.com/WiseLibs/better-sqlite3) database and captures local edits for ingestion back into Rdb.
 
+Installing it needs Node 22.14.0 or later, and an `allowScripts` entry when installing from a lockfile: see [Building](../../README.md#building).
+
 ```typescript
 import Database from 'better-sqlite3';
 import { projectGroup } from '@hyper-hyper-space/hhs3_rdb_adapter';

@@ -46,6 +46,7 @@ import type { B64Hash } from "@hyper-hyper-space/hhs3_crypto";
 import { likeMatch, type ColumnDef, type ColumnType } from "@hyper-hyper-space/hhs3_rdb";
 import type { Version } from "@hyper-hyper-space/hhs3_mvt";
 import { watchFile, FileWatchHandle } from "@hyper-hyper-space/hhs3_file_watch";
+import { LruMap } from "@hyper-hyper-space/hhs3_util";
 import Database from "better-sqlite3";
 
 import {
@@ -84,6 +85,10 @@ type TableMeta = {
     schemaName: string;
     anonymous: boolean;
 };
+
+// How many prepared statements a target keeps, at about 3 KB each (see
+// SqliteTarget.prepared).
+const STATEMENT_LIMIT = 1024;
 
 // ---------------------------------------------------------------------------
 // SQLite literal / identifier / type helpers (inline, not a shared dialect)
@@ -271,6 +276,8 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     ReactiveChangeTarget, QueryableTarget, RowIdentityIndex, KeyIndex, IndexTarget, WriterRecordStore,
     WritableTarget, TableNameIndex, QueryShapeIndex {
     private db: Database.Database;
+    // The statements this target runs, by SQL text (see prepared).
+    private readonly statements = new LruMap<string, Database.Statement>(STATEMENT_LIMIT);
     private metaCache = new Map<string, TableMeta>();
     // The schema version the cache was read at (see freshMeta).
     private metaVersion: number | undefined;
@@ -379,7 +386,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // Synchronous checkpoint read (assumes bookkeeping is ready). Used inside the
     // apply() transaction for the compare-and-set guard.
     private readCheckpoint(groupId: B64Hash): Version | undefined {
-        const row = this.db.prepare('SELECT version FROM rdb_checkpoint WHERE group_id = ?').get(groupId) as
+        const row = this.prepared('SELECT version FROM rdb_checkpoint WHERE group_id = ?').get(groupId) as
             { version: string | null } | undefined;
         if (row === undefined || row.version === null) return undefined;
         return new Set(JSON.parse(row.version) as string[]);
@@ -494,7 +501,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         if (this.walPath !== undefined) this.db.pragma('journal_mode = WAL');
         // A database with no target in it yet gets this code's format. One made
         // earlier keeps what it recorded: 0 when it recorded none.
-        const fresh = this.db.prepare(
+        const fresh = this.prepared(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rdb_checkpoint'").get() === undefined;
         this.db.exec(
             // `end_observes`: the observes an end of a pass recorded beside the
@@ -532,9 +539,9 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
         // Migration: older sync tables predate the `status` column. Add it where
         // missing so upsert/delete/reserve can record lifecycle status.
-        const metaRows = this.db.prepare('SELECT sync_table FROM rdb_table_meta').all() as { sync_table: string }[];
+        const metaRows = this.prepared('SELECT sync_table FROM rdb_table_meta').all() as { sync_table: string }[];
         for (const { sync_table } of metaRows) {
-            const cols = this.db.prepare(`SELECT name FROM pragma_table_info(?)`).all(sync_table) as { name: string }[];
+            const cols = this.prepared(`SELECT name FROM pragma_table_info(?)`).all(sync_table) as { name: string }[];
             if (!cols.some((c) => c.name === 'status')) {
                 this.db.exec(`ALTER TABLE ${quoteId(sync_table)} ADD COLUMN status TEXT NOT NULL DEFAULT 'active'`);
             }
@@ -542,7 +549,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
         // Provisioning is sticky: once the config table exists, this db captures
         // (even if a later handle omits the flag), so triggers/outbox survive.
-        const provisioned = this.db.prepare(
+        const provisioned = this.prepared(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='rdb_capture_config'").get() !== undefined;
         this.capture = this.captureRequested || provisioned;
         if (this.capture) this.ensureCaptureInfra();
@@ -555,7 +562,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // its row writes.
     private logOpEvent(logged: OpEvent): StoredOpEvent | undefined {
         const event = withLocalIds(logged, (table, rowId) => this.localIdIn(table, rowId));
-        const result = this.db.prepare(
+        const result = this.prepared(
             'INSERT OR IGNORE INTO rdb_op_events '
             + '(origin, direction, group_id, op_hash, op_json, kind, "table", row_hash, local_id, writes, author, reason) '
             + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -573,7 +580,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // The local id a row has in a projected table, or undefined when the table
     // isn't projected here or its sync table has no row for the hash.
     private localIdIn(table: string, rowId: B64Hash): number | undefined {
-        const meta = this.db.prepare('SELECT sync_table FROM rdb_table_meta WHERE "table" = ?').get(table) as
+        const meta = this.prepared('SELECT sync_table FROM rdb_table_meta WHERE "table" = ?').get(table) as
             { sync_table: string } | undefined;
         return meta === undefined ? undefined : this.syncIdOf(meta.sync_table, rowId);
     }
@@ -591,12 +598,12 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             + 'local_id INTEGER NOT NULL, op TEXT NOT NULL, changed TEXT, '
             + 'open INTEGER NOT NULL DEFAULT 0, record TEXT);'
             + 'CREATE INDEX IF NOT EXISTS rdb_outbox_open ON rdb_outbox ("table", local_id) WHERE open = 1;');
-        const has = this.db.prepare('SELECT 1 FROM rdb_capture_config LIMIT 1').get() !== undefined;
-        if (!has) this.db.prepare('INSERT INTO rdb_capture_config (enabled, applying) VALUES (1, 0)').run();
+        const has = this.prepared('SELECT 1 FROM rdb_capture_config LIMIT 1').get() !== undefined;
+        if (!has) this.prepared('INSERT INTO rdb_capture_config (enabled, applying) VALUES (1, 0)').run();
     }
 
     private setApplying(on: boolean): void {
-        this.db.prepare('UPDATE rdb_capture_config SET applying = ?').run(on ? 1 : 0);
+        this.prepared('UPDATE rdb_capture_config SET applying = ?').run(on ? 1 : 0);
     }
 
     // Install (or reinstall) the capture triggers for a table from its current
@@ -692,7 +699,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // SQLite refuses to drop a column while a trigger names it, so a column
     // drop removes them first and installs them again from the new columns.
     private dropTriggers(table: string): void {
-        const existing = this.db.prepare(
+        const existing = this.prepared(
             "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name = ? AND name LIKE 'rdb_cap_%'")
             .all(table) as { name: string }[];
         for (const t of existing) this.db.exec(`DROP TRIGGER ${quoteId(t.name)}`);
@@ -708,18 +715,18 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // Runtime enable/disable (level 2). No-op unless provisioned.
     setCaptureEnabled(on: boolean): void {
         this.ensureBookkeeping();
-        if (this.capture) this.db.prepare('UPDATE rdb_capture_config SET enabled = ?').run(on ? 1 : 0);
+        if (this.capture) this.prepared('UPDATE rdb_capture_config SET enabled = ?').run(on ? 1 : 0);
     }
 
     // Keeps the end's observes recorded beside the checkpoint: only a settle clears them.
     private persistCheckpoint(groupId: B64Hash, checkpoint: Version): void {
-        this.db.prepare('INSERT INTO rdb_checkpoint (group_id, version) VALUES (?, ?) '
+        this.prepared('INSERT INTO rdb_checkpoint (group_id, version) VALUES (?, ?) '
             + 'ON CONFLICT(group_id) DO UPDATE SET version = excluded.version')
             .run(groupId, JSON.stringify([...checkpoint].sort()));
     }
 
     private writeMeta(table: string, meta: TableMeta): void {
-        this.db.prepare(
+        this.prepared(
             'INSERT OR REPLACE INTO rdb_table_meta '
             + '("table", id_column, author_column, sync_table, column_types, fk_columns, key_ref_columns, group_id, schema_name, anonymous) '
             + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -743,8 +750,35 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         }
     }
 
+    // The statement for a SQL text, prepared the first time the text is asked
+    // for and reused after. Every statement of an instance method comes from
+    // here, never from db.prepare.
+    //
+    // This saves the parse, and it bounds memory: better-sqlite3 13 frees a
+    // statement nobody references only after control returns to the event loop
+    // (WiseLibs/better-sqlite3#1535), and apply() and the settle are each one
+    // transaction, so a statement per row would pile up until the pass ended.
+    //
+    // A statement is shared by everyone who asks for its text, so nothing may
+    // change one (bind, pluck, raw, expand, safeIntegers) or leave one running
+    // (iterate). It stays valid across schema changes: SQLite prepares it
+    // again, and better-sqlite3 then reads its columns again.
+    //
+    // The texts are not a fixed set: a query's text carries its LIMIT and one
+    // mark per value of an IN list. So only the most recently used are kept.
+    private prepared(sql: string): Database.Statement {
+        let statement = this.statements.get(sql);
+        if (statement === undefined) {
+            statement = this.db.prepare(sql);
+            this.statements.set(sql, statement);
+        }
+        return statement;
+    }
+
+    // Not db.pragma(): that prepares a new statement on every call, and this
+    // runs at every entry point.
     private schemaVersion(): number {
-        return this.db.pragma('schema_version', { simple: true }) as number;
+        return (this.prepared('PRAGMA schema_version').get() as { schema_version: number }).schema_version;
     }
 
     private loadMeta(table: string): TableMeta {
@@ -758,7 +792,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const cached = this.metaCache.get(table);
         if (cached !== undefined) return cached;
 
-        const row = this.db.prepare(
+        const row = this.prepared(
             'SELECT id_column, author_column, sync_table, column_types, fk_columns, key_ref_columns, group_id, schema_name, anonymous '
             + 'FROM rdb_table_meta WHERE "table" = ?')
             .get(table) as
@@ -805,14 +839,14 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // -----------------------------------------------------------------------
 
     private readIndexSpecFingerprint(): string | undefined {
-        const row = this.db.prepare('SELECT fingerprint FROM rdb_index_spec WHERE id = 1').get() as
+        const row = this.prepared('SELECT fingerprint FROM rdb_index_spec WHERE id = 1').get() as
             { fingerprint: string } | undefined;
         return row?.fingerprint;
     }
 
     private createIndex(index: ResolvedIndex): void {
         this.db.exec(createIndexSql(index));
-        this.db.prepare(
+        this.prepared(
             'INSERT INTO rdb_index_meta ("table", name, group_id, def, fingerprint) VALUES (?, ?, ?, ?, ?)')
             .run(index.table, index.name, index.groupId, JSON.stringify(index), index.fingerprint);
     }
@@ -821,15 +855,15 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // removed the physical index; the record goes either way.
     private dropIndex(table: string, name: string): void {
         this.db.exec(`DROP INDEX IF EXISTS ${quoteId(physicalIndexName(table, name))}`);
-        this.db.prepare('DELETE FROM rdb_index_meta WHERE "table" = ? AND name = ?').run(table, name);
+        this.prepared('DELETE FROM rdb_index_meta WHERE "table" = ? AND name = ?').run(table, name);
     }
 
     async getIndexState(): Promise<IndexState> {
         this.ensureBookkeeping();
-        const rows = this.db.prepare('SELECT def FROM rdb_index_meta ORDER BY "table", name').all() as
+        const rows = this.prepared('SELECT def FROM rdb_index_meta ORDER BY "table", name').all() as
             { def: string }[];
         const state: IndexState = { materialized: rows.map((r) => JSON.parse(r.def) as ResolvedIndex) };
-        const spec = this.db.prepare('SELECT spec, fingerprint FROM rdb_index_spec WHERE id = 1').get() as
+        const spec = this.prepared('SELECT spec, fingerprint FROM rdb_index_spec WHERE id = 1').get() as
             { spec: string; fingerprint: string } | undefined;
         if (spec !== undefined) {
             state.spec = JSON.parse(spec.spec) as IndexSpec;
@@ -861,7 +895,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
                 else throw new Error(`installIndexSpec accepts only index actions, got '${action.kind}'`);
             }
             for (const index of ensures) this.createIndex(index);
-            this.db.prepare(
+            this.prepared(
                 'INSERT OR REPLACE INTO rdb_index_spec (id, spec, fingerprint) VALUES (1, ?, ?)')
                 .run(JSON.stringify(spec), specFingerprint);
         });
@@ -928,9 +962,9 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     private dropTable(action: Extract<SchemaAction, { kind: 'drop-table' }>): void {
         this.db.exec(`DROP TABLE ${quoteId(action.table)}`);
         this.db.exec(`DROP TABLE ${quoteId(action.syncTable)}`);
-        this.db.prepare('DELETE FROM rdb_table_meta WHERE "table" = ?').run(action.table);
+        this.prepared('DELETE FROM rdb_table_meta WHERE "table" = ?').run(action.table);
         // DROP TABLE took the table's indexes with it.
-        this.db.prepare('DELETE FROM rdb_index_meta WHERE "table" = ?').run(action.table);
+        this.prepared('DELETE FROM rdb_index_meta WHERE "table" = ?').run(action.table);
         this.metaCache.delete(action.table);
     }
 
@@ -958,7 +992,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     }
 
     private tableHasRows(table: string): boolean {
-        return this.db.prepare(`SELECT 1 FROM ${quoteId(table)} LIMIT 1`).get() !== undefined;
+        return this.prepared(`SELECT 1 FROM ${quoteId(table)} LIMIT 1`).get() !== undefined;
     }
 
     private dropColumn(action: Extract<SchemaAction, { kind: 'drop-column' }>): void {
@@ -988,7 +1022,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // Trigger reinstall is the caller's job: DROP TABLE removes capture triggers.
     private rebuildTable(table: string, forceNotNull: ReadonlySet<string>): void {
         const meta = this.loadMeta(table);
-        const keep = this.db.prepare(`PRAGMA table_info(${quoteId(table)})`)
+        const keep = this.prepared(`PRAGMA table_info(${quoteId(table)})`)
             .all() as { name: string; type: string; notnull: number; dflt_value: string | null; pk: number }[];
 
         // The id column is `INTEGER PRIMARY KEY AUTOINCREMENT` (owned serial, never
@@ -1007,7 +1041,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         // DROP TABLE removes every index on the table (projection-managed and
         // hand-made alike), so capture their DDL and replay it on the rebuilt
         // table.
-        const indexes = this.db.prepare(
+        const indexes = this.prepared(
             "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL")
             .all(table) as { name: string; sql: string }[];
 
@@ -1026,15 +1060,15 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         // id whose app row was deleted but whose sync mapping still lives.
         // sqlite_sequence exists (the AUTOINCREMENT CREATE TABLE above ensures it)
         // but has no UNIQUE(name), so upsert by hand rather than ON CONFLICT.
-        const maxSync = (this.db.prepare(
+        const maxSync = (this.prepared(
             `SELECT COALESCE(MAX("id"), 0) AS n FROM ${quoteId(meta.syncTable)}`).get() as { n: number }).n;
         if (maxSync > 0) {
-            const cur = this.db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?')
+            const cur = this.prepared('SELECT seq FROM sqlite_sequence WHERE name = ?')
                 .get(table) as { seq: number } | undefined;
             if (cur === undefined) {
-                this.db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(table, maxSync);
+                this.prepared('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(table, maxSync);
             } else if (maxSync > cur.seq) {
-                this.db.prepare('UPDATE sqlite_sequence SET seq = ? WHERE name = ?').run(maxSync, table);
+                this.prepared('UPDATE sqlite_sequence SET seq = ? WHERE name = ?').run(maxSync, table);
             }
         }
     }
@@ -1068,7 +1102,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     // The serial id a rowId has in a sync table, if it has one.
     private syncIdOf(syncTable: string, rowId: string): number | undefined {
-        return (this.db.prepare(`SELECT "id" FROM ${quoteId(syncTable)} WHERE "row_hash" = ?`)
+        return (this.prepared(`SELECT "id" FROM ${quoteId(syncTable)} WHERE "row_hash" = ?`)
             .get(rowId) as { id: number } | undefined)?.id;
     }
 
@@ -1082,38 +1116,38 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const existing = this.syncIdOf(syncTable, rowId);
         if (existing !== undefined) return existing;
         const next = this.nextSequenceValue(table);
-        this.db.prepare(`INSERT INTO ${quoteId(syncTable)} ("row_hash", "id") VALUES (?, ?)`).run(rowId, next);
+        this.prepared(`INSERT INTO ${quoteId(syncTable)} ("row_hash", "id") VALUES (?, ?)`).run(rowId, next);
         return next;
     }
 
     // Takes the next value of a table's AUTOINCREMENT counter, creating the
     // table's row at 0 when it never had an insert.
     private nextSequenceValue(table: string): number {
-        const bumped = this.db.prepare('UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = ? RETURNING seq')
+        const bumped = this.prepared('UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = ? RETURNING seq')
             .get(table) as { seq: number } | undefined;
         if (bumped !== undefined) return bumped.seq;
-        this.db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, 0)').run(table);
-        return (this.db.prepare('UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = ? RETURNING seq')
+        this.prepared('INSERT INTO sqlite_sequence (name, seq) VALUES (?, 0)').run(table);
+        return (this.prepared('UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = ? RETURNING seq')
             .get(table) as { seq: number }).seq;
     }
 
     // Intern a key hash into rdb_keys, optionally backfilling public_key.
     private internKey(keyHash: string, publicKey?: string): number {
-        const existing = this.db.prepare(
+        const existing = this.prepared(
             `SELECT id, public_key AS pk FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE key_hash = ?`)
             .get(keyHash) as { id: number; pk: string | null } | undefined;
         if (existing !== undefined) {
             if (publicKey !== undefined && existing.pk === null) {
-                this.db.prepare(
+                this.prepared(
                     `UPDATE ${quoteId(DEFAULT_KEY_TABLE)} SET public_key = ? WHERE id = ?`)
                     .run(publicKey, existing.id);
             }
             return existing.id;
         }
-        const next = (this.db.prepare(
+        const next = (this.prepared(
             `SELECT COALESCE(MAX(id), 0) + 1 AS n FROM ${quoteId(DEFAULT_KEY_TABLE)}`)
             .get() as { n: number }).n;
-        this.db.prepare(
+        this.prepared(
             `INSERT INTO ${quoteId(DEFAULT_KEY_TABLE)} (id, key_hash, public_key) VALUES (?, ?, ?)`)
             .run(next, keyHash, publicKey ?? null);
         return next;
@@ -1152,7 +1186,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         // A (re)materialized row is live: active (reinstates a prior deleted /
         // ingestion_failure record for the same rowId).
         const activate = (): void => {
-            this.db.prepare(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'active' WHERE "row_hash" = ?`)
+            this.prepared(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'active' WHERE "row_hash" = ?`)
                 .run(action.rowId);
         };
         if (id !== undefined) activate();
@@ -1166,7 +1200,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
         // The stored author is read with the row, so that an action without an
         // author clears it only when it holds something.
-        const stored = id === undefined ? undefined : this.db.prepare(
+        const stored = id === undefined ? undefined : this.prepared(
             `SELECT ${meta.authorColumn !== undefined ? quoteId(meta.authorColumn) : '1'} AS author `
             + `FROM ${quoteId(action.table)} WHERE ${quoteId(meta.idColumn)} = ?`).get(id) as { author: unknown } | undefined;
         const exists = stored !== undefined;
@@ -1192,7 +1226,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             }
             if (assignments.length === 0) return;   // nothing to update
             params.push(id!);
-            this.db.prepare(
+            this.prepared(
                 `UPDATE ${quoteId(action.table)} SET ${assignments.join(', ')} `
                 + `WHERE ${quoteId(meta.idColumn)} = ?`).run(...params);
             this.rememberApply(meta, action.table, id!, 'update');
@@ -1212,13 +1246,13 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             insertParams.push(authorId!);
         }
         const placeholders = insertParams.map(() => '?').join(', ');
-        const inserted = this.db.prepare(
+        const inserted = this.prepared(
             insertCols.length === 0
                 ? `INSERT INTO ${quoteId(action.table)} DEFAULT VALUES RETURNING ${quoteId(meta.idColumn)} AS id`
                 : `INSERT INTO ${quoteId(action.table)} (${insertCols.map(quoteId).join(', ')}) `
                     + `VALUES (${placeholders}) RETURNING ${quoteId(meta.idColumn)} AS id`).get(...insertParams) as { id: number };
         if (id === undefined) {
-            this.db.prepare(`INSERT INTO ${quoteId(meta.syncTable)} ("row_hash", "id") VALUES (?, ?)`).run(action.rowId, inserted.id);
+            this.prepared(`INSERT INTO ${quoteId(meta.syncTable)} ("row_hash", "id") VALUES (?, ?)`).run(action.rowId, inserted.id);
             activate();
         }
         this.rememberApply(meta, action.table, inserted.id, 'insert');
@@ -1233,7 +1267,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const cols = [meta.idColumn, ...Object.keys(meta.columnTypes)];
         if (meta.authorColumn !== undefined && !cols.includes(meta.authorColumn)) cols.push(meta.authorColumn);
         const selected = cols.map((col) => `${quoteId(col)} AS ${quoteId(col)}`).join(', ');
-        const row = this.db.prepare(
+        const row = this.prepared(
             `SELECT ${selected} FROM ${quoteId(table)} WHERE ${quoteId(meta.idColumn)} = ?`).get(id) as { [column: string]: unknown } | undefined;
         // A value that can't be read is reported as null: this runs inside
         // apply() and the settle, which must not fail on a row that a write
@@ -1252,15 +1286,15 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         // later void-flip reinstatement reuses the same serial id. Status ->
         // deleted (the settle overrides to ingestion_failure for a reverted
         // insert orphan).
-        const local = this.db.prepare(`SELECT "id" AS id FROM ${quoteId(meta.syncTable)} WHERE "row_hash" = ?`)
+        const local = this.prepared(`SELECT "id" AS id FROM ${quoteId(meta.syncTable)} WHERE "row_hash" = ?`)
             .get(action.rowId) as { id: number } | undefined;
-        this.db.prepare(
+        this.prepared(
             `DELETE FROM ${quoteId(action.table)} WHERE ${quoteId(meta.idColumn)} = `
             + `(SELECT "id" FROM ${quoteId(meta.syncTable)} WHERE "row_hash" = ?)`).run(action.rowId);
         if (local !== undefined && this.pendingApply !== undefined) {
             this.pendingApply.push({ kind: 'delete', table: action.table, localId: local.id });
         }
-        this.db.prepare(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'deleted' WHERE "row_hash" = ?`)
+        this.prepared(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'deleted' WHERE "row_hash" = ?`)
             .run(action.rowId);
     }
 
@@ -1301,7 +1335,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const select = [...new Set(columns)].map((col) => quoteId(col)).join(', ');
         const orderSql = order.length === 0 ? '' : ` ORDER BY ${order.map((item) => `${quoteId(item.column)} ${item.direction.toUpperCase()}`).join(', ')}`;
         const limitSql = plan.limit === undefined ? '' : ` LIMIT ${plan.limit}`;
-        const rows = this.db.prepare(`SELECT ${select} FROM ${quoteId(plan.table)} WHERE ${whereSql}${orderSql}${limitSql}`).all(...params) as Array<{ [column: string]: unknown }>;
+        const rows = this.prepared(`SELECT ${select} FROM ${quoteId(plan.table)} WHERE ${whereSql}${orderSql}${limitSql}`).all(...params) as Array<{ [column: string]: unknown }>;
         return rows.map((row) => {
             const projected: ProjectedRow = { id: Number(row[meta.idColumn]) };
             for (const col of new Set(columns)) {
@@ -1341,7 +1375,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     }
 
     private anchorValues(meta: TableMeta, table: string, id: number, cached: { [column: string]: json.Literal | null } | undefined): { [column: string]: json.Literal | null } | undefined {
-        const exists = this.db.prepare(`SELECT 1 FROM ${quoteId(table)} WHERE ${quoteId(meta.idColumn)} = ?`).get(id);
+        const exists = this.prepared(`SELECT 1 FROM ${quoteId(table)} WHERE ${quoteId(meta.idColumn)} = ?`).get(id);
         if (exists !== undefined) return this.readLogicalRow(meta, table, id);
         return cached;
     }
@@ -1353,7 +1387,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     async recordWriter(record: WriterRecord): Promise<void> {
         this.ensureBookkeeping();
-        this.db.prepare('INSERT OR REPLACE INTO rdb_writer_record (id, writer_key_id, hash_suite, author) VALUES (1, ?, ?, ?)')
+        this.prepared('INSERT OR REPLACE INTO rdb_writer_record (id, writer_key_id, hash_suite, author) VALUES (1, ?, ?, ?)')
             .run(record.writerKeyId ?? null, record.hashSuite, record.author);
     }
 
@@ -1363,7 +1397,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     }
 
     private writerRecordNow(): WriterRecord | undefined {
-        const row = this.db.prepare('SELECT writer_key_id, hash_suite, author FROM rdb_writer_record WHERE id = 1').get() as
+        const row = this.prepared('SELECT writer_key_id, hash_suite, author FROM rdb_writer_record WHERE id = 1').get() as
             { writer_key_id: number | null; hash_suite: string; author: WriterRecord['author'] } | undefined;
         if (row === undefined) return undefined;
         return {
@@ -1415,8 +1449,8 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const written = this.interned(checkWrite(shape, this.writeContext(), { kind: 'insert', values }));
         const cols = Object.keys(written);
         const info = cols.length === 0
-            ? this.db.prepare(`INSERT INTO ${quoteId(table)} DEFAULT VALUES`).run()
-            : this.db.prepare(`INSERT INTO ${quoteId(table)} (${cols.map(quoteId).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+            ? this.prepared(`INSERT INTO ${quoteId(table)} DEFAULT VALUES`).run()
+            : this.prepared(`INSERT INTO ${quoteId(table)} (${cols.map(quoteId).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
                 .run(...cols.map((c) => writeParam(meta, c, written[c])));
         return Number(info.lastInsertRowid);
     }
@@ -1425,7 +1459,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const { meta, shape } = this.writeShape(table);
         const ctx = this.writeContext();
         checkWritable(shape, ctx);
-        if (this.db.prepare(`SELECT 1 FROM ${quoteId(table)} WHERE ${quoteId(meta.idColumn)} = ?`).get(id) === undefined) return false;
+        if (this.prepared(`SELECT 1 FROM ${quoteId(table)} WHERE ${quoteId(meta.idColumn)} = ?`).get(id) === undefined) return false;
         const row = this.readLogicalRow(meta, table, id);
         const author = meta.authorColumn === undefined ? undefined : row[meta.authorColumn];
         const written = this.interned(checkWrite(shape, ctx, {
@@ -1433,7 +1467,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         }));
         const cols = Object.keys(written);
         if (cols.length > 0) {
-            this.db.prepare(`UPDATE ${quoteId(table)} SET ${cols.map((c) => `${quoteId(c)} = ?`).join(', ')} WHERE ${quoteId(meta.idColumn)} = ?`)
+            this.prepared(`UPDATE ${quoteId(table)} SET ${cols.map((c) => `${quoteId(c)} = ?`).join(', ')} WHERE ${quoteId(meta.idColumn)} = ?`)
                 .run(...cols.map((c) => writeParam(meta, c, written[c])), id);
         }
         return true;
@@ -1444,14 +1478,14 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     private writerDelete(table: string, id: number): boolean {
         const { meta, shape } = this.writeShape(table);
         checkWritable(shape, this.writeContext());
-        return this.db.prepare(`DELETE FROM ${quoteId(table)} WHERE ${quoteId(meta.idColumn)} = ?`).run(id).changes > 0;
+        return this.prepared(`DELETE FROM ${quoteId(table)} WHERE ${quoteId(meta.idColumn)} = ?`).run(id).changes > 0;
     }
 
     // What the checks know of a table: its meta, read again when the schema
     // version changed, and its nullability and defaults from PRAGMA table_info.
     private writeShape(table: string): { meta: TableMeta; shape: TableShape } {
         this.freshMeta();
-        if (this.db.prepare('SELECT 1 FROM rdb_table_meta WHERE "table" = ?').get(table) === undefined) {
+        if (this.prepared('SELECT 1 FROM rdb_table_meta WHERE "table" = ?').get(table) === undefined) {
             throw new WriteRefusedError('unknown-table', `this target has no table '${table}'`);
         }
         const meta = this.loadMeta(table);
@@ -1477,7 +1511,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     private columnInfo(table: string): Map<string, { notNull: boolean; hasDefault: boolean }> {
         const cached = this.columnInfoCache.get(table);
         if (cached !== undefined && cached.version === this.metaVersion) return cached.columns;
-        const rows = this.db.prepare('SELECT name, "notnull" AS nn, dflt_value AS dflt FROM pragma_table_info(?)').all(table) as
+        const rows = this.prepared('SELECT name, "notnull" AS nn, dflt_value AS dflt FROM pragma_table_info(?)').all(table) as
             { name: string; nn: number; dflt: string | null }[];
         const columns = new Map(rows.map((r) => [r.name, { notNull: r.nn === 1, hasDefault: r.dflt !== null }]));
         this.columnInfoCache.set(table, { version: this.metaVersion, columns });
@@ -1485,13 +1519,13 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     }
 
     private writeContext(): WriteContext {
-        const config = this.db.prepare('SELECT enabled FROM rdb_capture_config').get() as { enabled: number } | undefined;
+        const config = this.prepared('SELECT enabled FROM rdb_capture_config').get() as { enabled: number } | undefined;
         return {
             record: this.writerRecordNow(),
             captureOn: this.capture && config?.enabled === 1,
             keys: {
-                hasId: (id) => this.db.prepare(`SELECT 1 FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE id = ?`).get(id) !== undefined,
-                idOf: (keyHash) => (this.db.prepare(`SELECT id FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE key_hash = ?`).get(keyHash) as
+                hasId: (id) => this.prepared(`SELECT 1 FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE id = ?`).get(id) !== undefined,
+                idOf: (keyHash) => (this.prepared(`SELECT id FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE key_hash = ?`).get(keyHash) as
                     { id: number } | undefined)?.id,
             },
         };
@@ -1506,7 +1540,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     async tableNames(member: string): Promise<{ [schemaName: string]: string }> {
         this.ensureBookkeeping();
-        const rows = this.db.prepare('SELECT "table" AS t, group_id AS g, schema_name AS s FROM rdb_table_meta').all() as
+        const rows = this.prepared('SELECT "table" AS t, group_id AS g, schema_name AS s FROM rdb_table_meta').all() as
             { t: string; g: string | null; s: string }[];
         return memberTableNames(member, rows.map((r) => ({ table: r.t, schemaName: r.s, ...(r.g !== null ? { groupId: r.g } : {}) })));
     }
@@ -1516,7 +1550,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     tableGroup(table: string): { groupId?: B64Hash; schemaName: string; anonymous: boolean } | undefined {
         this.ensureBookkeeping();
         this.freshMeta();
-        if (this.db.prepare('SELECT 1 FROM rdb_table_meta WHERE "table" = ?').get(table) === undefined) return undefined;
+        if (this.prepared('SELECT 1 FROM rdb_table_meta WHERE "table" = ?').get(table) === undefined) return undefined;
         const meta = this.loadMeta(table);
         return { ...(meta.groupId !== undefined ? { groupId: meta.groupId } : {}),
             schemaName: meta.schemaName, anonymous: meta.anonymous };
@@ -1525,7 +1559,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     // Whether the outbox holds a change; false without capture.
     private outboxHasRows(): boolean {
         if (!this.capture) return false;
-        return this.db.prepare('SELECT 1 FROM rdb_outbox LIMIT 1').get() !== undefined;
+        return this.prepared('SELECT 1 FROM rdb_outbox LIMIT 1').get() !== undefined;
     }
 
     async drainChanges(): Promise<CapturedBatch> {
@@ -1544,7 +1578,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     private readOutbox(): { rows: { id: number; tbl: string }[]; changes: CapturedChange[] } {
         this.freshMeta();
-        const rows = this.db.prepare(
+        const rows = this.prepared(
             'SELECT id, "table" AS tbl, local_id, op, changed, record FROM rdb_outbox ORDER BY id')
             .all() as { id: number; tbl: string; local_id: number; op: string; changed: string | null; record: string | null }[];
         const changes: CapturedChange[] = [];
@@ -1583,7 +1617,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     async resolveRow(table: string, localId: number): Promise<SyncMapping | undefined> {
         this.requireCapture();
         const meta = this.loadMeta(table);
-        const row = this.db.prepare(
+        const row = this.prepared(
             `SELECT "row_hash" AS rh, "uuid" AS uuid, "status" AS status FROM ${quoteId(meta.syncTable)} WHERE "id" = ?`)
             .get(localId) as { rh: string; uuid: string | null; status: string } | undefined;
         if (row === undefined) return undefined;
@@ -1593,10 +1627,10 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     async writeRecord(id: CapturedChangeId, record: ChangeRecord): Promise<void> {
         this.requireCapture();
         const run = this.db.transaction(() => {
-            const row = this.db.prepare('SELECT record FROM rdb_outbox WHERE id = ?').get(id) as { record: string | null } | undefined;
+            const row = this.prepared('SELECT record FROM rdb_outbox WHERE id = ?').get(id) as { record: string | null } | undefined;
             if (row === undefined) return;
             const prev = row.record === null ? undefined : JSON.parse(row.record) as ChangeRecord;
-            this.db.prepare('UPDATE rdb_outbox SET record = ? WHERE id = ?').run(JSON.stringify(mergeChangeRecord(prev, record)), id);
+            this.prepared('UPDATE rdb_outbox SET record = ? WHERE id = ?').run(JSON.stringify(mergeChangeRecord(prev, record)), id);
         });
         run.immediate();
     }
@@ -1605,7 +1639,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         this.requireCapture();
         const run = this.db.transaction(() => {
             const list = [...this.readEndObserves(groupId), hash];
-            this.db.prepare('INSERT INTO rdb_checkpoint (group_id, version, end_observes) VALUES (?, NULL, ?) '
+            this.prepared('INSERT INTO rdb_checkpoint (group_id, version, end_observes) VALUES (?, NULL, ?) '
                 + 'ON CONFLICT(group_id) DO UPDATE SET end_observes = excluded.end_observes')
                 .run(groupId, JSON.stringify(list));
         });
@@ -1618,7 +1652,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
     }
 
     private readEndObserves(groupId: B64Hash): B64Hash[] {
-        const row = this.db.prepare('SELECT end_observes AS list FROM rdb_checkpoint WHERE group_id = ?').get(groupId) as
+        const row = this.prepared('SELECT end_observes AS list FROM rdb_checkpoint WHERE group_id = ?').get(groupId) as
             { list: string | null } | undefined;
         return row?.list == null ? [] : JSON.parse(row.list) as B64Hash[];
     }
@@ -1637,17 +1671,17 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             // 2. The handled rows' failure events are read, and the rows leave
             // the outbox; the rest is read, by table and local id.
             const failures: OpEvent[] = [];
-            const recordOf = this.db.prepare('SELECT record FROM rdb_outbox WHERE id = ?');
+            const recordOf = this.prepared('SELECT record FROM rdb_outbox WHERE id = ?');
             for (const id of settle.consumed) {
                 const row = recordOf.get(id) as { record: string | null } | undefined;
                 const failure = row?.record == null ? undefined : (JSON.parse(row.record) as ChangeRecord).failure;
                 if (failure !== undefined) failures.push(failure);
             }
             for (const id of settle.consumed) {
-                this.db.prepare('DELETE FROM rdb_outbox WHERE id = ?').run(id);
+                this.prepared('DELETE FROM rdb_outbox WHERE id = ?').run(id);
             }
             const pending = new Map<string, RawOutboxRow[]>();
-            for (const row of this.db.prepare('SELECT "table" AS tbl, local_id, op, changed FROM rdb_outbox ORDER BY id').all() as RawOutboxRow[]) {
+            for (const row of this.prepared('SELECT "table" AS tbl, local_id, op, changed FROM rdb_outbox ORDER BY id').all() as RawOutboxRow[]) {
                 const key = row.tbl + '\u0000' + row.local_id;
                 pending.set(key, [...(pending.get(key) ?? []), row]);
             }
@@ -1657,14 +1691,14 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             // 3. The handled inserts' mappings, then the accepted deletes.
             for (const m of settle.inserts ?? []) {
                 const meta = this.loadMeta(m.table);
-                this.db.prepare(
+                this.prepared(
                     `INSERT INTO ${quoteId(meta.syncTable)} ("row_hash", "id", "uuid", "status") VALUES (?, ?, ?, ?) `
                     + `ON CONFLICT("row_hash") DO UPDATE SET "id" = excluded."id", "uuid" = excluded."uuid", "status" = excluded."status"`)
                     .run(m.rowId, m.localId, m.uuid === '' ? null : m.uuid, m.status ?? 'active');
             }
             for (const d of settle.deletes ?? []) {
                 const meta = this.loadMeta(d.table);
-                this.db.prepare(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'deleted' WHERE "row_hash" = ?`).run(d.rowId);
+                this.prepared(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'deleted' WHERE "row_hash" = ?`).run(d.rowId);
             }
             // 4. The rows of refused inserts that had no identity, and 5. the
             // reverts, each with its changes still in the outbox on top.
@@ -1690,7 +1724,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             this.pendingEvents = logged;
             // 8. The new checkpoints, and every group's end observes cleared.
             for (const { groupId, next } of settle.checkpoints ?? []) this.persistCheckpoint(groupId, next);
-            this.db.prepare('UPDATE rdb_checkpoint SET end_observes = NULL WHERE end_observes IS NOT NULL').run();
+            this.prepared('UPDATE rdb_checkpoint SET end_observes = NULL WHERE end_observes IS NOT NULL').run();
             this.setApplying(false);
         });
         run.immediate();
@@ -1721,9 +1755,9 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             this.upsertRow(revert.row);
             id = this.syncIdOf(meta.syncTable, revert.row.rowId);
         } else if (id !== undefined) {
-            this.db.prepare(`DELETE FROM ${table} WHERE ${idCol} = ?`).run(id);
+            this.prepared(`DELETE FROM ${table} WHERE ${idCol} = ?`).run(id);
             if (markDeleted && revert.rowId !== undefined) {
-                this.db.prepare(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'deleted' WHERE "row_hash" = ? AND "status" = 'active'`)
+                this.prepared(`UPDATE ${quoteId(meta.syncTable)} SET "status" = 'deleted' WHERE "row_hash" = ? AND "status" = 'active'`)
                     .run(revert.rowId);
             }
         }
@@ -1740,21 +1774,21 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         const table = quoteId(tableName);
         const idCol = quoteId(meta.idColumn);
         if (change.op === 'delete') {
-            this.db.prepare(`DELETE FROM ${table} WHERE ${idCol} = ?`).run(id);
+            this.prepared(`DELETE FROM ${table} WHERE ${idCol} = ?`).run(id);
             return;
         }
         const known = new Set([...Object.keys(meta.columnTypes), ...(meta.authorColumn !== undefined ? [meta.authorColumn] : [])]);
         const columns = Object.keys(change.changed === null ? {} : JSON.parse(change.changed) as object).filter((c) => known.has(c));
         const extract = (c: string): string => `json_extract(?, ${quoteText('$.' + JSON.stringify(c))})`;
         if (change.op === 'insert') {
-            this.db.prepare(
+            this.prepared(
                 `INSERT OR REPLACE INTO ${table} (${[idCol, ...columns.map(quoteId)].join(', ')}) `
                 + `VALUES (${['?', ...columns.map(extract)].join(', ')})`)
                 .run(id, ...columns.map(() => change.changed));
             return;
         }
         if (columns.length === 0) return;
-        this.db.prepare(`UPDATE ${table} SET ${columns.map((c) => `${quoteId(c)} = ${extract(c)}`).join(', ')} WHERE ${idCol} = ?`)
+        this.prepared(`UPDATE ${table} SET ${columns.map((c) => `${quoteId(c)} = ${extract(c)}`).join(', ')} WHERE ${idCol} = ?`)
             .run(...columns.map(() => change.changed), id);
     }
 
@@ -1768,13 +1802,13 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             if (change.op !== 'update') return false;
             if (change.changed !== null && w.column in (JSON.parse(change.changed) as object)) return false;
         }
-        const row = this.db.prepare(`SELECT ${quoteId(w.column)} AS v FROM ${quoteId(w.table)} WHERE ${quoteId(meta.idColumn)} = ?`)
+        const row = this.prepared(`SELECT ${quoteId(w.column)} AS v FROM ${quoteId(w.table)} WHERE ${quoteId(meta.idColumn)} = ?`)
             .get(w.localId) as { v: unknown } | undefined;
         if (row === undefined || typeof row.v !== 'string') return false;
         let canonical: string;
         try { canonical = json.toStringNormalized(JSON.parse(row.v) as json.Literal); } catch { return false; }
         if (canonical === row.v) return false;
-        this.db.prepare(`UPDATE ${quoteId(w.table)} SET ${quoteId(w.column)} = ? WHERE ${quoteId(meta.idColumn)} = ?`).run(canonical, w.localId);
+        this.prepared(`UPDATE ${quoteId(w.table)} SET ${quoteId(w.column)} = ? WHERE ${quoteId(meta.idColumn)} = ?`).run(canonical, w.localId);
         return true;
     }
 
@@ -1789,7 +1823,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
             + (q.limit !== undefined ? ' LIMIT ?' : '');
         const params: number[] = q.beforeId === undefined ? [q.afterId] : [q.afterId, q.beforeId];
         if (q.limit !== undefined) params.push(q.limit);
-        const rows = this.db.prepare(sql).all(...params) as {
+        const rows = this.prepared(sql).all(...params) as {
                 id: number; origin: string; direction: string; group_id: string; op_hash: string;
                 op_json: string | null; kind: string; tbl: string | null; row_hash: string | null;
                 local_id: number | null; writes: string | null; author: string | null; reason: string | null;
@@ -1904,7 +1938,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     private readOutboxIds(): { id: number; tbl: string }[] {
         try {
-            return this.db.prepare('SELECT id, "table" AS tbl FROM rdb_outbox ORDER BY id').all() as { id: number; tbl: string }[];
+            return this.prepared('SELECT id, "table" AS tbl FROM rdb_outbox ORDER BY id').all() as { id: number; tbl: string }[];
         } catch {
             return [];
         }
@@ -1912,7 +1946,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     private outboxMaxId(): number {
         try {
-            return (this.db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM rdb_outbox').get() as { m: number }).m;
+            return (this.prepared('SELECT COALESCE(MAX(id), 0) AS m FROM rdb_outbox').get() as { m: number }).m;
         } catch {
             return 0;   // outbox not present yet
         }
@@ -1956,7 +1990,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         this.ensureBookkeeping();
         const meta = this.findMeta(table);
         if (meta === undefined) return undefined;
-        const row = this.db.prepare(`SELECT "row_hash" AS rh, "status" AS status FROM ${quoteId(meta.syncTable)} WHERE "id" = ?`)
+        const row = this.prepared(`SELECT "row_hash" AS rh, "status" AS status FROM ${quoteId(meta.syncTable)} WHERE "id" = ?`)
             .get(id) as { rh: string; status: SyncStatus } | undefined;
         return row === undefined ? undefined : { rowHash: row.rh, status: row.status };
     }
@@ -1965,7 +1999,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
         this.ensureBookkeeping();
         const meta = this.findMeta(table);
         if (meta === undefined) return undefined;
-        const row = this.db.prepare(`SELECT "id" AS id FROM ${quoteId(meta.syncTable)} WHERE "row_hash" = ?`)
+        const row = this.prepared(`SELECT "id" AS id FROM ${quoteId(meta.syncTable)} WHERE "row_hash" = ?`)
             .get(rowHash) as { id: number } | undefined;
         return row?.id;
     }
@@ -1981,7 +2015,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     async keyHashForId(_domain: string, id: number): Promise<string | undefined> {
         this.ensureBookkeeping();
-        const row = this.db.prepare(
+        const row = this.prepared(
             `SELECT key_hash AS kh FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE id = ?`)
             .get(id) as { kh: string } | undefined;
         return row?.kh;
@@ -1989,7 +2023,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     async publicKeyForId(_domain: string, id: number): Promise<string | undefined> {
         this.ensureBookkeeping();
-        const row = this.db.prepare(
+        const row = this.prepared(
             `SELECT public_key AS pk FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE id = ?`)
             .get(id) as { pk: string | null } | undefined;
         return row?.pk ?? undefined;
@@ -1997,7 +2031,7 @@ export class SqliteTarget implements MaterializationTarget, MaterializedChangeSo
 
     async idForKeyHash(_domain: string, keyHash: string): Promise<number | undefined> {
         this.ensureBookkeeping();
-        const row = this.db.prepare(
+        const row = this.prepared(
             `SELECT id FROM ${quoteId(DEFAULT_KEY_TABLE)} WHERE key_hash = ?`)
             .get(keyHash) as { id: number } | undefined;
         return row?.id;

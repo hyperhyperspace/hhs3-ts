@@ -12,6 +12,8 @@
 // it works as --keystore, and import takes any keystore file, a host's
 // keys.json too. Neither asks for a passphrase.
 
+// First, before any better-sqlite3 code runs: refuses a Node it would crash on.
+import "../src/node_floor.js";
 import { promises as fs } from "node:fs";
 import { resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";

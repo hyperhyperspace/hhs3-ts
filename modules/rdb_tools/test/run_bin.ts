@@ -22,10 +22,11 @@ function loaderArgs(): string[] {
 
 // Runs a bin from source, through the same loader as the tests, in `cwd`
 // (the module folder by default). The loader resolves from `cwd`, so another
-// folder has to be inside the module (test-build/ is).
-export function runBin(bin: 'rpack' | 'rhost' | 'rkeys', args: string[], input?: string, cwd = MODULE_DIR): Promise<Run> {
+// folder has to be inside the module (test-build/ is). `nodeArgs` are flags
+// for node itself, given before the loader's.
+export function runBin(bin: 'rdb' | 'rpack' | 'rhost' | 'rkeys', args: string[], input?: string, cwd = MODULE_DIR, nodeArgs: string[] = []): Promise<Run> {
     return new Promise((done, fail) => {
-        const child = spawn(process.execPath, [...loaderArgs(), resolve(MODULE_DIR, 'bin', `${bin}.ts`), ...args], {
+        const child = spawn(process.execPath, [...nodeArgs, ...loaderArgs(), resolve(MODULE_DIR, 'bin', `${bin}.ts`), ...args], {
             cwd,
             env: process.env,
             stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],

@@ -15,6 +15,8 @@ This module offers four command-line tools:
 
 ## Build
 
+The tools need Node.js 22.14.0 or later (23.6.0 or later on Node 23), the first releases with Node-API 10, which better-sqlite3 13 is built for. On an older Node each tool exits with a message saying so.
+
 From the monorepo root:
 
 ```

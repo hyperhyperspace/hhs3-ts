@@ -2,6 +2,8 @@
 
 The Node platform for [rhost](../rhost): an app folder, with a SQLite replica and a SQLite projection per host, the keystore, the Node mesh, a lock file, and the `run/rhost.sock` server.
 
+Installing it needs Node 22.14.0 or later, and an `allowScripts` entry when installing from a lockfile: see [Building](../../README.md#building).
+
 ```
 my-app/
   app.json  catalogs/

@@ -22,6 +22,8 @@
 // keystore (~/.rdb/keys.json, RDB_KEYSTORE, or --keystore). `export` writes
 // the release file of a release made by hand in the rdb REPL.
 
+// First, before any better-sqlite3 code runs: refuses a Node it would crash on.
+import "../src/node_floor.js";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
