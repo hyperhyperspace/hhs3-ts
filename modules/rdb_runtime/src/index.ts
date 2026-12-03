@@ -119,8 +119,19 @@ export {
 } from "./session/prompts.js";
 export { rootCtx, nameOrHashRef } from "./session/root_context.js";
 
-export type { KeyVault, KeyRecord } from "./keys/key_vault.js";
+export type { KeyVault, KeyRecord, KeyImport, SealedKeyVault, StoredKeyRecord } from "./keys/key_vault.js";
 export { MemoryKeyVault } from "./keys/memory_key_vault.js";
+export {
+    sealIdentity,
+    unsealIdentity,
+    resolveKeyRef,
+    copyStoredKeyRecord,
+    isStoredKeyRecord,
+    planKeyImport,
+    KeyImportError,
+    formatKeystoreFile,
+    parseKeystoreFile,
+} from "./keys/sealed_keys.js";
 export {
     encodePublicKey,
     decodePublicKey,

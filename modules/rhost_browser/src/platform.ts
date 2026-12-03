@@ -13,7 +13,6 @@ import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
 import { createBrowserMesh, type BrowserMeshOptions } from "@hhs3/mesh_browser";
 import { IdbTarget } from "@hhs3/rdb_adapter_idb";
 import type { FileDirectory } from "@hhs3/rdb_projection";
-import type { KeyVault } from "@hhs3/rdb_runtime";
 import {
     Rhost,
     type Connection, type FilesMountConfig, type HostKeyConfig, type HostPlatform, type ProjectionConfig,
@@ -93,7 +92,7 @@ export class BrowserPlatform implements HostPlatform {
     private readonly locks: WebLockManager;
     private readonly Channel: BrowserChannelCtor;
     private readonly appName: string;
-    private vault: Promise<KeyVault> | undefined;
+    private vault: Promise<IdbKeyStore> | undefined;
     // Hosts whose Web Lock this tab's serve() callback is inside.
     private readonly serveHolds = new Set<string>();
     private readonly sessions = new Map<string, Session>();
@@ -133,7 +132,7 @@ export class BrowserPlatform implements HostPlatform {
         options.signal?.addEventListener('abort', () => { void this.discard(); });
     }
 
-    keyVault(): Promise<KeyVault> {
+    keyVault(): Promise<IdbKeyStore> {
         this.vault ??= IdbKeyStore.open(this.keystoreLocation, this.factory, hashSuite);
         return this.vault;
     }
@@ -359,8 +358,7 @@ export class BrowserPlatform implements HostPlatform {
 
     async close(): Promise<void> {
         if (this.vault !== undefined) {
-            const vault = await this.vault;
-            if (vault instanceof IdbKeyStore) vault.close();
+            (await this.vault).close();
             this.vault = undefined;
         }
         await this.hosts.close();

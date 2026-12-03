@@ -50,7 +50,7 @@ await app.start();
   - `listen` serves `run/rhost.sock`.
 - **`run/rhost.sock`** is a Unix socket under the host folder, mode `0600`, answering rhost's read-only client protocol. It is created when the host starts and removed when it stops; a stale file is replaced, since the lock is held. On Windows the same path maps to a named pipe (untested). A socket path longer than the system's limit (103 bytes on macOS, 107 on Linux) is refused with the limit named. `socketPath(dir, name)` gives the path.
 - Also here, and used by rdb_tools:
-  - `KeyStore`, `defaultKeystorePath()` and the identity encoders;
+  - `KeyStore`, `defaultKeystorePath()` and the identity encoders. `KeyStore` holds the same sealed records as the browser's keystore, and imports and exports them the same way (see [rhost_browser's Keys](../rhost_browser#keys));
   - `createNodeSyncMeshFactory()`;
   - `acquireLock` and `lockHolder`;
   - `hostDir(dir, name)`, `checkHostName(name)`, and `readLock(dir, name)`, which returns the live pid serving a host.

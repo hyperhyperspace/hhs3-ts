@@ -34,7 +34,8 @@
     "@hhs3/rdb": "^0.1.0",
     "@hhs3/rdb_lang": "^0.1.0",
     "@hhs3/replica": "^0.1.0",
-    "@hhs3/std_types": "^0.1.0"
+    "@hhs3/std_types": "^0.1.0",
+    "@noble/hashes": "^2.0.1"
   },
   "devDependencies": {
     "@hhs3/util": "^0.1.0",

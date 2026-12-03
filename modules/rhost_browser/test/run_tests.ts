@@ -3,13 +3,16 @@ import "fake-indexeddb/auto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
 import { testing } from "@hhs3/util";
 import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 import type { BroadcastChannelCtor } from "@hhs3/mesh_bc";
 import { createBrowserMesh } from "@hhs3/mesh_browser";
 import type { RCatalogImpl } from "@hhs3/rdb";
 import { MemoryDirectory } from "@hhs3/rdb_projection";
-import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
+import {
+    formatKeystoreFile, KeyImportError, MemoryKeyVault, parseKeystoreFile, RdbRuntime, type StoredKeyRecord,
+} from "@hhs3/rdb_runtime";
 import { CAPTURE_CONFIG, FORMAT_KEY, IdbTarget } from "@hhs3/rdb_adapter_idb";
 import {
     OutdatedProjectionError, Rhost, TARGET_FORMAT,
@@ -18,7 +21,7 @@ import {
 import { browserProjectionDatabase, browserReplicaDatabase } from "@hhs3/rhost_client";
 import { exportRelease, type ReleaseFile } from "@hhs3/rpack";
 
-import { browserPlatform, createQueueLocks, serve, type BrowserFiles } from "../src/index.js";
+import { browserPlatform, createQueueLocks, IdbKeyStore, serve, type BrowserFiles } from "../src/index.js";
 
 const EDITOR_SQL = resolve('../rdb/examples/editor.sql');
 
@@ -196,6 +199,36 @@ async function dropFormatRecord(name: string): Promise<void> {
         db.close();
     }
 }
+
+// A key the rkeys bin made and exported (`rkeys create alice`, then `rkeys
+// export alice`), with the passphrase 'alice pw'.
+const RKEYS_EXPORT = `{
+  "version": 1,
+  "keys": [
+    {
+      "label": "alice",
+      "keyId": "qWUnr7AjycS8f6GfgDT8XeCYj303da7RiekmLGX3XhU=",
+      "publicKey": {
+        "suite": "ed25519",
+        "key": "bEeTlVmr07GKIBBl9FjutHzyuRAajyJZ7ZdBe00cVPE="
+      },
+      "kdf": {
+        "name": "scrypt",
+        "salt": "cJqt3QWc9KwqDuk5/U7TYw==",
+        "N": 32768,
+        "r": 8,
+        "p": 1,
+        "dkLen": 32
+      },
+      "aead": {
+        "name": "chacha20-poly1305",
+        "nonce": "gWEuslqo/KM845Ck",
+        "ciphertext": "SmCCcH3W21RQqWwNX8tyAyr5pcafbcAR5yzIHMxbez+lp2gbg44zLnTHD5G4a1f6lX/36qMeGMqGRnjNFqsFUSMNfK5iHMWDKPTi0XUotLWRY5GBKSU3GmptONyucSpl0U0+P8+KbiesZFE2NMH6jqRmAp+17FNlSe7yP4v/kuImr+SYOwBBfu4kH4rVDXBfEfGt9gxNSO03FzxlySdLc8Q="
+      }
+    }
+  ]
+}
+`;
 
 const tests: { name: string; invoke: () => Promise<void> }[] = [
     {
@@ -507,6 +540,72 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
             } finally {
                 await app.close();
                 await platform.close();
+            }
+        },
+    },
+    {
+        name: '[RHOST_BROWSER06] the keystore takes in an rkeys export as it is, lists whole records that move to another keystore, and refuses an import with a bad record whole',
+        invoke: async () => {
+            await resetDatabases();
+            const hashSuite = createBasicCrypto().hash(HASH_SHA256);
+            const open = () => browserPlatform({
+                name: 'keys', releases: [], locks: createQueueLocks(), files: memoryFiles().files, BroadcastChannel: FakeBroadcastChannel,
+            });
+            const platform = open();
+            const other = await IdbKeyStore.open('other-keys', indexedDB, hashSuite);
+            try {
+                const vault = await platform.keyVault();
+                const exported = parseKeystoreFile(RKEYS_EXPORT, 'the rkeys export');
+                const alice = exported[0]!;
+                assertEquals(JSON.stringify(await vault.importRecords(exported)), JSON.stringify([{ label: 'alice', keyId: alice.keyId, present: false }]),
+                    'the platform keystore imports alice');
+                assertEquals((await vault.unlock('alice', 'alice pw')).keyId, alice.keyId, 'who unlocks with the passphrase rkeys made her with');
+                assertEquals(JSON.stringify(vault.resolveRecord('alice')), JSON.stringify(alice), 'the record is kept whole');
+                assertEquals(JSON.stringify(await vault.importRecords(exported)), JSON.stringify([{ label: 'alice', keyId: alice.keyId, present: true }]),
+                    'importing her again is a no-op');
+
+                await vault.create('bob', 'bob pw');
+                const moved = await other.importRecords(parseKeystoreFile(formatKeystoreFile(vault.list()), 'the export'));
+                assertEquals(moved.map((key) => key.label).join(','), 'alice,bob', 'a keystore file of list() moves both keys');
+                assertEquals((await other.unlock('bob', 'bob pw')).keyId, vault.resolveRecord('bob').keyId, 'bob unlocks in the other keystore');
+
+                await other.create('carol', 'carol pw');
+                const carol = other.resolveRecord('carol');
+                const otherId = (alice.keyId.startsWith('A') ? 'B' : 'A') + alice.keyId.slice(1);
+                const before = JSON.stringify(vault.list());
+                let refused: unknown;
+                try {
+                    await vault.importRecords([
+                        carol,
+                        { ...alice, label: 'alias' },
+                        { ...carol, label: 'bob' },
+                        { ...alice, label: 'forged', keyId: otherId },
+                        { label: 'junk' } as unknown as StoredKeyRecord,
+                    ]);
+                } catch (e) {
+                    refused = e;
+                }
+                assertTrue(refused instanceof KeyImportError, `an import with bad records is refused (${String(refused)})`);
+                assertEquals((refused as KeyImportError).problems.join(' | '), [
+                    "Key 'alias' is already held as 'alice'",
+                    "Key label 'bob' already exists with another key",
+                    "Key 'forged' does not match its public key",
+                    'Entry 5 is not a key record',
+                ].join(' | '), 'naming every bad record');
+                assertEquals(JSON.stringify(vault.list()), before, 'and imports nothing, not even carol');
+            } finally {
+                other.close();
+                await platform.close();
+            }
+
+            const reopened = open();
+            try {
+                const vault = await reopened.keyVault();
+                assertEquals(vault.list().map((key) => key.label).sort().join(','), 'alice,bob', 'the keys are in IndexedDB');
+                assertEquals((await vault.unlock('alice', 'alice pw')).keyId, parseKeystoreFile(RKEYS_EXPORT, 'the rkeys export')[0]!.keyId,
+                    'and alice unlocks after a reopen');
+            } finally {
+                await reopened.close();
             }
         },
     },

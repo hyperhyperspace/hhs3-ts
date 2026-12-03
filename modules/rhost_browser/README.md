@@ -50,6 +50,25 @@ A key stored without a passphrase unlocks with `''`. `prompt` calls the `prompt`
 
 Other tabs use [rhost_client_browser](../rhost_client_browser).
 
+## Keys
+
+`platform.keyVault()` is an `IdbKeyStore` on `rhost-<app>-keys`. It holds the same records as Node's keystore file (`~/.rdb/keys.json`): the label, key id and public key in the clear, and the key pair sealed with its passphrase (scrypt, then ChaCha20-Poly1305 with the key id as associated data). So a key moves between the command line and the browser as it is, and unlocks with the passphrase it was made with. Both keystores are rdb_runtime's `SealedKeyVault`:
+
+- `list()` and `resolveRecord()` return whole records, still sealed, so a page can export them.
+- `importRecords(records)` adds records from another keystore without their passphrases. It checks every record before writing any, as [`rkeys import`](../rdb_tools#rkeys) does: a record whose key id doesn't match its public key, a label the keystore holds for another key, or a key it holds under another label throws a `KeyImportError` that names each one, and nothing is imported. A key it already holds under the same label comes back as `present` and is left as it is.
+
+rdb_runtime's `parseKeystoreFile(text, source)` reads a keystore file (an `rkeys export`, or a whole `keys.json`), and `formatKeystoreFile(records)` writes one that `rkeys import` takes:
+
+```ts
+import { formatKeystoreFile, parseKeystoreFile } from '@hhs3/rdb_runtime';
+
+const vault = await platform.keyVault();
+await vault.importRecords(parseKeystoreFile(await file.text(), file.name));   // from `rkeys export me`
+const text = formatKeystoreFile([vault.resolveRecord('me')]);                 // for `rkeys import`
+```
+
+A keystore reads its records when it opens, so a key another tab imports shows up in this one after a reload.
+
 ## Test
 
 ```

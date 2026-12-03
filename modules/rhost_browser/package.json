@@ -36,8 +36,7 @@
     "@hhs3/replica": "^0.1.0",
     "@hhs3/rhost": "^0.1.0",
     "@hhs3/rhost_client": "^0.1.0",
-    "@hhs3/rpack": "^0.1.0",
-    "@noble/hashes": "^2.0.1"
+    "@hhs3/rpack": "^0.1.0"
   },
   "devDependencies": {
     "@hhs3/rdb": "^0.1.0",

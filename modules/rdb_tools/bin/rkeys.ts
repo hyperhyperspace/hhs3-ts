@@ -18,8 +18,11 @@ import { promises as fs } from "node:fs";
 import { resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";
 
-import { createBasicCrypto, HASH_SHA256, keyIdFromPublicKey } from "@hhs3/crypto";
-import { decodePublicKey, defaultKeystorePath, KeyStore, type StoredKeyRecord } from "@hhs3/rhost_node";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import {
+    formatKeystoreFile, KeyImportError, parseKeystoreFile, resolveKeyRef, type KeyImport, type StoredKeyRecord,
+} from "@hhs3/rdb_runtime";
+import { defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 
 import { ttyPrompter } from "../src/host/tty_prompter.js";
 
@@ -137,9 +140,9 @@ async function exportCommand(store: Store, args: string[]): Promise<number> {
     const records: StoredKeyRecord[] = [];
     for (const ref of parsed.positional) {
         const record = store.keys.resolveRecord(ref);
-        if (!records.includes(record)) records.push(record);
+        if (!records.some((held) => held.keyId === record.keyId)) records.push(record);
     }
-    const text = JSON.stringify({ version: 1, keys: records }, undefined, 2) + '\n';
+    const text = formatKeystoreFile(records);
 
     const out = single(parsed, '--out');
     if (out === undefined) {
@@ -156,56 +159,22 @@ async function exportCommand(store: Store, args: string[]): Promise<number> {
     return 0;
 }
 
-function isKeyRecord(value: unknown): value is StoredKeyRecord {
-    if (typeof value !== 'object' || value === null) return false;
-    const record = value as Partial<StoredKeyRecord>;
-    return typeof record.label === 'string'
-        && typeof record.keyId === 'string'
-        && typeof record.publicKey?.suite === 'string'
-        && typeof record.publicKey?.key === 'string'
-        && typeof record.kdf === 'object' && record.kdf !== null
-        && typeof record.aead === 'object' && record.aead !== null;
-}
-
-function parseKeystoreFile(text: string, source: string): StoredKeyRecord[] {
-    let data: unknown;
-    try {
-        data = JSON.parse(text);
-    } catch {
-        throw new Error(`${source} is not JSON`);
-    }
-    const file = data as { version?: unknown; keys?: unknown };
-    if (typeof data !== 'object' || data === null || file.version !== 1 || !Array.isArray(file.keys)) {
-        throw new Error(`${source} is not a keystore file (version 1, with a keys list)`);
-    }
-    file.keys.forEach((record, i) => {
-        if (!isKeyRecord(record)) throw new Error(`${source}: entry ${i + 1} is not a key record`);
-    });
-    return file.keys as StoredKeyRecord[];
-}
-
 // The records `refs` name, by label or key id prefix, as KeyStore resolves them.
 function pick(records: StoredKeyRecord[], refs: string[], source: string): StoredKeyRecord[] {
     const picked: StoredKeyRecord[] = [];
     for (const ref of refs) {
-        const normalized = ref.startsWith('#') ? ref.slice(1) : ref;
-        const byLabel = records.filter((record) => record.label === normalized);
-        const matches = byLabel.length === 1 ? byLabel : records.filter((record) => record.keyId.startsWith(normalized));
-        if (matches.length === 0) throw new Error(`No key '${ref}' in ${source}`);
-        if (matches.length > 1) throw new Error(`Ambiguous key prefix '${ref}' in ${source}`);
-        if (!picked.includes(matches[0]!)) picked.push(matches[0]!);
+        let record: StoredKeyRecord;
+        try {
+            record = resolveKeyRef(records, ref);
+        } catch (e) {
+            throw new Error(`${(e as Error).message} in ${source}`);
+        }
+        if (!picked.includes(record)) picked.push(record);
     }
     return picked;
 }
 
-function matchesPublicKey(record: StoredKeyRecord): boolean {
-    try {
-        return keyIdFromPublicKey(decodePublicKey(record.publicKey), hashSuite) === record.keyId;
-    } catch {
-        return false;
-    }
-}
-
+// The keystore checks every record before writing any (planKeyImport).
 async function importCommand(store: Store, args: string[]): Promise<number> {
     const parsed = parseArgs(args, [], []);
     const [file, ...refs] = parsed.positional;
@@ -214,43 +183,16 @@ async function importCommand(store: Store, args: string[]): Promise<number> {
     const records = parseKeystoreFile(file === '-' ? await readStdin() : await fs.readFile(file, 'utf8'), source);
     const picked = refs.length === 0 ? records : pick(records, refs, source);
 
-    // Every record is checked before anything is written: a refusal imports none.
-    const held = [...store.keys.list()];
-    const problems: string[] = [];
-    const plan: { record: StoredKeyRecord; present: boolean }[] = [];
-    for (const record of picked) {
-        if (!matchesPublicKey(record)) {
-            problems.push(`Key '${record.label}' in ${source} does not match its public key`);
-            continue;
-        }
-        const sameLabel = held.find((key) => key.label === record.label);
-        if (sameLabel !== undefined) {
-            if (sameLabel.keyId === record.keyId) plan.push({ record, present: true });
-            else problems.push(`Key label '${record.label}' already exists in ${store.path} with another key`);
-            continue;
-        }
-        const sameKey = held.find((key) => key.keyId === record.keyId);
-        if (sameKey !== undefined) {
-            problems.push(`Key '${record.label}' is already in ${store.path} as '${sameKey.label}'`);
-            continue;
-        }
-        held.push(record);
-        plan.push({ record, present: false });
-    }
-    if (problems.length > 0) {
-        for (const problem of problems) print(problem, stderr);
-        print('Nothing was imported', stderr);
+    let imports: KeyImport[];
+    try {
+        imports = await store.keys.importRecords(picked);
+    } catch (e) {
+        if (!(e instanceof KeyImportError)) throw e;
+        for (const problem of e.problems) print(problem, stderr);
+        print(`Nothing was imported into ${store.path}`, stderr);
         return 1;
     }
-
-    for (const { record, present } of plan) {
-        if (present) {
-            print(`${record.label} already present`);
-        } else {
-            await store.keys.importRecord(record);
-            print(`imported ${record.label}`);
-        }
-    }
+    for (const { label, present } of imports) print(present ? `${label} already present` : `imported ${label}`);
     return 0;
 }
 

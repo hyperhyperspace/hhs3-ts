@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { chacha20Poly1305, createIdentity, random, SIGNING_ED25519, type PublicKey } from "@hhs3/crypto";
 import { formatReleases, OutdatedProjectionError, TARGET_FORMAT } from "@hhs3/rhost";
 import { SqliteTarget } from "@hhs3/rdb_adapter_sqlite";
+import { formatKeystoreFile } from "@hhs3/rdb_runtime";
 import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 import {
     LineDecoder, decodeServerMessage, encodeMessage, type HostStatus, type ServerMessage,
@@ -317,12 +318,17 @@ const tests: { name: string; invoke: () => Promise<void> }[] = [
         name: '[RHOST_NODE06] unlock refuses a sealed key pair that does not match the record key id',
         invoke: async () => {
             await withDir('rh-keys-', async (dir) => {
-                const keys = await KeyStore.open(join(dir, 'keys.json'), hashSuite);
+                // An import refuses one key under two labels, so the records
+                // are written into the file, as someone who can write it could.
                 const a = await createIdentity(SIGNING_ED25519, hashSuite);
                 const b = await createIdentity(SIGNING_ED25519, hashSuite);
-                await keys.importRecord(sealRecord('a', a.keyId, a.publicKey, a, 'pw'));
-                await keys.importRecord(sealRecord('swapped', a.keyId, a.publicKey, b, 'pw'));
-                await keys.importRecord(sealRecord('mixed', a.keyId, a.publicKey, { publicKey: a.publicKey, secretKey: b.secretKey }, 'pw'));
+                const path = join(dir, 'keys.json');
+                await fs.writeFile(path, formatKeystoreFile([
+                    sealRecord('a', a.keyId, a.publicKey, a, 'pw'),
+                    sealRecord('swapped', a.keyId, a.publicKey, b, 'pw'),
+                    sealRecord('mixed', a.keyId, a.publicKey, { publicKey: a.publicKey, secretKey: b.secretKey }, 'pw'),
+                ]));
+                const keys = await KeyStore.open(path, hashSuite);
 
                 assertEquals((await keys.unlock('a', 'pw')).keyId, a.keyId, 'an honest record unlocks');
 

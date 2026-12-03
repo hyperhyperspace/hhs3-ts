@@ -101,8 +101,9 @@ export const rkeysTests = [
                 const bBefore = await fs.readFile(b, 'utf8');
                 const sameKey = await rkeys(b, ['import', relabeled]);
                 assertEquals(sameKey.code, 1, 'a key held under another label fails');
-                assertTrue(sameKey.stderr.includes("Key 'alias' is already in") && sameKey.stderr.includes("as 'alice'"),
+                assertTrue(sameKey.stderr.includes("Key 'alias' is already held as 'alice'"),
                     `and names the label it has (${sameKey.stderr})`);
+                assertTrue(sameKey.stderr.includes(`Nothing was imported into ${b}`), `and the keystore it left alone (${sameKey.stderr})`);
                 assertEquals(await fs.readFile(b, 'utf8'), bBefore, 'and imports nothing');
 
                 const edited = join(dir, 'edited.keys');
@@ -111,8 +112,7 @@ export const rkeysTests = [
                 const d = store('d');
                 const forged = await rkeys(d, ['import', edited]);
                 assertEquals(forged.code, 1, 'a record whose key id does not match its public key fails');
-                assertTrue(forged.stderr.includes("Key 'alice' in") && forged.stderr.includes('does not match its public key'),
-                    `and says which (${forged.stderr})`);
+                assertTrue(forged.stderr.includes("Key 'alice' does not match its public key"), `and says which (${forged.stderr})`);
                 assertEquals(await labels(d), '', 'and imports neither record');
 
                 const piped = await rkeys(a, ['export', 'alice', 'bob', 'alice']);

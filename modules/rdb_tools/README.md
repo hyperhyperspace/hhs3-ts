@@ -234,7 +234,7 @@ rkeys --keystore my-app/keys.json list     # an app that keeps its own keystore
 
 - **`create`** refuses a label the keystore already has before asking for the passphrase. Without a terminal it needs `--passphrase-stdin`.
 - **`export`** writes a keystore file holding the chosen keys, still encrypted with their passphrases, so it asks for none. The file works as `--keystore`, and only the user can read it. `--out` refuses an existing file.
-- **`import`** takes any keystore file, or `-` for stdin: an export, or another keystore such as a staging app's `keys.json`. With labels it brings only those keys. It checks every key before writing any. A key whose id doesn't match its public key, a label the keystore holds for another key, or a key it holds under another label refuses the whole import. A key it already holds under the same label is skipped. The sealed secret can't be checked without its passphrase: unlocking a key, in any of the tools, checks that the decrypted key pair matches its key id.
+- **`import`** takes any keystore file, or `-` for stdin: an export, or another keystore such as a staging app's `keys.json`. With labels it brings only those keys. It checks every key before writing any. A key whose id doesn't match its public key, a label the keystore holds for another key, or a key it holds under another label refuses the whole import. A key it already holds under the same label is skipped. The sealed secret can't be checked without its passphrase: unlocking a key, in any of the tools, checks that the decrypted key pair matches its key id. A browser app's keystore takes the same files, and what it exports imports here (see [rhost_browser's Keys](../rhost_browser#keys)).
 
 ## Test
 
