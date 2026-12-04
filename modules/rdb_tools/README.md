@@ -47,7 +47,7 @@ npm run build
 npm link --workspace=@hhs3/rdb_tools
 ```
 
-This compiles `src/` and the bins in `bin/` to `dist/` and links the `rdb`, `rpack`, `rhost` and `rkeys` bins into `node_modules/.bin/`.
+This compiles `src/` and the bins in `bin/` to `dist/`, and links the checkout into npm's global folder, which puts the `rdb`, `rpack`, `rhost` and `rkeys` bins on the PATH. A global install from npm claims the same commands, so remove the link first (`npm rm -g @hhs3/rdb_tools`) to switch to it, and the other way round.
 
 ## Run
 

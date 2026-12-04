@@ -248,9 +248,17 @@ hash      | prev      | op                                | status
 
 To experiment with C-SQL immediately with zero setup, open the [live browser REPL demo](https://www.hyperhyperspace.org/db-demo/) ([`rdb_repl_web`](../rdb_repl_web)).
 
-### Building from the monorepo
+### Installing the tools
 
-Rdb's CLI tools require **Node.js 22.14.0+** (or 23.6.0+ / 24 LTS). Standalone npm packaging for `rdb_tools` is in progress; for now, build and link the tools from the monorepo root:
+Rdb's CLI tools require **Node.js 22.14.0+** (or 23.6.0+ / 24 LTS). Install them from npm:
+
+```bash
+npm install -g @hhs3/rdb_tools
+```
+
+This makes four commands available: **`rdb`**, **`rpack`**, **`rhost`**, and **`rkeys`**, documented in full in [`rdb_tools`](../rdb_tools#install), which also shows how to run them with `npx` or pin them in an app's repository.
+
+To work on Rdb itself, build and link the tools from the monorepo root instead:
 
 ```bash
 npm install
@@ -258,17 +266,17 @@ npm run build
 npm link --workspace=@hhs3/rdb_tools
 ```
 
-This makes four commands available: **`rdb`**, **`rpack`**, **`rhost`**, and **`rkeys`** (documented in full in [`rdb_tools`](../rdb_tools)).
-
 ### Interactive C-SQL, sync, and projection (`rdb` & `rkeys`)
 
-Create signing keys in your keystore (`~/.rdb/keys.json` by default), run [`examples/editor_with_attachs.sql`](./examples/editor_with_attachs.sql) into a new SQLite-backed workspace, and open the interactive REPL:
+Download [`examples/editor_with_attachs.sql`](./examples/editor_with_attachs.sql) (in a checkout of the monorepo it's in `modules/rdb/examples/`), create signing keys in your keystore (`~/.rdb/keys.json` by default), run the script into a new SQLite-backed workspace, and open the interactive REPL:
 
 ```bash
+curl -O https://raw.githubusercontent.com/hyperhyperspace/hhs3-ts/main/modules/rdb/examples/editor_with_attachs.sql
+
 rkeys create admin
 rkeys create santi
 
-rdb demo.db -k -f modules/rdb/examples/editor_with_attachs.sql
+rdb demo.db -k -f editor_with_attachs.sql
 rdb demo.db
 ```
 
@@ -299,6 +307,8 @@ Beyond interactive exploration, two tools manage the full lifecycle of an Rdb-ba
 - **[`rhost`](../rhost)** — The one-stop runtime (both a CLI and an embeddable library for [Node](../rhost_node) and [browsers](../rhost_browser)) for running an Rdb application on a user's device or server. Using the `.rpack` release shipped with the app, `rhost` manages host keys, peer-to-peer mesh networking, replica storage, schema upgrade gating (deploying migrations where authorized and holding breaking major versions until the user updates the app), SQLite/IndexedDB projections, and local file mounts (`rhost init`, `rhost create` / `join`, `rhost start`, `rhost status`).
 
 ### Writing app code: portable reactive reads, writes, and React
+
+The modules are published on npm as `@hhs3/<module>`, so an app installs the ones it uses, for example `npm install @hhs3/rdb_react` for the hooks below. An app that depends on one of the SQLite modules also needs the `allowScripts` entry described in the monorepo's [Building](../../README.md#building) section.
 
 Because desktop/server targets project into SQLite while browser tabs project into IndexedDB, [`rdb_adapter`](../rdb_adapter) provides a target-agnostic read/write engine (`QueryEngine` and `RowWriter`) that behaves identically across **SQLite**, **IndexedDB**, and **in-memory** stores — paired with React 18+ hooks in [`rdb_react`](../rdb_react):
 
