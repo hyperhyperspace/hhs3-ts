@@ -4,7 +4,14 @@ Rdb is a relational database for local-first and peer-to-peer applications, buil
 
 In a conventional database, a central server orders transactions and enforces access control. In Rdb, **the schema itself is the authority**: causal history, cryptographic authorship, and permission rules travel with the data, so every replica independently verifies every operation and arrives at the exact same state.
 
-## What Makes Rdb Causal/Relational?
+## Why a Causal/Relational Database?
+
+- **Transparency, correctness, and a minimal trusted computing base** — When all governing invariants and access rules live in the schema and are checked against a cryptographically verified causal log, the database itself guarantees that state transitions are valid. This shrinks the trusted computing base from the entire application stack down to the database and its schema, making system behavior auditable and letting independent UIs, user-generated interfaces, CLI tools, and AI agents safely operate on the same live data without trusting each other's code.
+- **Beyond eventual consistency: coherent state & modular composition** — Ordinary eventual consistency guarantees that replicas converge, not that merged operations still make sense together. Because Rdb explicitly tracks *observations* of state, whenever eventual-consistency reconciliation alters an observed slice of history (for example, a concurrent capability revocation or row deletion), the engine automatically recomputes any downstream state that depended on it and notifies the application through **co-transactional** event channels. Two things follow directly:
+  - **Coherent views without coordination** — By pushing application state and invariants into the database and listening to co-transactional channels for backdated revisions, an app can present an internally consistent view of state even in a fully offline-capable, coordination-free environment.
+  - **Data-level integration without APIs** — Explicit state observations act as clean, unidirectional links between software modules, offering a data-centric alternative to service APIs: composing independent schemas and table groups within a database today (`BIND`), and extending to **inter-database links** across separate databases and authority domains *(planned)*.
+
+## How It Works
 
 Rdb organizes data into tables, typed columns, and foreign keys like a traditional relational database, while encoding *how and under what authority every state change happened* directly in the database. Three mechanisms make causal history self-verifying:
 
@@ -225,15 +232,7 @@ hash      | prev      | op                                | status
 #R1tDyESK | #0XQ3qXkC | UPDATE REF #p0N+nsa85uTC7o93fh... | OK
 ```
 
-## Architecture, Lifecycles, and Tradeoffs
-
-### What you gain
-
-- **Coordination-free convergence** — Data conflicts, permission revocations, and concurrent schema migrations reconcile deterministically on every peer with no central server or consensus leader.
-- **Verifiable, transparent authority** — Access rules live in the schema and data rather than behind opaque API servers, and every replica enforces them identically.
-- **Bring-your-own-client** — Because the database schema is the source of truth for invariants and permissions, independent clients and UIs can safely read and write the same shared database without trusting each other's application code.
-
-### Tradeoffs and mitigations
+## Tradeoffs and Mitigations
 
 - **Schemas are more expressive — and more complex** — Designing schemas that encode causal authority and concurrency rules takes more care than plain SQL DDL.
   *Mitigation:* Declarative **C-SQL** gates and composable `BIND` modules keep common capability patterns concise, [`rpack`](../rpack) computes schema migrations automatically from declarative target files, and procedural extensions to C-SQL are planned for richer invariants (WIP).
