@@ -81,6 +81,19 @@ export function formatAllowSource(source: AllowSource): string {
 }
 
 const ALLOW_COLUMN_RE = /^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?:\s+where\s+([\s\S]+))?$/;
+const MAX_ALLOW_WHERE_LEN = 512;
+const DISALLOWED_ALLOW_WHERE = /;|--|\/\*|\*\/|\bunion\b/i;
+
+// Rejects statement separators and comment tricks in an allow-list WHERE fragment.
+export function validateAllowWhere(where: string): void {
+    const trimmed = where.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_ALLOW_WHERE_LEN) {
+        throw new Error(`allow where clause must be 1–${MAX_ALLOW_WHERE_LEN} characters`);
+    }
+    if (DISALLOWED_ALLOW_WHERE.test(trimmed)) {
+        throw new Error(`allow where clause contains disallowed tokens`);
+    }
+}
 
 // One allow entry as written in a config file: `everyone`, or
 // `group.table.column`, optionally followed by `where <condition>`.
@@ -92,6 +105,7 @@ export function parseAllowSource(text: string): AllowSource {
         throw new Error(`allow entry '${text}' is not 'everyone' or 'group.table.column [where <condition>]'`);
     }
     const where = m[4]?.trim();
+    if (where !== undefined && where.length > 0) validateAllowWhere(where);
     return {
         type: 'column', group: m[1]!, table: m[2]!, column: m[3]!,
         ...(where !== undefined && where.length > 0 ? { where } : {}),

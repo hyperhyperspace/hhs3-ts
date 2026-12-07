@@ -7,6 +7,7 @@ export {
     formatAllow,
     formatAllowSource,
     parseAllowSource,
+    validateAllowWhere,
     startDatabaseSync,
     validateAllowSources,
     type AllowBootstrap,
