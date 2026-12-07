@@ -4,10 +4,15 @@
 //
 //   client -> host   { id, method: 'status' }
 //                    { id, method: 'watchStatus' }
+//                    { id, method: 'watchCommits' }
 //                    { id, method: 'unwatch', watch: <id of the watchStatus request> }
 //   host -> client   { id, result }         the reply to a request
 //                    { id, error }          a failed request
 //                    { id, event }          a push on a watch, tagged with its request id
+//                    { id, commit }         a commit push on watchCommits
+//
+// A request may carry only id, method, and watch. Any other field is refused,
+// and method must be a string.
 
 import type { HostStatus } from "./types.js";
 
@@ -52,9 +57,15 @@ function parseObject(line: string): { [key: string]: unknown } {
     return o;
 }
 
+const REQUEST_FIELDS = new Set(['id', 'method', 'watch']);
+
 export function decodeRequest(line: string): ClientRequest {
     const o = parseObject(line);
+    for (const key of Object.keys(o)) {
+        if (!REQUEST_FIELDS.has(key)) throw new ProtocolError(`'${key}' is not a known field`);
+    }
     const id = o['id'] as number;
+    if (typeof o['method'] !== 'string') throw new ProtocolError('method must be a string');
     switch (o['method']) {
         case 'status': return { id, method: 'status' };
         case 'watchStatus': return { id, method: 'watchStatus' };
