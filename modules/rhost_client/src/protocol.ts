@@ -33,11 +33,26 @@ export class ProtocolError extends Error {
     }
 }
 
+// One request line is a small JSON object; reject oversized lines before JSON.parse.
+export const MAX_PROTOCOL_LINE_BYTES = 65_536;
+
 export function encodeMessage(message: ClientRequest | ServerMessage): string {
     return JSON.stringify(message) + '\n';
 }
 
+// Reads a request id from a line that may not be valid JSON (used on decode errors).
+export function peekMessageId(line: string): number {
+    if (line.length > MAX_PROTOCOL_LINE_BYTES) return 0;
+    const match = /"id"\s*:\s*(-?\d+)/.exec(line);
+    if (match === null) return 0;
+    const id = Number(match[1]);
+    return Number.isSafeInteger(id) ? id : 0;
+}
+
 function parseObject(line: string): { [key: string]: unknown } {
+    if (line.length > MAX_PROTOCOL_LINE_BYTES) {
+        throw new ProtocolError(`message line exceeds ${MAX_PROTOCOL_LINE_BYTES} bytes`);
+    }
     let value: unknown;
     try {
         value = JSON.parse(line);
