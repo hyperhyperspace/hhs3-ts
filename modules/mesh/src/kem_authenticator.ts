@@ -472,6 +472,11 @@ export function createAuthenticator(config: AuthenticatorConfig): PeerAuthentica
                         err: err instanceof Error ? err.message : String(err),
                     });
                 }
+                try {
+                    transport.close();
+                } catch {
+                    // best-effort
+                }
                 throw err;
             }
         },
