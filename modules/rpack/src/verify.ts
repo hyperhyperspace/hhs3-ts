@@ -70,7 +70,7 @@ export function memoryReplica(): Replica {
 
 // The entries of an object that no other entry of it builds on; the create
 // when it ships no entries.
-function headsOf(object: ReleaseObject): B64Hash[] {
+export function headsOf(object: ReleaseObject): B64Hash[] {
     if (object.entries.length === 0) return [object.id];
     const below = new Set<B64Hash>();
     for (const entry of object.entries) for (const prev of entry.prevs) below.add(prev);

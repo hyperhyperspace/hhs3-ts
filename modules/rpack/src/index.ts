@@ -25,6 +25,10 @@ export {
 export { exportRelease, exportSchemaRelease, ExportError } from "./export.js";
 export { installRelease, installSchemaRelease, InstallError, type InstallReport, type SchemaInstallReport, type InstallOptions } from "./install.js";
 export { describeSchemaAt, forkAt } from "./schema_line.js";
+export {
+    inspectRelease, formatInspectReport,
+    type InspectReport, type InspectedSchema, type InspectedEntry, type InspectedRelease,
+} from "./inspect.js";
 export { planImport, reportFork, formatForkReport, type ForkEntry, type ForkItem, type ForkReport, type ImportPlan } from "./fork.js";
 export {
     verifyRelease,

@@ -166,6 +166,8 @@ Install is the synchronizer's apply sequence without the network. A missing root
 
 `verify` checks the format, installs into a fresh in-memory replica, checks that the manifest's catalog, version, parents, and note match what was installed, and summarizes the release. That replica uses SHA-256, so a catalog with another hash algorithm cannot be verified yet. The summary shows a schema by its line: `hhs:comments 1.1.0` on the schema's own, and a fork by its name, its version and what it is on, `blog:comments 1.1.1, on hhs:comments 1.1.0`. An entry with a base and no rules reads as its base.
 
+`inspect` lists what a file holds (`inspect.ts`). The rows are read from the file: for each schema, its create and its entries with the version, the fork name or the schema's, the signer, the base and the note each payload states. Then the file is installed as `verify` installs it, and each schema says where the file ships it and which entries are discarded there (`liveEntryHashes`). A file that does not verify is still listed, with the problem and nothing said of what is in effect.
+
 The tag in the file name is the first eight hex digits of the release hash. Hashes are standard base64, and `/` and `+` are not safe in file names.
 
 ## Staging

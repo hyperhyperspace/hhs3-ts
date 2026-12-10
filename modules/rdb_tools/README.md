@@ -162,6 +162,9 @@ rpack -C work/1.1.0 release --force        # re-release 1.1.0, and the releases 
 # check a release file offline: prints the release, its parents and schemas, or the problems (exit 1)
 rpack verify releases/editor-1.1.0-e70093a9.rpack
 
+# look inside one: every entry of each schema it carries, with its version, its line, its signer and its hash
+rpack inspect releases/editor-1.1.0-e70093a9.rpack
+
 # write a release made in the REPL to releases/<name>-<version>-<tag>.rpack
 rpack export my.db editor                  # the release no other release follows
 rpack export my.db editor 1.1.0 --out dist

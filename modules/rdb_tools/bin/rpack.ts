@@ -14,6 +14,7 @@
 //     index [--registry <dir>]
 //     log
 //     verify <file>
+//     inspect <file>
 //     export <store.db> <catalog> [<version>] [--out <dir>]
 //
 // Commands run where they're started (or at -C): the catalog repository is the
@@ -21,7 +22,8 @@
 // and release work on the version folder (work/<version>/) they're started
 // in. init makes the start folder a repository. Keys come from the developer
 // keystore (~/.rdb/keys.json, RDB_KEYSTORE, or --keystore). `export` writes
-// the release file of a release made by hand in the rdb REPL. `index` rebuilds
+// the release file of a release made by hand in the rdb REPL. `verify` says
+// whether a release file is good, and `inspect` lists what is in it. `index` rebuilds
 // a registry's index.json from its release files, in or out of a repository.
 // A registry is a folder, or for `import` a URL one is served at.
 
@@ -37,7 +39,7 @@ import { chooseKey, defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 import {
     buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, indexRegistry, initProject, logReleases, newVersion,
     parseRpackConfig, publishRelease, releaseFileName, releaseTag, releaseVersion, RpackError, serializeReleaseFile, setBase, SourceError,
-    statusOf, verifyRelease, VERSION_FILE, WORK_DIR,
+    statusOf, verifyRelease, inspectRelease, formatInspectReport, VERSION_FILE, WORK_DIR,
     type RpackConfig, type RpackContext,
 } from "@hhs3/rpack";
 
@@ -62,6 +64,7 @@ const USAGE = [
     '  index [--registry <dir>]',
     '  log',
     '  verify <file>',
+    '  inspect <file>',
     '  export <store.db> <catalog> [<version>] [--out <dir>]',
 ].join('\n');
 
@@ -347,6 +350,18 @@ async function verifyCommand(args: string[]): Promise<number> {
     return report.ok ? 0 : 1;
 }
 
+// What a release file holds: its release, and every entry of each schema in
+// it with its version, its line and its signer. It verifies the file too, and
+// fails as `verify` does, after listing what it could read.
+async function inspectCommand(args: string[]): Promise<number> {
+    const [file, ...rest] = args;
+    if (file === undefined) throw new UsageError('Inspect needs a file');
+    noArguments(rest);
+    const report = await inspectRelease(await readFile(file, 'utf8'));
+    print(formatInspectReport(report), report.ok ? stdout : stderr);
+    return report.ok ? 0 : 1;
+}
+
 async function exportCommand(args: string[]): Promise<number> {
     const parsed = parseArgs(args, ['--out'], []);
     const outDir = single(parsed, '--out') ?? 'releases';
@@ -427,6 +442,7 @@ async function main(): Promise<void> {
     else if (command === 'stage') process.exitCode = await stageCommand(global, args);
     else if (command === 'log') process.exitCode = await logCommand(global, args);
     else if (command === 'verify') process.exitCode = await verifyCommand(args);
+    else if (command === 'inspect') process.exitCode = await inspectCommand(args);
     else if (command === 'export') process.exitCode = await exportCommand(args);
     else throw new UsageError(command === undefined ? 'A command is required' : `Unknown command '${command}'`);
 }

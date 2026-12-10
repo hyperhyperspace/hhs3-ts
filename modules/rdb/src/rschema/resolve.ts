@@ -396,8 +396,10 @@ export function baseProblem(entries: Entry[], at: Position, base: Position): str
     return undefined;
 }
 
-// The hashes of the entries that are live at `at`.
-function liveEntryHashes(entries: Entry[], at: Position): Set<B64Hash> {
+// The hashes of the entries that are live at `at`: at or below it, and not
+// discarded by an entry with a base. `entries` is the schema DAG's full entry
+// list, as resolveSchemaState takes it.
+export function liveEntryHashes(entries: Entry[], at: Position): Set<B64Hash> {
     const { included, causality } = includeAt(entries, at);
     const live = liveEntries(included, causality);
     return new Set(included.filter((_, idx) => live[idx]).map((entry) => entry.hash));

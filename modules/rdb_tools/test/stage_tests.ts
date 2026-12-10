@@ -294,6 +294,10 @@ export const stageTests = [
                 const fileOf = async (version: string) => join(server, 'releases', (await fs.readdir(join(server, 'releases'))).filter((n) => n.includes(`-${version}-`))[0]!);
                 const onFork = await rpack(server, ['verify', await fileOf('1.2.0')]);
                 assertTrue(onFork.stdout.includes('schema   sb:chat 1.2.4, on mb:chat 1.2.2 '), `verify shows the fork by its name and what it is on (${onFork.stdout}${onFork.stderr})`);
+                const inspected = await rpack(server, ['inspect', await fileOf('1.2.0')]);
+                assertTrue(inspected.code === 0 && /1\.2\.3\s+sb:chat\s+[0-9a-f]{8}\s+signed #\S{8}\s+discarded/.test(inspected.stdout)
+                    && /1\.2\.4\s+sb:chat\s+[0-9a-f]{8}\s+signed #\S{8}\s+base 1\.2\.2, pinned/.test(inspected.stdout),
+                    `rpack inspect lists the schema's entries, the fork's too (${inspected.stdout}${inspected.stderr})`);
                 const back = await rpack(server, ['verify', await fileOf('1.3.0')]);
                 assertTrue(back.stdout.includes('schema   mb:chat 1.2.2 '), `and the schema on its own line again after the merge (${back.stdout}${back.stderr})`);
             } finally {

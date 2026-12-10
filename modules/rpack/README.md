@@ -180,6 +180,19 @@ IMPORT SCHEMA hhs:comments VERSION '1.1.0';
 
 A release that imports a schema installs its entries as they are and signs nothing for it. The catalog's groups pin the imported version, and the release file ships the schema's own object. `rpack verify` shows it by name and version, and `build/update.sql` lists each import with the entries it is taken at.
 
+A version alone names no entry: two lines of one schema number their entries apart, so `hhs:comments` 1.1.1 and `blog:comments` 1.1.1 can be two entries of the same schema. What maps a version to a hash is the entry itself, which carries its version, its name and its signer. `rpack inspect <file>` lists them for any release file, a catalog's or a schema's:
+
+```
+schema   #QIqb…, created as hhs:comments by #9c1fQe2a
+at       blog:comments 1.1.1, on hhs:comments 1.1.0
+  1.0.0  hhs:comments   4a19b20c  signed #9c1fQe2a  the create
+  1.1.0  hhs:comments   91e03d12  signed #9c1fQe2a
+  1.0.1  blog:comments  c7d2e811  signed #Zk3pLq8x  discarded
+  1.1.1  blog:comments  5be0a3f4  signed #Zk3pLq8x  base 1.1.0, pinned
+```
+
+`verify` says whether a file is good. `inspect` says what is in it, and which entries an entry with a base discards.
+
 Once a schema is imported in a catalog, it stays imported. Once it is written inline with `CREATE SCHEMA`, it stays inline. They are different objects: an inline schema is created by the catalog's key, and an import is its author's.
 
 A schema release that turns out wrong can be made again too. `rpack release --force` in its folder replaces it, and makes the releases built on it again, by the rules a catalog follows. It replaces the files in the schema's own repository and nothing else. A registry that already holds the old file refuses the new one until `rpack publish --force` replaces it. A catalog that imported the old one keeps it until `rpack import --force` replaces its copy and its lock, and a catalog already released on it has to be re-released. `rpack` says so before it asks, and again when it is done. Re-releasing the first version makes a new create, which is a new schema under the same name.

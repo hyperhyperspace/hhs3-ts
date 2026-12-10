@@ -9,6 +9,7 @@ import {
 import { isSchemaReleaseFile, parseAnyReleaseFile, parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
 import { formatReleasePreview, type ReleasePreview } from "../src/format_draft.js";
 import { HttpRegistry, type RegistryFetch } from "../src/http_registry.js";
+import { formatInspectReport, inspectRelease } from "../src/inspect.js";
 import {
     formatVersionFile, MemoryProject, parseRpackConfig, SCHEMA_SOURCE_FILE, SOURCE_FILE, UPGRADE_MANUAL_FILE, VERSION_FILE, workPath,
     type RegistryReader,
@@ -1534,6 +1535,70 @@ CREATE CATALOG chat_server CREATORS ($dev) AS (
             // After the merge, the same source makes nothing new
             await newVersion(ctx, '1.3.0');
             assertTrue(refusal(await build('1.3.0', source())).includes('nothing to release'), 'later releases write no entry for the schema');
+        },
+    },
+    {
+        name: '[RPACK38] inspect lists what a release file holds: every entry of a schema with its version, its line and its signer, and which ones a base discards',
+        invoke: async () => {
+            const dev = await devKeys();
+            const unlock = unlockOf(dev);
+            const alice = dev.keys.get('alice')!.keyId;
+            const devKey = dev.keys.get('dev')!.keyId;
+            const registry = new MemoryProject();
+            const chat = (extra = '') => `CREATE SCHEMA mb:chat AS (\n  TABLE messages (\n    body string${extra}\n  )\n);\n`;
+            const upstream = await schemaRepo(dev, 'mb:chat');
+            await upstream.release('1.1.0', chat());
+            const second = await upstream.release('1.2.2', chat(',\n    edited boolean NULL'));
+            await publishRelease(upstream.project, registry);
+
+            // A schema's own release: its two entries, on its own line
+            const own = await inspectRelease(upstream.project.files.get(`releases/${second.produced.name}.rpack`)!);
+            assertTrue(own.ok && own.kind === 'schema', `the schema's file inspects: ${own.problems.join('; ')}`);
+            assertEquals(own.schemas[0]!.entries.map((e) => `${e.name} ${e.version} ${e.signer === alice}${e.head ? ' head' : ''}${e.discarded ? ' discarded' : ''}`).join(', '),
+                'mb:chat 1.1.0 true, mb:chat 1.2.2 true head', 'both entries, signed by the author, the release last');
+            assertEquals(own.schemas[0]!.entries[1]!.hash, second.produced.hash, 'each row has its entry\'s hash: this is the map from versions to hashes');
+
+            // A catalog that forked on 1.1.0 and followed upstream to 1.2.2
+            const FORK = `ALTER SCHEMA mb:chat FORK TO sb:chat AS (\n  ADD COLUMN messages.flagged boolean DEFAULT false\n);\n`;
+            const source = (version: string) => `IMPORT SCHEMA mb:chat VERSION '${version}';\n\n${FORK}\nCREATE CATALOG chat_server CREATORS ($dev) AS (\n  TABLEGROUP chat USING SCHEMA mb:chat\n);\n`;
+            const { project, ctx } = await catalogRepo(dev, 'chat_server');
+            await newVersion(ctx, '1.0.0');
+            await importSchema(project, registry, '1.0.0', 'mb:chat', '1.1.0');
+            await project.write(workPath('1.0.0', SOURCE_FILE), source('1.1.0'));
+            await releaseVersion(ctx, '1.0.0', unlock);
+            await newVersion(ctx, '1.1.0');
+            await importSchema(project, registry, '1.1.0', 'mb:chat', '1.2.2');
+            await project.write(workPath('1.1.0', SOURCE_FILE), source('1.2.2'));
+            const followed = await releaseVersion(ctx, '1.1.0', unlock);
+            const text = project.files.get(`releases/${followed.produced.name}.rpack`)!;
+
+            const report = await inspectRelease(text);
+            assertTrue(report.ok && report.kind === 'catalog', `the catalog's file inspects: ${report.problems.join('; ')}`);
+            assertEquals(report.catalog!.releases.map((r) => `${r.version}${r.released ? ' released' : ''}`).join(', '), '1.0.0, 1.1.0 released', "the catalog's releases, this one marked");
+            const schema = report.schemas[0]!;
+            assertEquals(schema.name, 'mb:chat', 'the schema, by the name it was created with');
+            assertEquals(schema.author, alice, 'and its author');
+            assertEquals(schema.line, 'sb:chat 1.2.3, on mb:chat 1.2.2', 'where the catalog has it');
+            const rows = schema.entries.map((e) => [
+                e.name, e.version, e.signer === alice ? 'alice' : e.signer === devKey ? 'dev' : '?',
+                ...(e.base !== undefined ? [`base ${e.base.join('+')}`] : []), ...(e.discarded ? ['discarded'] : []), ...(e.head ? ['head'] : []),
+            ].join(' ')).sort();
+            assertEquals(rows.join(', '), 'mb:chat 1.1.0 alice, mb:chat 1.2.2 alice, sb:chat 1.1.1 dev discarded, sb:chat 1.2.3 dev base 1.2.2 head',
+                'both lines, each entry with its signer; the fork\'s earlier entry is discarded by the one written on the new base');
+
+            const lines = formatInspectReport(report).join('\n');
+            assertTrue(/1\.1\.1\s+sb:chat\s+[0-9a-f]{8}\s+signed #\S{8}\s+discarded/.test(lines) && /1\.2\.3\s+sb:chat\s+[0-9a-f]{8}\s+signed #\S{8}\s+base 1\.2\.2, pinned/.test(lines),
+                `the text has a row per entry:\n${lines}`);
+            assertTrue(lines.includes('at       sb:chat 1.2.3, on mb:chat 1.2.2') && lines.endsWith('\nok'), `with the line the schema is on, and the verdict last:\n${lines}`);
+
+            // A file that does not verify is still listed, with the problem
+            const tampered = JSON.parse(text);
+            tampered.manifest.version = '9.9.9';
+            const bad = await inspectRelease(JSON.stringify(tampered));
+            assertTrue(!bad.ok && bad.schemas[0]!.entries.length === 4 && bad.schemas[0]!.entries[0]!.discarded === undefined,
+                'its entries are listed as the file states them, with nothing said of what is in effect');
+            assertTrue(formatInspectReport(bad).join('\n').includes('problem: manifest: version'), 'and the problem is reported');
+            assertEquals(formatInspectReport(await inspectRelease('not json')).join('\n').startsWith('problem: not valid JSON'), true, 'text that is no release file');
         },
     },
 ];
