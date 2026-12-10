@@ -1,15 +1,15 @@
 // The .rpack registry: publishing schema and catalog releases, importing
-// schema releases into a catalog repository's imports/ folder, and resolving
-// catalog releases for rhost.
+// schema releases into a catalog repository's imports/ folder, resolving
+// catalog releases for rhost, and the index of everything a registry holds.
 //
 // A name keeps what it was first published as. A catalog name keeps its
 // catalog. A schema name keeps its schema and the key that signs its
-// releases, which the name's index.json records: a release of another schema,
-// or one signed by another key, is refused. `--force` takes it, which is how a
-// schema moves to a new key.
+// releases, which is the signer of its highest release: a release of another
+// schema, or one signed by another key, is refused. `--force` takes it, which
+// is how a schema moves to a new key. The index lists both.
 
 import type { B64Hash } from "@hhs3/crypto";
-import { compareSemver, isValidSchemaName } from "@hhs3/rdb";
+import { compareSemver, isValidSchemaName, isValidSemver, type MigrationRule } from "@hhs3/rdb";
 import { parseScript, renderIdent, renderLiteral } from "@hhs3/rdb_lang";
 
 import {
@@ -18,7 +18,7 @@ import {
 } from "./format.js";
 import {
     CONFIG_FILE, IMPORTS_DIR, RELEASES_DIR, SOURCE_FILE, folderVersion, formatRpackConfig, parseRpackConfig, workPath,
-    type RpackConfig, type RpackProject,
+    type RegistryReader, type RpackConfig, type RpackKind, type RpackProject,
 } from "./project.js";
 import { Released } from "./released.js";
 import { maximalImportedVersions } from "./source.js";
@@ -39,7 +39,7 @@ type StoredEntry = {
     releaseName: string;
 };
 
-async function readDirectoryReleases(project: RpackProject, dir: string): Promise<StoredEntry[]> {
+async function readDirectoryReleases(project: RegistryReader, dir: string): Promise<StoredEntry[]> {
     const names = (await project.list(dir)).filter((n) => n.endsWith('.rpack')).sort();
     const out: StoredEntry[] = [];
     for (const fileName of names) {
@@ -59,37 +59,18 @@ async function readDirectoryReleases(project: RpackProject, dir: string): Promis
     return out;
 }
 
-export const REGISTRY_INDEX_FILE = 'index.json';
-
-// A schema name's index.json: the schema it is, and who signs its releases.
-export type RegistryIndex = { kind: 'schema'; schema: B64Hash; signer: string };
-
-async function readIndex(registry: RpackProject, dir: string): Promise<RegistryIndex | undefined> {
-    const path = `${dir}/${REGISTRY_INDEX_FILE}`;
-    const text = await registry.read(path);
-    if (text === undefined) return undefined;
-    let value: unknown;
-    try {
-        value = JSON.parse(text);
-    } catch (err) {
-        throw new Error(`${path} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    const index = value as Partial<RegistryIndex> | null;
-    if (index === null || typeof index !== 'object' || index.kind !== 'schema' || typeof index.schema !== 'string' || typeof index.signer !== 'string') {
-        throw new Error(`${path} must hold kind "schema", the schema's id and its signer`);
-    }
-    return { kind: 'schema', schema: index.schema, signer: index.signer };
-}
-
-function formatIndex(index: RegistryIndex): string {
-    return `{\n  "kind": "schema",\n  "schema": ${JSON.stringify(index.schema)},\n  "signer": ${JSON.stringify(index.signer)}\n}\n`;
-}
-
 // Who signed a schema release, with its file verified.
 async function signerOf(path: string, file: SchemaReleaseFile): Promise<string> {
     const report = await verifyRelease(file);
     if (!report.ok) throw new Error(`${path} failed verification: ${report.problems.join('; ')}`);
     return report.summary!.signer!;
+}
+
+// The highest release among `entries`: by version, then by hash.
+function highestOf(entries: StoredEntry[]): StoredEntry | undefined {
+    return [...entries].sort((a, b) =>
+        compareSemver(a.file.manifest.version, b.file.manifest.version)
+        || (a.file.manifest.release < b.file.manifest.release ? -1 : a.file.manifest.release > b.file.manifest.release ? 1 : 0)).pop();
 }
 
 function matchSelector(entries: StoredEntry[], pkgName: string, selector: string): StoredEntry {
@@ -147,7 +128,9 @@ function objectIdOf(file: AnyReleaseFile): B64Hash {
 // it is signed by another key than the name's. All of that is refused, naming
 // what is in the way, unless `force`: then the new files are written and the
 // ones in the way are removed, in that order, so the registry never lacks a
-// version it had, and the name takes the new signer.
+// version it had. A name's signer is the signer of its highest release, so a
+// higher version published with `force` moves the name to its key. The
+// registry's index is rewritten last.
 export async function publishToRegistry(
     project: RpackProject,
     registry: RpackProject,
@@ -211,24 +194,23 @@ export async function publishToRegistry(
         }
     }
 
-    // A schema name keeps the key that signs its releases. The releases the
-    // registry does not hold yet are checked against it.
-    let index: RegistryIndex | undefined;
+    // A schema name keeps the key that signs its releases: the signer of the
+    // highest release the registry holds of it. The releases it does not hold
+    // yet are checked against that key.
+    let signerBefore: string | undefined;
     if (expectedKind === 'schema') {
-        const held = new Set(existing.map((ex) => ex.file.manifest.release));
-        const fresh = toPublish.filter((e) => !held.has(e.file.manifest.release));
-        const signers = new Map<StoredEntry, string>();
-        for (const entry of fresh) signers.set(entry, await signerOf(entry.path, entry.file as SchemaReleaseFile));
-        const current = strangers.length > 0 ? undefined : await readIndex(registry, regDir);
-        const others = fresh.filter((e) => current !== undefined && signers.get(e) !== current.signer);
-        if (others.length > 0 && options.force !== true) {
-            throw new Error(`'${config.name}' in the registry is signed by #${current!.signer.slice(0, 8)}, and ${others.map((e) => e.file.manifest.version).join(' and ')} `
-                + `${others.length === 1 ? 'is' : 'are'} signed by #${signers.get(others[0]!)!.slice(0, 8)}: rpack publish --force takes the new signer`);
+        const kept = existing.filter((ex) => !strangers.includes(ex));
+        const highest = highestOf(kept);
+        signerBefore = highest === undefined ? undefined : await signerOf(highest.path, highest.file as SchemaReleaseFile);
+        const held = new Set(kept.map((ex) => ex.file.manifest.release));
+        for (const entry of toPublish) {
+            if (signerBefore === undefined || held.has(entry.file.manifest.release)) continue;
+            const signer = await signerOf(entry.path, entry.file as SchemaReleaseFile);
+            if (signer !== signerBefore && options.force !== true) {
+                throw new Error(`'${config.name}' in the registry is signed by #${signerBefore.slice(0, 8)}, and ${entry.file.manifest.version} `
+                    + `is signed by #${signer.slice(0, 8)}: rpack publish --force takes the new signer`);
+            }
         }
-        // The name's signer is the one of the highest version it was last given.
-        const latest = [...fresh].sort((a, b) => compareSemver(a.file.manifest.version, b.file.manifest.version)).pop();
-        const signer = latest !== undefined ? signers.get(latest)! : current?.signer;
-        if (signer !== undefined) index = { kind: 'schema', schema: objectId, signer };
     }
 
     const lines: string[] = [];
@@ -241,17 +223,17 @@ export async function publishToRegistry(
         written.add(dest);
         lines.push(`published ${entry.releaseName} to ${dest}`);
     }
-    if (index !== undefined) {
-        const before = await registry.read(`${regDir}/${REGISTRY_INDEX_FILE}`);
-        if (before !== formatIndex(index)) {
-            await registry.write(`${regDir}/${REGISTRY_INDEX_FILE}`, formatIndex(index));
-            if (before !== undefined) lines.push(`'${config.name}' in the registry is now signed by #${index.signer.slice(0, 8)}`);
-        }
-    }
     const removed = [...strangers, ...clashes].filter((old) => !written.has(old.path));
     for (const old of removed) {
         await registry.remove(old.path);
         lines.push(`removed ${old.path} from the registry`);
+    }
+    const indexed = await writeRegistryIndex(registry);
+    if (indexed.changed) lines.push(`updated ${REGISTRY_INDEX_FILE}`);
+    for (const warning of indexed.warnings) lines.push(`Warning: ${warning}`);
+    const signerNow = indexed.index.packages[config.name]?.signer;
+    if (signerBefore !== undefined && signerNow !== undefined && signerNow !== signerBefore) {
+        lines.push(`'${config.name}' in the registry is now signed by #${signerNow.slice(0, 8)}`);
     }
     if (removed.length > 0) {
         const one = removed.length === 1;
@@ -266,6 +248,283 @@ export async function publishToRegistry(
     return lines;
 }
 
+// The registry's index: every package and release in it, in one file at its
+// root. A folder can be listed and a URL can't, so the index is what lets a
+// registry be read over HTTP (see HttpRegistry). It is made from the release
+// files and never the other way around: a reader still checks each file it
+// takes.
+export const REGISTRY_INDEX_FILE = 'index.json';
+// 2: a schema package says which schema it is, and who signs it.
+export const REGISTRY_INDEX_FORMAT = 2;
+
+export type RegistryIndexRelease = {
+    version: string;
+    release: B64Hash;
+    parents: B64Hash[];
+    // The release file, relative to the registry. Always where the name,
+    // version and hash place it: <name as folders>/<name>-<version>-<tag>.rpack.
+    file: string;
+    note?: string;
+    // The tables of a schema at this release.
+    tables?: string[];
+    // The schemas a catalog release carries.
+    schemas?: string[];
+};
+
+export type RegistryIndexPackage = {
+    kind: RpackKind;
+    // A catalog's id. Every release listed is of this catalog.
+    catalog?: B64Hash;
+    // A schema's id, and the key that signs its releases: the signer of the
+    // highest one. Every release listed is of this schema.
+    schema?: B64Hash;
+    signer?: string;
+    // By version, then by hash.
+    releases: RegistryIndexRelease[];
+};
+
+export type RegistryIndex = {
+    format: number;
+    packages: { [name: string]: RegistryIndexPackage };
+};
+
+const NAME_SEGMENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+// A valid name segment that is never a package folder.
+const NOT_PACKAGES = new Set(['node_modules']);
+
+function compareReleases(a: RegistryIndexRelease, b: RegistryIndexRelease): number {
+    return compareSemver(a.version, b.version) || (a.release < b.release ? -1 : a.release > b.release ? 1 : 0);
+}
+
+// The tables of a schema at a release: the create's, then the tables the
+// entries of the file add, drop and restore, in the file's order. A release
+// file holds the entries at or below its release, each after the ones it is
+// written on. This reads the file alone and resolves nothing: where two lines
+// of the schema disagree, or an entry has a base, the installed schema decides.
+function schemaTablesAt(file: SchemaReleaseFile): string[] {
+    const object = file.objects[0];
+    if (object === undefined) return [];
+    const tables: string[] = [];
+    const add = (name: unknown) => { if (typeof name === 'string' && !tables.includes(name)) tables.push(name); };
+    for (const table of (object.create['tables'] ?? []) as { name?: unknown }[]) add(table.name);
+    for (const entry of object.entries) {
+        for (const rule of ((entry.payload as { migration?: MigrationRule[] }).migration ?? [])) {
+            if (rule.rule === 'add-table') add(rule.def.name);
+            if (rule.rule === 'restore-table') add(rule.table);
+            if (rule.rule === 'drop-table' && tables.includes(rule.table)) tables.splice(tables.indexOf(rule.table), 1);
+        }
+    }
+    return tables;
+}
+
+// Who a schema release file says signed its release. Read from the file, not
+// verified: the index decides nothing, and a reader checks each file it takes.
+function statedSigner(file: SchemaReleaseFile): string | undefined {
+    const object = file.objects[0];
+    const released = file.manifest.release === object?.id ? object.create : object?.entries.find((e) => e.hash === file.manifest.release)?.payload;
+    const author = (released as { author?: unknown } | undefined)?.author;
+    return typeof author === 'string' ? author : undefined;
+}
+
+function indexEntry(file: AnyReleaseFile, path: string): RegistryIndexRelease {
+    const m = file.manifest;
+    const entry: RegistryIndexRelease = { version: m.version, release: m.release, parents: [...m.parents], file: path };
+    if (m.note !== undefined) entry.note = m.note;
+    if (isSchemaReleaseFile(file)) {
+        entry.tables = schemaTablesAt(file);
+    } else {
+        entry.schemas = file.objects
+            .filter((object) => object.id !== file.manifest.catalog)
+            .map((object) => object.create['name'])
+            .filter((name): name is string => typeof name === 'string')
+            .sort();
+    }
+    return entry;
+}
+
+// Reads every release file in `registry` and lists it by package. A file is
+// listed only where its manifest places it; one that doesn't parse, sits
+// elsewhere, or is of another kind, catalog or schema than the package's other
+// files is left out, with a warning. A schema package also says who signs it:
+// the signer of its highest release. The result depends only on the files:
+// the same registry gives the same index.
+export async function buildRegistryIndex(
+    registry: RegistryReader,
+): Promise<{ index: RegistryIndex; warnings: string[] }> {
+    const found = new Map<string, RegistryIndexPackage>();
+    // Who each schema release says signed it.
+    const signers = new Map<RegistryIndexRelease, string | undefined>();
+    const warnings: string[] = [];
+
+    const visit = async (dir: string): Promise<void> => {
+        const names = [...await registry.list(dir)].sort();
+        for (const name of names) {
+            const path = dir === '' ? name : `${dir}/${name}`;
+            if (!name.endsWith('.rpack')) {
+                if (NAME_SEGMENT.test(name) && !NOT_PACKAGES.has(name)) await visit(path);
+                continue;
+            }
+            const text = await registry.read(path);
+            if (text === undefined) continue;
+            let file: AnyReleaseFile;
+            try {
+                file = parseAnyReleaseFile(text);
+            } catch (err) {
+                warnings.push(`${path} is not a release file (${err instanceof Error ? err.message : String(err)})`);
+                continue;
+            }
+            const m = file.manifest;
+            const expected = isValidSchemaName(m.name)
+                ? `${registryPath(m.name)}/${releaseFileName(m.name, m.version, m.release)}`
+                : undefined;
+            if (expected !== path) {
+                warnings.push(`${path} holds ${m.name} ${m.version}, which belongs at ${expected ?? 'no path: its name is not valid'}`);
+                continue;
+            }
+            const kind: RpackKind = isSchemaReleaseFile(file) ? 'schema' : 'catalog';
+            const id = objectIdOf(file);
+            let pkg = found.get(m.name);
+            if (pkg === undefined) {
+                pkg = { kind, ...(kind === 'schema' ? { schema: id } : { catalog: id }), releases: [] };
+                found.set(m.name, pkg);
+            } else if (pkg.kind !== kind) {
+                warnings.push(`${path} is a ${kind} release, but '${m.name}' is a ${pkg.kind}`);
+                continue;
+            } else if ((pkg.schema ?? pkg.catalog) !== id) {
+                warnings.push(`${path} is of another ${kind} (#${id.slice(0, 8)}) than the other releases of '${m.name}' (#${(pkg.schema ?? pkg.catalog)!.slice(0, 8)})`);
+                continue;
+            }
+            const entry = indexEntry(file, path);
+            pkg.releases.push(entry);
+            if (isSchemaReleaseFile(file)) signers.set(entry, statedSigner(file));
+        }
+    };
+    await visit('');
+
+    const packages: { [name: string]: RegistryIndexPackage } = {};
+    for (const name of [...found.keys()].sort()) {
+        const pkg = found.get(name)!;
+        pkg.releases.sort(compareReleases);
+        const signer = pkg.kind === 'schema' ? signers.get(pkg.releases[pkg.releases.length - 1]!) : undefined;
+        if (signer !== undefined) pkg.signer = signer;
+        packages[name] = pkg;
+    }
+    return { index: { format: REGISTRY_INDEX_FORMAT, packages }, warnings };
+}
+
+// The index as text: two-space JSON with a fixed key order and a trailing
+// newline, so an unchanged registry gives the same bytes.
+export function formatRegistryIndex(index: RegistryIndex): string {
+    const packages: { [name: string]: unknown } = {};
+    for (const name of Object.keys(index.packages).sort()) {
+        const pkg = index.packages[name];
+        packages[name] = {
+            kind: pkg.kind,
+            ...(pkg.catalog !== undefined ? { catalog: pkg.catalog } : {}),
+            ...(pkg.schema !== undefined ? { schema: pkg.schema } : {}),
+            ...(pkg.signer !== undefined ? { signer: pkg.signer } : {}),
+            releases: [...pkg.releases].sort(compareReleases).map((r) => ({
+                version: r.version,
+                release: r.release,
+                parents: r.parents,
+                file: r.file,
+                ...(r.note !== undefined ? { note: r.note } : {}),
+                ...(r.tables !== undefined ? { tables: r.tables } : {}),
+                ...(r.schemas !== undefined ? { schemas: r.schemas } : {}),
+            })),
+        };
+    }
+    return JSON.stringify({ format: index.format, packages }, null, 2) + '\n';
+}
+
+function isStringArray(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isPlainObject(value: unknown): value is { [key: string]: unknown } {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Reads an index, refusing one that is malformed. Each `file` has to be the
+// path its package, version and hash give, so an index can't send a reader
+// anywhere else.
+export function parseRegistryIndex(text: string): RegistryIndex {
+    let value: unknown;
+    try {
+        value = JSON.parse(text);
+    } catch (err) {
+        throw new Error(`not a registry index: not valid JSON (${err instanceof Error ? err.message : String(err)})`);
+    }
+    if (!isPlainObject(value) || !isPlainObject(value['packages'])) throw new Error('not a registry index: it has no packages');
+    if (value['format'] !== REGISTRY_INDEX_FORMAT) throw new Error(`unsupported registry index format ${JSON.stringify(value['format'])}`);
+
+    const packages: { [name: string]: RegistryIndexPackage } = {};
+    for (const [name, pkg] of Object.entries(value['packages'])) {
+        if (!isValidSchemaName(name)) throw new Error(`registry index: invalid package name '${name}'`);
+        if (!isPlainObject(pkg) || (pkg['kind'] !== 'schema' && pkg['kind'] !== 'catalog') || !Array.isArray(pkg['releases'])) {
+            throw new Error(`registry index: package '${name}' is malformed`);
+        }
+        const kind: RpackKind = pkg['kind'];
+        const catalog = pkg['catalog'];
+        const schema = pkg['schema'];
+        const signer = pkg['signer'];
+        // a catalog names its catalog, and a schema its schema and, when a release says so, its signer
+        if (kind === 'catalog'
+            ? typeof catalog !== 'string' || schema !== undefined || signer !== undefined
+            : catalog !== undefined || typeof schema !== 'string' || (signer !== undefined && typeof signer !== 'string')) {
+            throw new Error(`registry index: package '${name}' is malformed`);
+        }
+        const releases: RegistryIndexRelease[] = [];
+        for (const r of pkg['releases'] as unknown[]) {
+            if (!isPlainObject(r) || typeof r['version'] !== 'string' || !isValidSemver(r['version']) || typeof r['release'] !== 'string'
+                || !isStringArray(r['parents']) || typeof r['file'] !== 'string'
+                || (r['note'] !== undefined && typeof r['note'] !== 'string')
+                || (r['tables'] !== undefined && !isStringArray(r['tables']))
+                || (r['schemas'] !== undefined && !isStringArray(r['schemas']))) {
+                throw new Error(`registry index: a release of '${name}' is malformed`);
+            }
+            let expected: string;
+            try {
+                expected = `${registryPath(name)}/${releaseFileName(name, r['version'], r['release'])}`;
+            } catch {
+                throw new Error(`registry index: a release of '${name}' is malformed`);
+            }
+            if (r['file'] !== expected) {
+                throw new Error(`registry index: ${name} ${r['version']} names the file '${r['file']}', not ${expected}`);
+            }
+            releases.push({
+                version: r['version'],
+                release: r['release'],
+                parents: r['parents'],
+                file: r['file'],
+                ...(r['note'] !== undefined ? { note: r['note'] as string } : {}),
+                ...(r['tables'] !== undefined ? { tables: r['tables'] as string[] } : {}),
+                ...(r['schemas'] !== undefined ? { schemas: r['schemas'] as string[] } : {}),
+            });
+        }
+        packages[name] = {
+            kind,
+            ...(typeof catalog === 'string' ? { catalog } : {}),
+            ...(typeof schema === 'string' ? { schema } : {}),
+            ...(typeof signer === 'string' ? { signer } : {}),
+            releases,
+        };
+    }
+    return { format: REGISTRY_INDEX_FORMAT, packages };
+}
+
+// Builds the index of `registry` and writes it at its root, unless the one
+// there already says the same.
+export async function writeRegistryIndex(
+    registry: RpackProject,
+): Promise<{ index: RegistryIndex; warnings: string[]; changed: boolean }> {
+    const { index, warnings } = await buildRegistryIndex(registry);
+    const text = formatRegistryIndex(index);
+    const changed = (await registry.read(REGISTRY_INDEX_FILE)) !== text;
+    if (changed) await registry.write(REGISTRY_INDEX_FILE, text);
+    return { index, warnings, changed };
+}
+
 // Imports a schema release from `registry` into `project`'s `imports/`: the
 // file is verified, which checks every signature in it, and copied, and
 // `rpack.json` locks the schema's id, its signer and the released entry. Then
@@ -278,7 +537,7 @@ export async function publishToRegistry(
 // of the old one, whose copies are removed.
 export async function importSchemaFromRegistry(
     project: RpackProject,
-    registry: RpackProject,
+    registry: RegistryReader,
     folderName: string,
     schemaName: string,
     versionSelector?: string,
@@ -519,7 +778,7 @@ export type ResolvedRegistryCatalog = {
 // only releases of `catalogId` that strictly descend from `afterRelease` are
 // considered, returning `undefined` when the registry has no newer descendant.
 export async function resolveCatalogInRegistry(
-    registry: RpackProject,
+    registry: RegistryReader,
     catalogName: string,
     options: { version?: string; catalogId?: B64Hash; afterRelease?: B64Hash; maxMajor?: number } = {},
 ): Promise<ResolvedRegistryCatalog | undefined> {

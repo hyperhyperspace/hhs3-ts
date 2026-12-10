@@ -228,7 +228,8 @@ export interface RpackProject {
     // A file's text, or undefined when it doesn't exist. Paths are relative to
     // the repository, with '/' separators.
     read(path: string): Promise<string | undefined>;
-    // The names in a folder, or [] when it doesn't exist.
+    // The names in a folder, or [] when it doesn't exist or isn't a folder.
+    // '' is the repository itself.
     list(dir: string): Promise<string[]>;
     // Replaces a file whole (on a file system: written aside, then renamed).
     write(path: string, text: string): Promise<void>;
@@ -237,6 +238,10 @@ export interface RpackProject {
     // Removes a file or a folder. A missing path is not an error.
     remove(path: string): Promise<void>;
 }
+
+// What reading a registry takes: a folder, or one served over HTTP
+// (HttpRegistry). Publishing needs the whole RpackProject.
+export type RegistryReader = Pick<RpackProject, 'read' | 'list'>;
 
 export class MemoryProject implements RpackProject {
     readonly files = new Map<string, string>();
@@ -250,7 +255,7 @@ export class MemoryProject implements RpackProject {
     }
 
     async list(dir: string): Promise<string[]> {
-        const prefix = `${dir}/`;
+        const prefix = dir === '' ? '' : `${dir}/`;
         const names = new Set<string>();
         for (const path of this.files.keys()) {
             if (path.startsWith(prefix)) names.add(path.slice(prefix.length).split('/')[0]);

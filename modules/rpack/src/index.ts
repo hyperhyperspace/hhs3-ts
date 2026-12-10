@@ -62,12 +62,14 @@ export {
     RELEASES_DIR, IMPORTS_DIR, WORK_DIR, RELEASED_DIR, BUILD_DIR, STAGE_DIR, GITIGNORE, SCHEMA_GITIGNORE,
     folderVersion, compareFolders, workPath, releasedPath, parseVersionFile, formatVersionFile,
     parseRpackConfig, formatRpackConfig, ConfigError, MemoryProject,
-    type RpackConfig, type RpackImportLock, type RpackImportsLock, type RpackKind, type RpackProject, type VersionFile,
+    type RegistryReader, type RpackConfig, type RpackImportLock, type RpackImportsLock, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
 export {
-    importSchemaFromRegistry, publishToRegistry, readLockedImports, registryPath, resolveCatalogInRegistry, REGISTRY_INDEX_FILE,
-    type RegistryIndex, type RegistryOptions, type ResolvedRegistryCatalog,
+    importSchemaFromRegistry, publishToRegistry, readLockedImports, registryPath, resolveCatalogInRegistry,
+    buildRegistryIndex, formatRegistryIndex, parseRegistryIndex, writeRegistryIndex, REGISTRY_INDEX_FILE, REGISTRY_INDEX_FORMAT,
+    type RegistryOptions, type ResolvedRegistryCatalog, type RegistryIndex, type RegistryIndexPackage, type RegistryIndexRelease,
 } from "./registry.js";
+export { HttpRegistry, type FetchedRelease, type HttpRegistryOptions, type RegistryFetch } from "./http_registry.js";
 export {
     draftSchemaRelease, formatSchemaDraft, formatSchemaDraftSql, formatSchemaUpgrade, produceSchemaRelease,
     readSchemaSource, ReleasedSchemas, renderSchemaSource,
@@ -75,7 +77,7 @@ export {
 } from "./schema_pack.js";
 export {
     initProject, newVersion, setBase, statusOf, buildVersion, describeFolder, produceVersion, releaseVersion, logReleases,
-    publishRelease, importSchema, RpackError,
+    publishRelease, importSchema, indexRegistry, RpackError,
     type RpackContext, type NewResult, type DraftResult, type BuildResult, type FolderInfo, type ProducedVersion,
     type ReleaseOptions, type ReleaseResult,
 } from "./commands.js";

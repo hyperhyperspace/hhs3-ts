@@ -46,12 +46,13 @@ rpack [-C <dir>] [--keystore <path>] <command>
   init [--schema] <name> [--key <label>]
   new <version> [--base <release> [+ <release>]...]
   set base <release> [+ <release>]... [--force]
-  import <schema> [<version>] [--registry <dir>] [--force]
+  import <schema> [<version>] [--registry <dir|url>] [--force]
   status
   build
   stage [--passphrase-stdin]
   release [--passphrase-stdin] [--force] [--yes]
   publish [<version>] [--registry <dir>] [--force]
+  index [--registry <dir>]
   log
   verify <file>
   export <store.db> <catalog> [<version>] [--out <dir>]
@@ -271,14 +272,20 @@ Publish and pull need a place both tools can read without a service. The registr
 
 ```
 <registry>/
+  index.json
   hhs/comments/hhs_comments-1.1.0-91e03d12.rpack
-  hhs/comments/index.json                          { "kind": "schema", "schema": "<id>", "signer": "<key id>" }
   editor/editor-1.0.0-c09e77f1.rpack
 ```
 
-`rpack` resolves it from `--registry`, then `$HHS_REGISTRY`, then `rpack.json`'s `registry` relative to the repository, then `~/.hhs/registry`. `rhost` uses the flag, then `$HHS_REGISTRY`, then `~/.hhs/registry`. It has no `rpack.json`.
+`rpack` resolves it from `--registry`, then `$HHS_REGISTRY`, then `rpack.json`'s `registry` relative to the repository, then `~/.hhs/registry`. `rhost` uses the flag, then `$HHS_REGISTRY`, then `~/.hhs/registry`. It has no `rpack.json`. Any of them may be a URL, `http://` or `https://`, where the registry is only read: `rpack import`, `rhost init --catalog` and `rhost update --pull`. `rpack publish` and `rpack index` write into a folder, and refuse a URL, saying what named it. `rdb_tools/src/rpack/registry_location.ts` resolves the location for both tools.
 
-`rpack publish` verifies the named release, or every release in `released` when the name is omitted, and copies the file to `<registry>/<name with colons as slashes>/`. It refuses a directory that already holds the other kind, schema or catalog, or another catalog or schema id under that name. A schema name also keeps the key that signs its releases, which `index.json` records: a release the registry does not hold yet and that another key signed is refused. A re-release makes files the registry cannot hold beside the old ones: a version at another hash, or, when a first release was made again, another catalog or schema under the name. `publish` refuses those, naming every file in the way. `publish --force` writes the new files and then removes the old ones, in that order, and says which. With a version named it replaces that version alone; without one it replaces every released version, which is what a re-release needs. With `--force` the name also takes the signer of the highest version published, which is how a schema moves to a new key.
+`rpack publish` verifies the named release, or every release in `released` when the name is omitted, and copies the file to `<registry>/<name with colons as slashes>/`. It refuses a directory that already holds the other kind, schema or catalog, or another catalog or schema id under that name. A schema name also keeps the key that signs its releases, which is the signer of the highest release the registry holds of it: a release the registry does not hold yet and that another key signed is refused. A re-release makes files the registry cannot hold beside the old ones: a version at another hash, or, when a first release was made again, another catalog or schema under the name. `publish` refuses those, naming every file in the way. `publish --force` writes the new files and then removes the old ones, in that order, and says which. With a version named it replaces that version alone; without one it replaces every released version, which is what a re-release needs. With `--force` a release by another key is taken too, and a higher version then makes its signer the name's, which is how a schema moves to a new key.
+
+`index.json` lists what the registry holds, so it can be read where a folder can't be listed. `buildRegistryIndex` walks the registry from its root, into every folder whose name is a name segment, and reads each `.rpack`. A file is listed only at the path its manifest gives, `<name with colons as slashes>/<name>-<version>-<tag>.rpack`. One that doesn't parse, sits elsewhere, or is of another kind, catalog or schema than its package's other files is left out with a warning. A catalog package has its catalog's id. A schema package has its schema's id and its signer, the key its highest release says signed it. Each release has its version, hash, parents, file and note. A schema release adds its tables: the create's, then those the entries in the file add, drop and restore, read from the file without resolving the schema. A catalog release adds the schemas it carries. Packages are ordered by name and releases by version then hash, so the same files give the same bytes. `rpack publish` rewrites the index after its writes and removals, and `rpack index [--registry <dir>]` rebuilds it on demand, in a repository or out of one. `parseRegistryIndex` refuses an index whose `file` is not the path the name, version and hash give, so an index can't point a reader anywhere else.
+
+`HttpRegistry` reads a registry at a base URL with plain `GET`s: `index()`, `read(path)` (undefined on a 404), and `list(dir)` answered from the index. Those two are `RegistryReader`, the part of `RpackProject` that `importSchemaFromRegistry` and `resolveCatalogInRegistry` take. `readRelease(name, version?)` fetches a release and refuses a file whose manifest isn't the package, kind, version and hash the index names. It does not verify the content: installing does. A request that gets no response throws with the URL and the reason. Publishing to a URL is not supported.
+
+Given a URL, the tools run on an `HttpRegistry` the code they run on a folder. They fetch every release file of the one package asked for, choose among them, and verify the chosen one; `update --pull` checks descent on the files themselves. The index says which files exist and decides nothing else. Choosing from the index and fetching one file would save requests once a package has many releases, and is not done. The tools give each request 30 seconds. `rhost init --catalog` writes the release it resolved into a temporary file for `initApp`, whether it came from a folder or a URL.
 
 `rpack import` runs in a catalog version folder. It finds the schema in the registry, the highest version when none is named, and refuses a catalog file. It verifies the file, copies it into `imports/`, records the schema's id and its signer under `imports[schema]` with the version's entry hash, and inserts or updates `IMPORT SCHEMA` in `target-catalog.sql`. A name already held to another schema or another signer is refused before anything is written; `import --force` takes the new one, and another schema replaces every version of the old. Importing a version that descends from one already listed replaces the ancestor. Importing a concurrent branch lists both versions. A version already locked at another hash is refused before anything is written. `import --force` replaces that version's lock and its copy in `imports/`, which is how a catalog takes a re-released schema. It warns about any other locked copy made on the old history, which needs `import --force` too, and a catalog already released on the old one is then re-released itself. A catalog left on a mix of the two histories does not build, and its re-release writes nothing.
 
@@ -373,11 +380,11 @@ This is the device side of the three decisions. Network settings, file-mount lay
 Commands act on the application in the current folder, or `--app`. From a host folder, a command with no host name acts on that host. `create` and `join` name a new host `default` when none is given. `remove` always takes the name.
 
 ```
-rhost init (--release <file>... | --catalog <name> [--version <v>] [--registry <dir>]) [--param <name>=<value>]...
+rhost init (--release <file>... | --catalog <name> [--version <v>] [--registry <dir|url>]) [--param <name>=<value>]...
 rhost create [<host>] [--catalog <c>] [--name <n>] [--key <label>] [--passphrase-env <VAR>] [--mesh <json>|@<file>]
 rhost join <database-id> [<host>] [the same host options]
 rhost remove <host>
-rhost update [<host>] [--pull] [--major] [--registry <dir>] [--yes]
+rhost update [<host>] [--pull] [--major] [--registry <dir|url>] [--yes]
 rhost deploy [<host>] [--version <v>] [--param <name>=<value>]...
 rhost start [<host>]
 rhost stop [<host>]

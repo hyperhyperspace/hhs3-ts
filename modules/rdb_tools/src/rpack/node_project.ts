@@ -11,6 +11,10 @@ function isMissing(err: unknown): boolean {
     return (err as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
+function isNotAFolder(err: unknown): boolean {
+    return (err as NodeJS.ErrnoException).code === 'ENOTDIR';
+}
+
 export class NodeProject implements RpackProject {
     constructor(readonly dir: string) {}
 
@@ -31,7 +35,7 @@ export class NodeProject implements RpackProject {
         try {
             return (await fs.readdir(this.path(dir))).filter((name) => !name.startsWith('.')).sort();
         } catch (err) {
-            if (isMissing(err)) return [];
+            if (isMissing(err) || isNotAFolder(err)) return [];
             throw err;
         }
     }

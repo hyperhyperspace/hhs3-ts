@@ -3,13 +3,19 @@ import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
 import { dag, position } from "@hhs3/dag";
 
 import {
-    buildVersion, importSchema, initProject, logReleases, newVersion, publishRelease, releaseVersion, RpackError, statusOf,
+    buildVersion, importSchema, indexRegistry, initProject, logReleases, newVersion, publishRelease, releaseVersion, RpackError, statusOf,
     type RpackContext,
 } from "../src/commands.js";
-import { isSchemaReleaseFile, parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
+import { isSchemaReleaseFile, parseAnyReleaseFile, parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
 import { formatReleasePreview, type ReleasePreview } from "../src/format_draft.js";
-import { MemoryProject, parseRpackConfig, SCHEMA_SOURCE_FILE, SOURCE_FILE, UPGRADE_MANUAL_FILE, workPath } from "../src/project.js";
-import { readLockedImports, REGISTRY_INDEX_FILE, resolveCatalogInRegistry } from "../src/registry.js";
+import { HttpRegistry, type RegistryFetch } from "../src/http_registry.js";
+import {
+    formatVersionFile, MemoryProject, parseRpackConfig, SCHEMA_SOURCE_FILE, SOURCE_FILE, UPGRADE_MANUAL_FILE, VERSION_FILE, workPath,
+    type RegistryReader,
+} from "../src/project.js";
+import {
+    buildRegistryIndex, formatRegistryIndex, parseRegistryIndex, readLockedImports, resolveCatalogInRegistry, writeRegistryIndex,
+} from "../src/registry.js";
 import { Released } from "../src/released.js";
 import { readSource } from "../src/source.js";
 import { verifyRelease } from "../src/verify.js";
@@ -66,6 +72,74 @@ async function shipped(project: MemoryProject, releaseName: string, schema: stri
     const report = await verifyRelease(project.files.get(`releases/${releaseName}.rpack`)!);
     assertTrue(report.ok, `${releaseName} verifies: ${report.problems.join('; ')}`);
     return report.summary!.schemas.find((s) => s.name === schema)!;
+}
+
+const THINGS_100 = `CREATE SCHEMA acme:deep:things AS (
+  TABLE things (
+    title string PUB
+  )
+);
+`;
+
+const THINGS_110 = `CREATE SCHEMA acme:deep:things AS (
+  TABLE things (
+    title string PUB
+  ),
+  TABLE tags (
+    label string PUB
+  )
+);
+`;
+
+const SHOP_100 = `IMPORT SCHEMA acme:deep:things VERSION '1.0.0';
+
+CREATE CATALOG shop CREATORS ($dev) AS (
+  TABLEGROUP things USING SCHEMA acme:deep:things
+);
+`;
+
+type ShopRegistry = {
+    registry: MemoryProject;
+    published: string[];
+    things100: string;
+    things110: string;
+    shop100: string;
+    // The catalog's repository, to release more of it.
+    shop: { project: MemoryProject; ctx: RpackContext; unlock: ReturnType<typeof unlockOf> };
+    // The key id of the schema's author, who signs its releases.
+    author: string;
+};
+
+// A registry holding the schema acme:deep:things at 1.0.0 and 1.1.0 (which adds
+// a table), signed by alice, and the catalog shop 1.0.0 made on the schema's
+// 1.0.0, signed by dev.
+async function shopRegistry(): Promise<ShopRegistry> {
+    const dev = await devKeys();
+    const registry = new MemoryProject();
+
+    const things = await schemaRepo(dev, 'acme:deep:things');
+    const s100 = await things.release('1.0.0', THINGS_100);
+    const s110 = await things.release('1.1.0', THINGS_110);
+    const published = await publishRelease(things.project, registry);
+
+    const { project: catProj, ctx: catCtx } = await catalogRepo(dev, 'shop');
+    await newVersion(catCtx, '1.0.0');
+    await importSchema(catProj, registry, '1.0.0', 'acme:deep:things', '1.0.0');
+    await catProj.write(workPath('1.0.0', SOURCE_FILE), SHOP_100);
+    await catProj.write(workPath('1.0.0', VERSION_FILE), formatVersionFile({ base: [], note: 'the first shop' }));
+    const unlock = unlockOf(dev);
+    const c100 = await releaseVersion(catCtx, '1.0.0', unlock);
+    published.push(...await publishRelease(catProj, registry));
+
+    return {
+        registry,
+        published,
+        things100: `acme/deep/things/${s100.produced.name}.rpack`,
+        things110: `acme/deep/things/${s110.produced.name}.rpack`,
+        shop100: `shop/${c100.produced.name}.rpack`,
+        shop: { project: catProj, ctx: catCtx, unlock },
+        author: dev.keys.get('alice')!.keyId,
+    };
 }
 
 async function expectRpackError(fn: () => Promise<unknown>, check: (err: RpackError) => void, what: string): Promise<void> {
@@ -224,10 +298,11 @@ export const composabilityTests = [
             await comments.release('1.1.0', COMMENTS_110);
 
             const pubLines = await publishRelease(comments.project, registry);
-            assertEquals(pubLines.length, 2, 'published both 1.0.0 and 1.1.0 to registry');
-            assertEquals((await registry.list('hhs/comments')).filter((n) => n.endsWith('.rpack')).length, 2, 'registry stores under hhs/comments/');
-            const index = JSON.parse(registry.files.get(`hhs/comments/${REGISTRY_INDEX_FILE}`)!);
-            assertEquals(index.signer, alice, 'and records who signs the name\'s releases');
+            assertEquals(pubLines.filter((line) => line.startsWith('published ')).length, 2, 'published both 1.0.0 and 1.1.0 to registry');
+            assertEquals(pubLines.length, 3, `and the index is the only other line:\n${pubLines.join('\n')}`);
+            assertTrue((await registry.list('hhs/comments')).length === 2, 'registry stores under hhs/comments/');
+            const index = parseRegistryIndex(registry.files.get('index.json')!).packages['hhs:comments']!;
+            assertEquals(index.signer, alice, 'and its index records who signs the name\'s releases');
 
             // 2. Initialize catalog repo `blog` and import hhs:comments 1.0.0
             const { project: catProj, ctx: catCtx } = await catalogRepo(dev, 'blog');
@@ -956,7 +1031,243 @@ CREATE CATALOG blog CREATORS ($dev) AS (
         },
     },
     {
-        name: '[RPACK31] a name keeps its schema and its signer: publish and import refuse another one, and --force takes a new signer',
+        name: '[RPACK32] the registry index: publish writes it, it lists each release where its manifest places it, and strays are left out',
+        invoke: async () => {
+            const { registry, published, things100, things110, shop100, author } = await shopRegistry();
+
+            // Publishing writes the index, and says so
+            assertEquals(published.filter((line) => line === 'updated index.json').length, 2, `each publish says it updated the index:\n${published.join('\n')}`);
+            const text = registry.files.get('index.json')!;
+            const index = parseRegistryIndex(text);
+            assertEquals(Object.keys(index.packages).join(','), 'acme:deep:things,shop', 'both packages, by name');
+            assertEquals((await registry.list('')).join(','), 'acme,index.json,shop', "'' lists the registry's root");
+
+            // A schema: its releases by version, each at the path of its name, with the tables it has there
+            const things = index.packages['acme:deep:things'];
+            assertEquals(things.kind, 'schema', 'a schema package');
+            assertEquals(things.catalog, undefined, 'a schema has no catalog id');
+            assertEquals(things.schema, parseSchemaReleaseFile(registry.files.get(things100)!).manifest.schema, 'it has its schema\'s id');
+            assertEquals(things.signer, author, 'and the key that signs its releases');
+            assertEquals(things.releases.map((r) => r.version).join(','), '1.0.0,1.1.0', 'releases by version');
+            assertEquals(things.releases.map((r) => r.file).join(','), `${things100},${things110}`, 'a nested name is nested folders');
+            assertEquals(things.releases[0].tables!.join(','), 'things', 'the tables of 1.0.0');
+            assertEquals(things.releases[1].tables!.join(','), 'things,tags', 'the tables of 1.1.0, which adds one');
+            assertEquals(things.releases[0].parents.length, 0, 'the first release has no parents');
+            assertEquals(things.releases[1].parents.join(','), things.releases[0].release, '1.1.0 builds on 1.0.0');
+            for (const r of things.releases) {
+                assertEquals(parseAnyReleaseFile(registry.files.get(r.file)!).manifest.release, r.release, `the index has the hash of ${r.file}`);
+            }
+
+            // A catalog: its id, its note, and the schemas it carries
+            const shop = index.packages['shop'];
+            const shopFile = parseReleaseFile(registry.files.get(shop100)!);
+            assertEquals(shop.kind, 'catalog', 'a catalog package');
+            assertEquals(shop.catalog, shopFile.manifest.catalog, 'with its catalog id');
+            assertTrue(shop.schema === undefined && shop.signer === undefined, 'and no schema id or signer of its own');
+            assertEquals(shop.releases.length, 1, 'one release');
+            assertEquals(shop.releases[0].file, shop100, 'at its path');
+            assertEquals(shop.releases[0].note, 'the first shop', 'with its note');
+            assertEquals(shop.releases[0].schemas!.join(','), 'acme:deep:things', 'and the schemas it carries');
+            assertEquals(shop.releases[0].tables, undefined, 'a catalog release lists no tables');
+
+            // The text is the same whatever made it, and reads back the same
+            assertEquals(formatRegistryIndex(index), text, 'parsing and formatting gives the same bytes');
+            assertEquals(formatRegistryIndex((await buildRegistryIndex(registry)).index), text, 'and so does building it again');
+            assertEquals((await indexRegistry(registry)).join('\n'), 'index.json is up to date: 2 packages, 3 releases', 'rebuilding an unchanged registry writes nothing');
+
+            // What isn't a release where its manifest places it is left out
+            const good = registry.files.get(things100)!;
+            await registry.write('README.md', 'a registry');
+            await registry.write('LICENSE', 'a file with a plain name');
+            await registry.write('node_modules/pkg/pkg-1.0.0-00000000.rpack', good);
+            await registry.write('elsewhere/copy-1.0.0-00000000.rpack', good);
+            await registry.write('acme/deep/things/broken.rpack', 'not json');
+            await registry.write(`shop/${things100.slice(things100.lastIndexOf('/') + 1)}`, good);
+            const strays = await buildRegistryIndex(registry);
+            assertEquals(formatRegistryIndex(strays.index), text, 'strays change nothing in the index');
+            const warned = strays.warnings.join('\n');
+            assertEquals(strays.warnings.length, 3, `one warning per stray release file:\n${warned}`);
+            assertTrue(warned.includes('acme/deep/things/broken.rpack is not a release file (not valid JSON'), `a file that does not parse:\n${warned}`);
+            assertTrue(warned.includes(`elsewhere/copy-1.0.0-00000000.rpack holds acme:deep:things 1.0.0, which belongs at ${things100}`), `a misplaced file:\n${warned}`);
+            assertTrue(warned.includes(`which belongs at ${things100}`) && warned.includes('shop/acme_deep_things-1.0.0-'), `a release in another package's folder:\n${warned}`);
+            assertTrue(!warned.includes('node_modules'), `node_modules is never read:\n${warned}`);
+            const lines = await indexRegistry(registry);
+            assertEquals(lines[0], 'index.json is up to date: 2 packages, 3 releases', 'the command reports the count');
+            assertEquals(lines.filter((line) => line.startsWith('Warning: ')).length, 3, 'and each warning');
+
+            // A release that leaves the registry leaves the index
+            await registry.remove(things100);
+            const after = await writeRegistryIndex(registry);
+            assertTrue(after.changed, 'a removed file changes the index');
+            assertEquals(after.index.packages['acme:deep:things'].releases.map((r) => r.version).join(','), '1.1.0', 'only 1.1.0 is left');
+            assertEquals(registry.files.get('index.json'), formatRegistryIndex(after.index), 'and the file is rewritten');
+
+            // An index is refused when it is malformed, or names a file that isn't where its release belongs
+            await expectThrows(async () => parseRegistryIndex('<html>'), 'not a registry index: not valid JSON', 'text that is not JSON');
+            await expectThrows(async () => parseRegistryIndex('{"format": 1, "packages": {}}'), 'unsupported registry index format 1', 'the earlier format');
+            await expectThrows(async () => parseRegistryIndex('{"format": 3, "packages": {}}'), 'unsupported registry index format 3', 'another format');
+            await expectThrows(async () => parseRegistryIndex('{"format": 2}'), 'it has no packages', 'no packages');
+            const unsigned = JSON.parse(text) as { packages: { [name: string]: { schema?: string } } };
+            delete unsigned.packages['acme:deep:things'].schema;
+            await expectThrows(async () => parseRegistryIndex(JSON.stringify(unsigned)), "package 'acme:deep:things' is malformed", 'a schema with no id');
+            const moved = JSON.parse(text) as { packages: { [name: string]: { releases: { file: string }[] } } };
+            moved.packages['shop'].releases[0].file = '../outside.rpack';
+            await expectThrows(async () => parseRegistryIndex(JSON.stringify(moved)), `shop 1.0.0 names the file '../outside.rpack', not ${shop100}`, 'a file outside its place');
+            const renamed = text.replace('"shop": {', '"../shop": {');
+            await expectThrows(async () => parseRegistryIndex(renamed), "invalid package name '../shop'", 'a package name that is not one');
+        },
+    },
+    {
+        name: '[RPACK33] HttpRegistry: reads the index and the releases over fetch, checks each file against the index, and lists from it',
+        invoke: async () => {
+            const { registry, things100, things110, shop100 } = await shopRegistry();
+            const BASE = 'https://registry.test/blocks/';
+            const calls: string[] = [];
+            let failing: number | undefined;
+            const fetchFrom: RegistryFetch = async (url) => {
+                calls.push(url);
+                if (failing !== undefined) return { ok: false, status: failing, statusText: 'Failing', text: async () => '' };
+                const found = url.startsWith(BASE) ? registry.files.get(decodeURIComponent(url.slice(BASE.length))) : undefined;
+                return found === undefined
+                    ? { ok: false, status: 404, statusText: 'Not Found', text: async () => '' }
+                    : { ok: true, status: 200, statusText: 'OK', text: async () => found };
+            };
+            // The base is given without its final '/'
+            const http = new HttpRegistry('https://registry.test/blocks', { fetch: fetchFrom });
+            assertEquals(http.baseUrl, BASE, 'the base URL ends with a slash');
+
+            // A failed index is not kept
+            failing = 503;
+            await expectThrows(() => http.index(), `${BASE}index.json: 503 Failing`, 'a failing server');
+            failing = undefined;
+            const index = await http.index();
+            assertEquals(formatRegistryIndex(index), registry.files.get('index.json')!, 'the index, as published');
+            await http.index();
+            assertEquals(calls.filter((url) => url === `${BASE}index.json`).length, 2, 'the index is fetched once after the failure');
+
+            // read and list, as a directory registry gives them
+            assertEquals(await http.read('nothing/here.rpack'), undefined, 'a 404 is a missing file');
+            assertEquals(await http.read(shop100), registry.files.get(shop100)!, 'a file is its text');
+            assertEquals((await http.list('')).join(','), 'acme,index.json,shop', 'the root, from the index');
+            assertEquals((await http.list('acme/deep/things')).join(','), (await registry.list('acme/deep/things')).join(','), 'a package folder, from the index');
+            assertEquals((await http.list('acme')).join(','), 'deep', 'a folder of folders');
+            assertEquals((await http.list('nothing')).length, 0, 'a folder that is not there');
+            const viaHttp = await resolveCatalogInRegistry(http, 'shop');
+            assertEquals(viaHttp?.text, registry.files.get(shop100)!, 'the registry functions read through it');
+
+            // A release by name, by version, and by version and tag
+            const latest = await http.readRelease('acme:deep:things');
+            assertEquals(latest.entry.version, '1.1.0', 'without a version, the highest');
+            assertEquals(latest.kind, 'schema', 'its kind');
+            assertEquals(latest.text, registry.files.get(things110)!, 'its text');
+            assertEquals(latest.fileName, things110.slice(things110.lastIndexOf('/') + 1), 'its file name');
+            const first = await http.readRelease('acme:deep:things', '1.0.0');
+            assertEquals(first.text, registry.files.get(things100)!, 'a version');
+            const tagged = await http.readRelease('acme:deep:things', `1.0.0-${first.fileName.slice(-14, -10)}`);
+            assertEquals(tagged.entry.release, first.entry.release, 'a version and the start of its tag');
+            const shop = await http.readRelease('shop');
+            assertEquals(shop.kind, 'catalog', 'a catalog');
+            assertEquals(shop.file.manifest.release, shop.entry.release, 'the parsed file is the release the index names');
+            assertTrue(calls.includes(`${BASE}${shop100}`), 'fetched from under the base');
+            await expectThrows(() => http.readRelease('acme:missing'), "'acme:missing' is not in the registry", 'a name the index lacks');
+            await expectThrows(() => http.readRelease('constructor'), "'constructor' is not in the registry", 'a name that is only a property of objects');
+            await expectThrows(() => http.readRelease('shop', '2.0.0'), 'the registry has no shop 2.0.0', 'a version the index lacks');
+
+            // A file that isn't the release the index names is refused, and so is a listed file that is missing
+            const real110 = registry.files.get(things110)!;
+            await registry.write(things110, registry.files.get(things100)!);
+            await expectThrows(() => http.readRelease('acme:deep:things', '1.1.0'), 'the file holds schema acme:deep:things 1.0.0', 'another release at the path');
+            await registry.write(things110, 'not json');
+            await expectThrows(() => http.readRelease('acme:deep:things', '1.1.0'), `${BASE}${things110}: not valid JSON`, 'a file that does not parse');
+            await registry.remove(things110);
+            await expectThrows(() => http.readRelease('acme:deep:things', '1.1.0'), 'but its file is missing', 'a listed file that is gone');
+            await registry.write(things110, real110);
+            assertEquals((await http.readRelease('acme:deep:things', '1.1.0')).text, real110, 'and read again once it is back');
+
+            // No registry at the URL
+            const none = new HttpRegistry('https://registry.test/empty/', { fetch: fetchFrom });
+            await expectThrows(() => none.index(), 'https://registry.test/empty/index.json: there is no registry index here', 'a URL without an index');
+            await registry.write('index.json', '<!doctype html><title>the app</title>');
+            http.refresh();
+            await expectThrows(() => http.index(), `${BASE}index.json: not a registry index`, 'a page served in place of the index');
+        },
+    },
+    {
+        name: '[RPACK34] rpack import and the catalog lookup of rhost read a registry over HTTP as they read its folder',
+        invoke: async () => {
+            const { registry, things100, things110, shop100, shop } = await shopRegistry();
+            const BASE = 'https://registry.test/blocks/';
+            const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+            let down: Error | undefined;
+            const fetchFrom: RegistryFetch = async (url) => {
+                if (down !== undefined) throw Object.assign(new TypeError('fetch failed'), { cause: down });
+                const found = url.startsWith(BASE) ? registry.files.get(decodeURIComponent(url.slice(BASE.length))) : undefined;
+                return found === undefined
+                    ? { ok: false, status: 404, statusText: 'Not Found', text: async () => '' }
+                    : { ok: true, status: 200, statusText: 'OK', text: async () => found };
+            };
+            const http = new HttpRegistry(BASE, { fetch: fetchFrom });
+
+            // rpack import: a new catalog repository, importing the schema from `from`
+            const dev = await devKeys();
+            const importing = async (from: RegistryReader, version?: string) => {
+                const project = new MemoryProject();
+                await initProject(project, 'stall', 'dev');
+                await newVersion({ project, vault: dev.vault }, '1.0.0');
+                const res = await importSchema(project, from, '1.0.0', 'acme:deep:things', version);
+                return { project, res };
+            };
+            const overHttp = await importing(http);
+            const fromFolder = await importing(registry);
+            assertEquals(overHttp.res.file.manifest.version, '1.1.0', 'without a version, the highest');
+            assertEquals(overHttp.project.files.get(`imports/${baseName(things110)}`), registry.files.get(things110)!, "imports/ holds the registry's file");
+            assertEquals(JSON.stringify([...overHttp.project.files]), JSON.stringify([...fromFolder.project.files]),
+                'the repository is left as an import from the folder leaves it');
+            assertEquals(overHttp.res.lines.join('\n'), fromFolder.res.lines.join('\n'), 'and the command says the same');
+            const chosen = await importing(http, '1.0.0');
+            assertEquals(chosen.project.files.get(`imports/${baseName(things100)}`), registry.files.get(things100)!, 'a chosen version');
+            await expectThrows(() => importing(http, '3.0.0'), "no release of 'acme:deep:things' matches '3.0.0'", 'a version the registry lacks');
+            await expectThrows(() => importSchema(overHttp.project, http, '1.0.0', 'acme:missing'), "schema 'acme:missing' is not in the registry", 'a name the registry lacks');
+            await expectThrows(() => importSchema(overHttp.project, http, '1.0.0', 'shop'), "'shop' is a catalog, not a schema", 'a catalog in place of a schema');
+
+            // The catalog lookup of rhost init --catalog
+            const byName = await resolveCatalogInRegistry(http, 'shop');
+            assertEquals(byName?.text, registry.files.get(shop100)!, 'a catalog by name');
+            assertEquals(byName?.fileName, baseName(shop100), 'with its file name');
+            await expectThrows(() => resolveCatalogInRegistry(http, 'acme:deep:things'), "'acme:deep:things' is a schema, not a catalog", 'a schema in place of a catalog');
+            await expectThrows(() => resolveCatalogInRegistry(http, 'stall'), "catalog 'stall' is not in the registry", 'a catalog the registry lacks');
+
+            // The lookup of rhost update --pull: what descends from the release a host has
+            const has = parseReleaseFile(registry.files.get(shop100)!).manifest;
+            const after = { catalogId: has.catalog, afterRelease: has.release, maxMajor: 1 };
+            assertEquals(await resolveCatalogInRegistry(http, 'shop', after), undefined, 'nothing newer than the only release');
+
+            // shop 1.1.0, on the schema's 1.1.0 imported over HTTP, published into the folder
+            await newVersion(shop.ctx, '1.1.0');
+            await importSchema(shop.project, http, '1.1.0', 'acme:deep:things');
+            const c110 = await releaseVersion(shop.ctx, '1.1.0', shop.unlock);
+            await publishRelease(shop.project, registry);
+            const shop110 = `shop/${c110.produced.name}.rpack`;
+            // One HttpRegistry fetches the index once: a command makes its own
+            assertEquals(await resolveCatalogInRegistry(http, 'shop', after), undefined, 'the index fetched before the publish lacks the new release');
+            http.refresh();
+            const newer = await resolveCatalogInRegistry(http, 'shop', after);
+            assertEquals(newer?.fileName, baseName(shop110), 'the release that descends from the one the host has');
+            assertEquals(newer?.text, registry.files.get(shop110)!, 'as the registry holds it');
+            assertEquals((await resolveCatalogInRegistry(http, 'shop'))?.file.manifest.version, '1.1.0', 'by name, now the highest');
+            assertEquals((await resolveCatalogInRegistry(http, 'shop', { version: '1.0.0' }))?.text, registry.files.get(shop100)!, 'and the first one by its version');
+            assertEquals(await resolveCatalogInRegistry(http, 'shop', { ...after, afterRelease: newer!.file.manifest.release }), undefined, 'nothing newer than that one');
+
+            // No answer from the server: the error names the URL and the reason
+            down = new Error('getaddrinfo ENOTFOUND registry.test');
+            const cold = new HttpRegistry(BASE, { fetch: fetchFrom });
+            await expectThrows(() => resolveCatalogInRegistry(cold, 'shop'), `${BASE}index.json: fetch failed (getaddrinfo ENOTFOUND registry.test)`, 'a lookup with the host unknown');
+            down = Object.assign(new Error(''), { code: 'ECONNREFUSED' });
+            await expectThrows(() => importSchema(overHttp.project, cold, '1.0.0', 'acme:deep:things'), `${BASE}index.json: fetch failed (ECONNREFUSED)`, 'an import with the connection refused');
+        },
+    },
+    {
+        name: '[RPACK35] a name keeps its schema and its signer: publish and import refuse another one, and --force takes a new signer',
         invoke: async () => {
             const dev = await devKeys();
             const unlock = unlockOf(dev);
@@ -997,7 +1308,7 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             assertEquals((await registry.list('hhs/tags')).filter((n) => n.endsWith('.rpack')).length, 1, 'the registry is as it was');
             const taken = (await publishRelease(repo.project, registry, undefined, { force: true })).join('\n');
             assertTrue(taken.includes(`'hhs:tags' in the registry is now signed by #${devKey.slice(0, 8)}`), `--force takes the new signer and says so:\n${taken}`);
-            assertEquals(JSON.parse(registry.files.get(`hhs/tags/${REGISTRY_INDEX_FILE}`)!).signer, devKey, 'the index records it');
+            assertEquals(parseRegistryIndex(registry.files.get('index.json')!).packages['hhs:tags']!.signer, devKey, 'the index records it');
             assertEquals((await registry.list('hhs/tags')).filter((n) => n.endsWith('.rpack')).length, 2, 'and alice\'s release stays: it is the same schema');
 
             // ...and so does the catalog
@@ -1028,7 +1339,7 @@ CREATE CATALOG blog CREATORS ($dev) AS (
         },
     },
     {
-        name: '[RPACK32] one catalog over five releases: adopting a schema as it is, forking it, following upstream while forked, merging back, and following again',
+        name: '[RPACK36] one catalog over five releases: adopting a schema as it is, forking it, following upstream while forked, merging back, and following again',
         invoke: async () => {
             const dev = await devKeys();
             const unlock = unlockOf(dev);
@@ -1119,7 +1430,7 @@ CREATE CATALOG chat_server CREATORS ($dev) AS (
         },
     },
     {
-        name: '[RPACK33] a fork that dropped a required column: the merge and a silent return are refused, RESTORE with a BACKFILL brings it back, and then the merge is a release of its own',
+        name: '[RPACK37] a fork that dropped a required column: the merge and a silent return are refused, RESTORE with a BACKFILL brings it back, and then the merge is a release of its own',
         invoke: async () => {
             const dev = await devKeys();
             const unlock = unlockOf(dev);

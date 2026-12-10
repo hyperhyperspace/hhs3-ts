@@ -212,7 +212,7 @@ export const stageTests = [
         },
     },
     {
-        name: '[RDB_TOOLS72] an imported schema, staged with its rows over four releases: adopted as it is, forked with a required column dropped, restored with a backfill, and merged back',
+        name: '[RDB_TOOLS75] an imported schema, staged with its rows over four releases: adopted as it is, forked with a required column dropped, restored with a backfill, and merged back',
         invoke: async () => {
             const dir = await fs.mkdtemp(join(tmpdir(), 'rpack-fork-'));
             try {
