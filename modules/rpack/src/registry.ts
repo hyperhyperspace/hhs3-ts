@@ -1,9 +1,9 @@
 // The .rpack registry: publishing schema and catalog releases, importing
-// schema releases into a catalog repository's imports/ folder, and resolving
-// catalog releases for rhost.
+// schema releases into a catalog repository's imports/ folder, resolving
+// catalog releases for rhost, and the index of everything a registry holds.
 
 import type { B64Hash } from "@hhs3/crypto";
-import { compareSemver, isValidSchemaName } from "@hhs3/rdb";
+import { compareSemver, isValidSchemaName, isValidSemver } from "@hhs3/rdb";
 import { parseScript, renderIdent, renderLiteral } from "@hhs3/rdb_lang";
 
 import {
@@ -12,7 +12,7 @@ import {
 } from "./format.js";
 import {
     CONFIG_FILE, IMPORTS_DIR, RELEASES_DIR, SOURCE_FILE, folderVersion, formatRpackConfig, parseRpackConfig, workPath,
-    type RpackConfig, type RpackProject,
+    type RegistryReader, type RpackConfig, type RpackKind, type RpackProject,
 } from "./project.js";
 import { Released } from "./released.js";
 import { maximalImportedVersions } from "./source.js";
@@ -33,7 +33,7 @@ type StoredEntry = {
     releaseName: string;
 };
 
-async function readDirectoryReleases(project: RpackProject, dir: string): Promise<StoredEntry[]> {
+async function readDirectoryReleases(project: RegistryReader, dir: string): Promise<StoredEntry[]> {
     const names = (await project.list(dir)).filter((n) => n.endsWith('.rpack')).sort();
     const out: StoredEntry[] = [];
     for (const fileName of names) {
@@ -105,7 +105,8 @@ function catalogIdOf(file: AnyReleaseFile): B64Hash | undefined {
 // name (a re-released first release starts one), or hold a version being
 // published at another hash. That is refused, naming them, unless `force`:
 // then the new files are written and those are removed, in that order, so the
-// registry never lacks a version it had.
+// registry never lacks a version it had. The registry's index is rewritten
+// last.
 export async function publishToRegistry(
     project: RpackProject,
     registry: RpackProject,
@@ -184,6 +185,9 @@ export async function publishToRegistry(
         await registry.remove(old.path);
         lines.push(`removed ${old.path} from the registry`);
     }
+    const indexed = await writeRegistryIndex(registry);
+    if (indexed.changed) lines.push(`updated ${REGISTRY_INDEX_FILE}`);
+    for (const warning of indexed.warnings) lines.push(`Warning: ${warning}`);
     if (removed.length > 0) {
         const one = removed.length === 1;
         lines.push('', `Warning: copies of the removed ${one ? 'file' : 'files'} that were already taken are not replaced.`);
@@ -197,6 +201,253 @@ export async function publishToRegistry(
     return lines;
 }
 
+// The registry's index: every package and release in it, in one file at its
+// root. A folder can be listed and a URL can't, so the index is what lets a
+// registry be read over HTTP (see HttpRegistry). It is made from the release
+// files and never the other way around: a reader still checks each file it
+// takes.
+export const REGISTRY_INDEX_FILE = 'index.json';
+export const REGISTRY_INDEX_FORMAT = 1;
+
+export type RegistryIndexRelease = {
+    version: string;
+    release: B64Hash;
+    parents: B64Hash[];
+    // The release file, relative to the registry. Always where the name,
+    // version and hash place it: <name as folders>/<name>-<version>-<tag>.rpack.
+    file: string;
+    note?: string;
+    // The tables of a schema at this release.
+    tables?: string[];
+    // The schemas a catalog release carries.
+    schemas?: string[];
+};
+
+export type RegistryIndexPackage = {
+    kind: RpackKind;
+    // A catalog's id. Every release listed is of this catalog.
+    catalog?: B64Hash;
+    // By version, then by hash.
+    releases: RegistryIndexRelease[];
+};
+
+export type RegistryIndex = {
+    format: number;
+    packages: { [name: string]: RegistryIndexPackage };
+};
+
+const NAME_SEGMENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+// A valid name segment that is never a package folder.
+const NOT_PACKAGES = new Set(['node_modules']);
+
+function compareReleases(a: RegistryIndexRelease, b: RegistryIndexRelease): number {
+    return compareSemver(a.version, b.version) || (a.release < b.release ? -1 : a.release > b.release ? 1 : 0);
+}
+
+// The tables of a schema at its release step: the first step's, then the
+// tables added and dropped by the steps in the release's past.
+function schemaTablesAt(file: SchemaReleaseFile): string[] {
+    const byHash = new Map(file.steps.map((step) => [step.hash, step]));
+    const past = new Set<B64Hash>();
+    const queue = [file.manifest.release];
+    while (queue.length > 0) {
+        const hash = queue.pop()!;
+        const step = byHash.get(hash);
+        if (step === undefined || past.has(hash)) continue;
+        past.add(hash);
+        queue.push(...step.parents);
+    }
+    const tables: string[] = [];
+    for (const step of file.steps) {
+        if (!past.has(step.hash)) continue;
+        for (const table of step.tables ?? []) if (!tables.includes(table.name)) tables.push(table.name);
+        for (const rule of step.migration ?? []) {
+            if (rule.rule === 'add-table' && !tables.includes(rule.def.name)) tables.push(rule.def.name);
+            if (rule.rule === 'drop-table' && tables.includes(rule.table)) tables.splice(tables.indexOf(rule.table), 1);
+        }
+    }
+    return tables;
+}
+
+function indexEntry(file: AnyReleaseFile, path: string): RegistryIndexRelease {
+    const m = file.manifest;
+    const entry: RegistryIndexRelease = { version: m.version, release: m.release, parents: [...m.parents], file: path };
+    if (m.note !== undefined) entry.note = m.note;
+    if (isSchemaReleaseFile(file)) {
+        entry.tables = schemaTablesAt(file);
+    } else {
+        entry.schemas = file.objects
+            .filter((object) => object.id !== file.manifest.catalog)
+            .map((object) => object.create['name'])
+            .filter((name): name is string => typeof name === 'string')
+            .sort();
+    }
+    return entry;
+}
+
+// Reads every release file in `registry` and lists it by package. A file is
+// listed only where its manifest places it; one that doesn't parse, sits
+// elsewhere, or is of another kind or catalog than the package's other files
+// is left out, with a warning. The result depends only on the files: the same
+// registry gives the same index.
+export async function buildRegistryIndex(
+    registry: RegistryReader,
+): Promise<{ index: RegistryIndex; warnings: string[] }> {
+    const found = new Map<string, RegistryIndexPackage>();
+    const warnings: string[] = [];
+
+    const visit = async (dir: string): Promise<void> => {
+        const names = [...await registry.list(dir)].sort();
+        for (const name of names) {
+            const path = dir === '' ? name : `${dir}/${name}`;
+            if (!name.endsWith('.rpack')) {
+                if (NAME_SEGMENT.test(name) && !NOT_PACKAGES.has(name)) await visit(path);
+                continue;
+            }
+            const text = await registry.read(path);
+            if (text === undefined) continue;
+            let file: AnyReleaseFile;
+            try {
+                file = parseAnyReleaseFile(text);
+            } catch (err) {
+                warnings.push(`${path} is not a release file (${err instanceof Error ? err.message : String(err)})`);
+                continue;
+            }
+            const m = file.manifest;
+            const expected = isValidSchemaName(m.name)
+                ? `${registryPath(m.name)}/${releaseFileName(m.name, m.version, m.release)}`
+                : undefined;
+            if (expected !== path) {
+                warnings.push(`${path} holds ${m.name} ${m.version}, which belongs at ${expected ?? 'no path: its name is not valid'}`);
+                continue;
+            }
+            const kind: RpackKind = isSchemaReleaseFile(file) ? 'schema' : 'catalog';
+            const catalog = catalogIdOf(file);
+            let pkg = found.get(m.name);
+            if (pkg === undefined) {
+                pkg = { kind, ...(catalog !== undefined ? { catalog } : {}), releases: [] };
+                found.set(m.name, pkg);
+            } else if (pkg.kind !== kind) {
+                warnings.push(`${path} is a ${kind} release, but '${m.name}' is a ${pkg.kind}`);
+                continue;
+            } else if (pkg.catalog !== catalog) {
+                warnings.push(`${path} is of another catalog (#${catalog!.slice(0, 8)}) than the other releases of '${m.name}' (#${pkg.catalog!.slice(0, 8)})`);
+                continue;
+            }
+            pkg.releases.push(indexEntry(file, path));
+        }
+    };
+    await visit('');
+
+    const packages: { [name: string]: RegistryIndexPackage } = {};
+    for (const name of [...found.keys()].sort()) {
+        const pkg = found.get(name)!;
+        pkg.releases.sort(compareReleases);
+        packages[name] = pkg;
+    }
+    return { index: { format: REGISTRY_INDEX_FORMAT, packages }, warnings };
+}
+
+// The index as text: two-space JSON with a fixed key order and a trailing
+// newline, so an unchanged registry gives the same bytes.
+export function formatRegistryIndex(index: RegistryIndex): string {
+    const packages: { [name: string]: unknown } = {};
+    for (const name of Object.keys(index.packages).sort()) {
+        const pkg = index.packages[name];
+        packages[name] = {
+            kind: pkg.kind,
+            ...(pkg.catalog !== undefined ? { catalog: pkg.catalog } : {}),
+            releases: [...pkg.releases].sort(compareReleases).map((r) => ({
+                version: r.version,
+                release: r.release,
+                parents: r.parents,
+                file: r.file,
+                ...(r.note !== undefined ? { note: r.note } : {}),
+                ...(r.tables !== undefined ? { tables: r.tables } : {}),
+                ...(r.schemas !== undefined ? { schemas: r.schemas } : {}),
+            })),
+        };
+    }
+    return JSON.stringify({ format: index.format, packages }, null, 2) + '\n';
+}
+
+function isStringArray(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isPlainObject(value: unknown): value is { [key: string]: unknown } {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Reads an index, refusing one that is malformed. Each `file` has to be the
+// path its package, version and hash give, so an index can't send a reader
+// anywhere else.
+export function parseRegistryIndex(text: string): RegistryIndex {
+    let value: unknown;
+    try {
+        value = JSON.parse(text);
+    } catch (err) {
+        throw new Error(`not a registry index: not valid JSON (${err instanceof Error ? err.message : String(err)})`);
+    }
+    if (!isPlainObject(value) || !isPlainObject(value['packages'])) throw new Error('not a registry index: it has no packages');
+    if (value['format'] !== REGISTRY_INDEX_FORMAT) throw new Error(`unsupported registry index format ${JSON.stringify(value['format'])}`);
+
+    const packages: { [name: string]: RegistryIndexPackage } = {};
+    for (const [name, pkg] of Object.entries(value['packages'])) {
+        if (!isValidSchemaName(name)) throw new Error(`registry index: invalid package name '${name}'`);
+        if (!isPlainObject(pkg) || (pkg['kind'] !== 'schema' && pkg['kind'] !== 'catalog') || !Array.isArray(pkg['releases'])) {
+            throw new Error(`registry index: package '${name}' is malformed`);
+        }
+        const kind: RpackKind = pkg['kind'];
+        const catalog = pkg['catalog'];
+        if (kind === 'catalog' ? typeof catalog !== 'string' : catalog !== undefined) {
+            throw new Error(`registry index: package '${name}' is malformed`);
+        }
+        const releases: RegistryIndexRelease[] = [];
+        for (const r of pkg['releases'] as unknown[]) {
+            if (!isPlainObject(r) || typeof r['version'] !== 'string' || !isValidSemver(r['version']) || typeof r['release'] !== 'string'
+                || !isStringArray(r['parents']) || typeof r['file'] !== 'string'
+                || (r['note'] !== undefined && typeof r['note'] !== 'string')
+                || (r['tables'] !== undefined && !isStringArray(r['tables']))
+                || (r['schemas'] !== undefined && !isStringArray(r['schemas']))) {
+                throw new Error(`registry index: a release of '${name}' is malformed`);
+            }
+            let expected: string;
+            try {
+                expected = `${registryPath(name)}/${releaseFileName(name, r['version'], r['release'])}`;
+            } catch {
+                throw new Error(`registry index: a release of '${name}' is malformed`);
+            }
+            if (r['file'] !== expected) {
+                throw new Error(`registry index: ${name} ${r['version']} names the file '${r['file']}', not ${expected}`);
+            }
+            releases.push({
+                version: r['version'],
+                release: r['release'],
+                parents: r['parents'],
+                file: r['file'],
+                ...(r['note'] !== undefined ? { note: r['note'] as string } : {}),
+                ...(r['tables'] !== undefined ? { tables: r['tables'] as string[] } : {}),
+                ...(r['schemas'] !== undefined ? { schemas: r['schemas'] as string[] } : {}),
+            });
+        }
+        packages[name] = { kind, ...(typeof catalog === 'string' ? { catalog } : {}), releases };
+    }
+    return { format: REGISTRY_INDEX_FORMAT, packages };
+}
+
+// Builds the index of `registry` and writes it at its root, unless the one
+// there already says the same.
+export async function writeRegistryIndex(
+    registry: RpackProject,
+): Promise<{ index: RegistryIndex; warnings: string[]; changed: boolean }> {
+    const { index, warnings } = await buildRegistryIndex(registry);
+    const text = formatRegistryIndex(index);
+    const changed = (await registry.read(REGISTRY_INDEX_FILE)) !== text;
+    if (changed) await registry.write(REGISTRY_INDEX_FILE, text);
+    return { index, warnings, changed };
+}
+
 // Imports a schema release from `registry` into `project`'s `imports/`, locks
 // its step hash in `rpack.json`, and inserts or updates `IMPORT SCHEMA` in
 // `work/<folderName>/target-catalog.sql`. A version locked at another hash (a
@@ -204,7 +455,7 @@ export async function publishToRegistry(
 // of that one version are replaced.
 export async function importSchemaFromRegistry(
     project: RpackProject,
-    registry: RpackProject,
+    registry: RegistryReader,
     folderName: string,
     schemaName: string,
     versionSelector?: string,
@@ -408,7 +659,7 @@ export type ResolvedRegistryCatalog = {
 // only releases of `catalogId` that strictly descend from `afterRelease` are
 // considered, returning `undefined` when the registry has no newer descendant.
 export async function resolveCatalogInRegistry(
-    registry: RpackProject,
+    registry: RegistryReader,
     catalogName: string,
     options: { version?: string; catalogId?: B64Hash; afterRelease?: B64Hash; maxMajor?: number } = {},
 ): Promise<ResolvedRegistryCatalog | undefined> {

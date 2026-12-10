@@ -5,12 +5,13 @@
 //     init [--schema] <name> [--key <label>]
 //     new <version> [--base <release> [+ <release>]...]
 //     set base <release> [+ <release>]... [--force]
-//     import <schema> [<version>] [--registry <dir>] [--force]
+//     import <schema> [<version>] [--registry <dir|url>] [--force]
 //     status
 //     build
 //     stage [--passphrase-stdin]
 //     release [--passphrase-stdin] [--force] [--yes]
 //     publish [<version>] [--registry <dir>] [--force]
+//     index [--registry <dir>]
 //     log
 //     verify <file>
 //     export <store.db> <catalog> [<version>] [--out <dir>]
@@ -20,12 +21,13 @@
 // and release work on the version folder (work/<version>/) they're started
 // in. init makes the start folder a repository. Keys come from the developer
 // keystore (~/.rdb/keys.json, RDB_KEYSTORE, or --keystore). `export` writes
-// the release file of a release made by hand in the rdb REPL.
+// the release file of a release made by hand in the rdb REPL. `index` rebuilds
+// a registry's index.json from its release files, in or out of a repository.
+// A registry is a folder, or for `import` a URL one is served at.
 
 // First, before any better-sqlite3 code runs: refuses a Node it would crash on.
 import "../src/node_floor.js";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";
 
@@ -33,7 +35,7 @@ import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hhs3/crypto";
 import type { NameOrHashRef } from "@hhs3/rdb_lang";
 import { chooseKey, defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 import {
-    buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, initProject, logReleases, newVersion,
+    buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, indexRegistry, initProject, logReleases, newVersion,
     parseRpackConfig, publishRelease, releaseFileName, releaseTag, releaseVersion, RpackError, serializeReleaseFile, setBase, SourceError,
     statusOf, verifyRelease, VERSION_FILE, WORK_DIR,
     type RpackConfig, type RpackContext,
@@ -42,6 +44,7 @@ import {
 import { ttyPrompter } from "../src/host/tty_prompter.js";
 import { locate } from "../src/rpack/locate.js";
 import { NodeProject } from "../src/rpack/node_project.js";
+import { registryFolder, registryReader, resolveRegistryLocation, type RegistryLocation } from "../src/rpack/registry_location.js";
 import { stage as stageHost } from "../src/rpack/stage.js";
 import { Workspace } from "../src/workspace/workspace.js";
 
@@ -50,12 +53,13 @@ const USAGE = [
     '  init [--schema] <name> [--key <label>]',
     '  new <version> [--base <release> [+ <release>]...]',
     '  set base <release> [+ <release>]... [--force]',
-    '  import <schema> [<version>] [--registry <dir>] [--force]',
+    '  import <schema> [<version>] [--registry <dir|url>] [--force]',
     '  status',
     '  build',
     '  stage [--passphrase-stdin]',
     '  release [--passphrase-stdin] [--force] [--yes]',
     '  publish [<version>] [--registry <dir>] [--force]',
+    '  index [--registry <dir>]',
     '  log',
     '  verify <file>',
     '  export <store.db> <catalog> [<version>] [--out <dir>]',
@@ -152,12 +156,13 @@ function unlocker(ctx: RpackContext, parsed: Parsed, prompter: ReturnType<typeof
     };
 }
 
-function resolveRegistryDir(root: string, config: RpackConfig | undefined, explicitFlag: string | undefined): string {
-    if (explicitFlag !== undefined) return resolve(explicitFlag);
-    const envReg = process.env.HHS_REGISTRY;
-    if (envReg !== undefined && envReg !== '') return resolve(envReg);
-    if (config?.registry !== undefined) return resolve(root, config.registry);
-    return join(homedir(), '.hhs', 'registry');
+// The registry a command in the repository at `root` uses.
+function registryOf(root: string, config: RpackConfig | undefined, explicitFlag: string | undefined): RegistryLocation {
+    return resolveRegistryLocation(explicitFlag, config !== undefined ? { root, registry: config.registry } : undefined);
+}
+
+function warn(line: string): void {
+    stderr.write(line + '\n');
 }
 
 async function readRepoConfig(project: NodeProject): Promise<RpackConfig | undefined> {
@@ -289,8 +294,25 @@ async function publishCommand(global: Global, args: string[]): Promise<number> {
     const { root } = await repository(global);
     const project = new NodeProject(root);
     const config = await readRepoConfig(project);
-    const regDir = resolveRegistryDir(root, config, single(parsed, '--registry'));
+    const regDir = registryFolder(registryOf(root, config, single(parsed, '--registry')), 'rpack publish');
     print(await publishRelease(project, new NodeProject(regDir), selector, { force: parsed.switches.has('--force') }));
+    return 0;
+}
+
+// Works outside a repository too: then the registry is the flag's, the
+// environment's, or the default one.
+async function indexCommand(global: Global, args: string[]): Promise<number> {
+    const parsed = parseArgs(args, ['--registry'], []);
+    noArguments(parsed.positional);
+    const located = await locate(global.start);
+    const config = located !== undefined ? await readRepoConfig(new NodeProject(located.root)) : undefined;
+    const regDir = registryFolder(registryOf(located?.root ?? global.start, config, single(parsed, '--registry')), 'rpack index');
+    try {
+        await access(regDir);
+    } catch {
+        throw new RpackError(`There is no registry at ${regDir}`);
+    }
+    print(await indexRegistry(new NodeProject(regDir)));
     return 0;
 }
 
@@ -302,8 +324,8 @@ async function importCommand(global: Global, args: string[]): Promise<number> {
     const { project, folder } = await inFolder(global, 'import');
     const located = await repository(global);
     const config = await readRepoConfig(project);
-    const regDir = resolveRegistryDir(located.root, config, single(parsed, '--registry'));
-    const res = await importSchema(project, new NodeProject(regDir), folder, schemaName, versionSelector, { force: parsed.switches.has('--force') });
+    const registry = registryReader(registryOf(located.root, config, single(parsed, '--registry')), warn);
+    const res = await importSchema(project, registry, folder, schemaName, versionSelector, { force: parsed.switches.has('--force') });
     print(res.lines);
     return 0;
 }
@@ -406,6 +428,7 @@ async function main(): Promise<void> {
     else if (command === 'build') process.exitCode = await buildCommand(global, args);
     else if (command === 'release') process.exitCode = await releaseCommand(global, args);
     else if (command === 'publish') process.exitCode = await publishCommand(global, args);
+    else if (command === 'index') process.exitCode = await indexCommand(global, args);
     else if (command === 'stage') process.exitCode = await stageCommand(global, args);
     else if (command === 'log') process.exitCode = await logCommand(global, args);
     else if (command === 'verify') process.exitCode = await verifyCommand(args);

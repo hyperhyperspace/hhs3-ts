@@ -17,9 +17,11 @@ import { produceRelease, type ProducedRelease } from "./produce.js";
 import {
     BUILD_DIR, CONFIG_FILE, GITIGNORE, RELEASES_DIR, SCHEMA_GITIGNORE, SCHEMA_SOURCE_FILE, SOURCE_FILE, STAGING_FILE, TEST_DATA_FILE, UPDATE_FILE, UPGRADE_MANUAL_FILE, VERSION_FILE, WORK_DIR,
     compareFolders, folderVersion, formatRpackConfig, formatVersionFile, parseRpackConfig, parseVersionFile, releasedPath, workPath,
-    type RpackConfig, type RpackKind, type RpackProject, type VersionFile,
+    type RegistryReader, type RpackConfig, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
-import { importSchemaFromRegistry, publishToRegistry, readLockedImports, type RegistryOptions } from "./registry.js";
+import {
+    REGISTRY_INDEX_FILE, importSchemaFromRegistry, publishToRegistry, readLockedImports, writeRegistryIndex, type RegistryOptions,
+} from "./registry.js";
 import { describeRelease, Released, sortReleases, type ReleaseInfo } from "./released.js";
 import {
     draftSchemaRelease, formatSchemaDraft, formatSchemaReleasePreview, formatSchemaUpgrade, produceSchemaRelease, readSchemaSource, ReleasedSchemas,
@@ -1364,10 +1366,27 @@ export async function publishRelease(
     }
 }
 
+// Rebuilds a registry's index from its release files: see `buildRegistryIndex`.
+export async function indexRegistry(registry: RpackProject): Promise<string[]> {
+    try {
+        const { index, warnings, changed } = await writeRegistryIndex(registry);
+        const packages = Object.values(index.packages);
+        const releases = packages.reduce((n, pkg) => n + pkg.releases.length, 0);
+        const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+        const holds = `${count(packages.length, 'package')}, ${count(releases, 'release')}`;
+        return [
+            changed ? `wrote ${REGISTRY_INDEX_FILE}: ${holds}` : `${REGISTRY_INDEX_FILE} is up to date: ${holds}`,
+            ...warnings.map((warning) => `Warning: ${warning}`),
+        ];
+    } catch (err) {
+        throw new RpackError(err instanceof Error ? err.message : String(err));
+    }
+}
+
 // `force` replaces a lock at another hash, and its copy: see `importSchemaFromRegistry`.
 export async function importSchema(
     project: RpackProject,
-    registry: RpackProject,
+    registry: RegistryReader,
     folderName: string,
     schemaName: string,
     versionSelector?: string,

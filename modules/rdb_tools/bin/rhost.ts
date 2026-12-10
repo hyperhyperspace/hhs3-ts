@@ -6,7 +6,7 @@
 import "../src/node_floor.js";
 import { spawn } from "node:child_process";
 import { closeSync, promises as fs, writeSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";
 import type { Readable } from "node:stream";
@@ -26,20 +26,20 @@ import {
     askParam, checkHostName, chooseKey, chooseScope, hostDir, initApp, nodePlatform, openApp, readAppConfig, readLock,
     type Prompter,
 } from "@hhs3/rhost_node";
-import { parseReleaseFile, registryPath, releaseTag, resolveCatalogInRegistry } from "@hhs3/rpack";
+import { parseReleaseFile, releaseTag, resolveCatalogInRegistry, type RegistryReader } from "@hhs3/rpack";
 
 import { ttyPrompter } from "../src/host/tty_prompter.js";
-import { NodeProject } from "../src/rpack/node_project.js";
+import { registryReader, resolveRegistryLocation } from "../src/rpack/registry_location.js";
 
 const CATALOGS_DIR = 'catalogs';
 
 const USAGE = [
     'Usage: rhost [--app <dir>] <command>',
-    '  init (--release <file>... | --catalog <name> [--version <v>] [--registry <dir>]) [--param <name>=<value>]...',
+    '  init (--release <file>... | --catalog <name> [--version <v>] [--registry <dir|url>]) [--param <name>=<value>]...',
     '  create [<host>] [--catalog <name>] [--name <name>] [<host options>]',
     '  join <database-id> [<host>] [<host options>]',
     '  remove <host>',
-    '  update [<host>] [--pull] [--major] [--registry <dir>] [--yes]',
+    '  update [<host>] [--pull] [--major] [--registry <dir|url>] [--yes]',
     '  deploy [<host>] [--version <version>|<version>-<tag>|#<hash>] [--param <name>=<value>]...',
     '  status [<host>]',
     '  events [<host>] [--after <id>]',
@@ -173,11 +173,9 @@ function formatMesh(mesh: MeshConfig): string {
 
 // --- init ---
 
-function resolveRegistry(explicitFlag: string | undefined): string {
-    if (explicitFlag !== undefined) return resolve(explicitFlag);
-    const envReg = process.env.HHS_REGISTRY;
-    if (envReg !== undefined && envReg !== '') return resolve(envReg);
-    return join(homedir(), '.hhs', 'registry');
+// The registry --catalog and --pull read: a folder, or a URL one is served at.
+function openRegistry(explicitFlag: string | undefined): RegistryReader {
+    return registryReader(resolveRegistryLocation(explicitFlag), (line) => { stderr.write(line + '\n'); });
 }
 
 async function initCommand(dir: string, args: string[], prompter: Prompter): Promise<number> {
@@ -187,26 +185,35 @@ async function initCommand(dir: string, args: string[], prompter: Prompter): Pro
     const catalogName = single(parsed, '--catalog');
     const versionSelector = single(parsed, '--version');
     const registryFlag = single(parsed, '--registry');
-    if (catalogName !== undefined) {
-        const regDir = resolveRegistry(registryFlag);
-        const resolved = await resolveCatalogInRegistry(
-            new NodeProject(regDir),
-            catalogName,
-            versionSelector !== undefined ? { version: versionSelector } : {},
-        );
-        if (resolved === undefined) throw new Error(`catalog '${catalogName}' is not in the registry`);
-        releases.push(join(regDir, registryPath(catalogName), resolved.fileName));
-    } else if (versionSelector !== undefined) {
-        throw new UsageError('--version requires --catalog <name>');
+    // initApp takes files. A release from the registry, a folder's or a URL's,
+    // reaches it through a temporary one.
+    let fetched: string | undefined;
+    try {
+        if (catalogName !== undefined) {
+            const resolved = await resolveCatalogInRegistry(
+                openRegistry(registryFlag),
+                catalogName,
+                versionSelector !== undefined ? { version: versionSelector } : {},
+            );
+            if (resolved === undefined) throw new Error(`catalog '${catalogName}' is not in the registry`);
+            fetched = await fs.mkdtemp(join(tmpdir(), 'rhost-init-'));
+            const path = join(fetched, resolved.fileName);
+            await fs.writeFile(path, resolved.text, 'utf8');
+            releases.push(path);
+        } else if (versionSelector !== undefined) {
+            throw new UsageError('--version requires --catalog <name>');
+        }
+        if (releases.length === 0) throw new UsageError('init needs --release <file> or --catalog <name>');
+        const result = await initApp(dir, { releases, params: Object.fromEntries(paramFlags(parsed)) }, prompter);
+        print(`initialized ${resolve(dir)}`);
+        print(`  releases  ${result.releases.join(', ')}`);
+        const params = Object.entries(result.config.params ?? {});
+        if (params.length > 0) print(`  params    ${params.map(([name, value]) => `${name}=${formatParamValue(value)}`).join(', ')}`);
+        print('add a host with: rhost create, or rhost join <database-id>');
+        return 0;
+    } finally {
+        if (fetched !== undefined) await fs.rm(fetched, { recursive: true, force: true });
     }
-    if (releases.length === 0) throw new UsageError('init needs --release <file> or --catalog <name>');
-    const result = await initApp(dir, { releases, params: Object.fromEntries(paramFlags(parsed)) }, prompter);
-    print(`initialized ${resolve(dir)}`);
-    print(`  releases  ${result.releases.join(', ')}`);
-    const params = Object.entries(result.config.params ?? {});
-    if (params.length > 0) print(`  params    ${params.map(([name, value]) => `${name}=${formatParamValue(value)}`).join(', ')}`);
-    print('add a host with: rhost create, or rhost join <database-id>');
-    return 0;
 }
 
 // --- create, join, remove ---
@@ -352,8 +359,7 @@ function formatUpdate(report: UpdateReport): string[] {
 }
 
 async function pullShippedCatalogs(dir: string, registryFlag: string | undefined, allowMajor: boolean): Promise<string[]> {
-    const regDir = resolveRegistry(registryFlag);
-    const registry = new NodeProject(regDir);
+    const registry = openRegistry(registryFlag);
     const catalogsPath = join(dir, CATALOGS_DIR);
     let files: string[];
     try {

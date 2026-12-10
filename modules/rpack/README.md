@@ -186,6 +186,10 @@ A schema release that turns out wrong can be made again too. `rpack release --fo
 
 `rpack publish` copies a release file into a directory registry. A directory can be copied and read offline, which is the whole distribution mechanism these tools use. The directory is `--registry`, then `$HHS_REGISTRY`, then `registry` in `rpack.json`, then `~/.hhs/registry`. A name with colons becomes directories: `hhs:comments` lives at `hhs/comments/`. Publishing refuses to put a schema and a catalog under the same name, or two catalogs with different ids.
 
+A folder can be listed and a URL can't, so `rpack publish` also writes `index.json` at the registry's root: every package, and for each release its version, hash, file, and the tables or schemas it holds. With that file a registry can be served by any static host and read with `HttpRegistry`, which a browser can use too. The index is made from the release files and is never an authority: a reader checks each file it takes, as before. `rpack index` rebuilds it, after files were moved by hand.
+
+The commands that read a registry take the URL it is served at in place of a folder: `rpack import`, `rhost init --catalog` and `rhost update --pull`, through `--registry`, `$HHS_REGISTRY`, or `registry` in `rpack.json`. They read it the way they read a folder: every release of the package they were asked for, each one verified. `http://` works as well as `https://`, with a warning unless the host is this machine. `rpack publish` and `rpack index` write, so they take a folder and refuse a URL.
+
 An application build picks a catalog up with `rhost init --catalog`, or later with `rhost update --pull`. A pull takes a release that descends from the one already installed. Without `--major` it stays within the major this build already ships, because copying a newer major into `catalogs/` would be claiming the software understands it.
 
 ## The same schema, on different tables
