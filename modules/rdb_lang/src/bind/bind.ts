@@ -93,7 +93,8 @@ export type BoundCreateSchema = {
     kind: 'create-schema';
     ast: CreateSchemaStatement;
     version: string;
-    creators: { keyId: KeyId; publicKey: PublicKey }[];
+    // Signs the create, and is the schema's author from then on.
+    author: OwnIdentity;
 };
 
 export type BoundImportSchema = {
@@ -201,6 +202,9 @@ export type BoundAlterSchema = {
     rules: MigrationRule[];
     version?: string;
     note?: string;
+    // The fork the entry belongs to, and the version it builds on.
+    fork?: string;
+    base?: Version;
     author: OwnIdentity;
     at: Version;
 };
@@ -491,20 +495,11 @@ async function bindCreateSchema(ast: CreateSchemaStatement, context: LangBindCon
             }
         }
     }
-    const creators: { keyId: KeyId; publicKey: PublicKey }[] = [];
-    for (const expr of ast.creators) {
-        creators.push(await resolveCreator(expr, context));
-    }
-    if (creators.length === 0) {
-        const author = await context.currentAuthor();
-        if (author === undefined) {
-            throw new Error('CREATE SCHEMA requires CREATORS (...) or a selected author');
-        }
-        creators.push({ keyId: author.keyId, publicKey: author.publicKey });
-    }
+    const author = await resolveEffectiveAuthor(ast.author, context);
+    if (author === undefined) throw new Error('CREATE SCHEMA requires an author identity: a schema is signed by its author');
     const version = ast.version ?? await context.defaultSchemaVersion?.() ?? DEFAULT_SCHEMA_VERSION;
     if (!isValidSemver(version)) throw new Error(`VERSION '${version}' is not a semver (major.minor.patch)`);
-    return { kind: 'create-schema', ast, version, creators };
+    return { kind: 'create-schema', ast, version, author };
 }
 
 // Resolve the effective author of an authored statement: an explicit `BY`
@@ -513,6 +508,12 @@ async function bindCreateSchema(ast: CreateSchemaStatement, context: LangBindCon
 async function resolveEffectiveAuthor(expr: AuthorExpr | undefined, context: LangBindContext): Promise<OwnIdentity | undefined> {
     if (expr === undefined) return context.currentAuthor();
     if (expr.kind === 'nobody') return undefined;
+    if (expr.kind === 'variable' && expr.name === 'me') {
+        // `$me` is the selected identity, as it is in a value.
+        const selected = await context.currentAuthor();
+        if (selected === undefined) throw new Error('BY $me has no value: no identity is selected');
+        return selected;
+    }
     if (expr.kind === 'variable') return context.resolveAuthor({ kind: 'variable', name: expr.name });
     return context.resolveAuthor({ kind: 'hash', prefix: expr.prefix });
 }
@@ -641,7 +642,8 @@ async function bindAlterSchema(ast: AlterSchemaStatement, context: LangBindConte
     if (author === undefined) throw new Error('ALTER SCHEMA requires an author identity');
     const at = await context.resolveVersion(ast.at, { kind: 'schema', id: schema.id, schema: schema.schema });
     const view = await schema.schema.getView(at, at);
-    const version = ast.version ?? await context.defaultAlterSchemaVersion?.(schema.id);
+    // With no VERSION, the schema takes the next patch above its version at AT.
+    const version = ast.version;
     if (version !== undefined) {
         if (!isValidSemver(version)) throw new Error(`VERSION '${version}' is not a semver (major.minor.patch)`);
         for (const current of view.getVersions()) {
@@ -650,20 +652,39 @@ async function bindAlterSchema(ast: AlterSchemaStatement, context: LangBindConte
             }
         }
     }
+    // The rules apply to the state at BASE when there is one, and to the
+    // state at AT otherwise.
+    const base = ast.base === undefined
+        ? undefined
+        : await context.resolveVersion(ast.base, { kind: 'schema', id: schema.id, schema: schema.schema });
+    const start = base === undefined ? view : await schema.schema.getView(base, base);
+
     const addedParams = compileSchemaParamDecls(ast.params, true);
-    const paramNames = new Set(view.getParams().map((p) => p.name));
+    const paramNames = new Set(start.getParams().map((p) => p.name));
     for (const decl of addedParams) {
         if (paramNames.has(decl.name)) {
             throw new Error(`param ':${decl.name}' is already declared by the schema`);
         }
         paramNames.add(decl.name);
     }
-    const columnsOf = buildAlterColumnsOf(view, ast.rules);
-    const rules = compileMigrationRules(ast.rules, columnsOf, paramNames.size > 0 ? paramNames : undefined);
-    if (rules.length === 0 && addedParams.length === 0) {
+    // What a RESTORE would bring back, when the statement has one.
+    const restores = ast.rules.some((rule) => rule.kind === 'restore-table' || rule.kind === 'restore-column');
+    const restorable = restores ? await schema.schema.getRestorable(at, base) : undefined;
+    const columnsOf = buildAlterColumnsOf(start, ast.rules, restorable);
+    const rules = compileMigrationRules(ast.rules, columnsOf, paramNames.size > 0 ? paramNames : undefined, restorable);
+    const writes = rules.length > 0 || addedParams.length > 0;
+    if (!writes && base === undefined) {
         throw new Error('ALTER SCHEMA migration is empty');
     }
+    // Anyone may sign an update, and one by another key than the schema's
+    // author is a fork. The statement has to say so, so that nobody forks a
+    // schema by accident. FORK TO with the schema's own name keeps the name.
+    if (writes && ast.fork === undefined && author.keyId !== view.getAuthor()) {
+        throw new Error(`ALTER SCHEMA by a key that is not the author of '${view.getName()}' is a fork: add FORK TO <name>`);
+    }
     const bound: BoundAlterSchema = { kind: 'alter-schema', ast, schema, rules, author, at };
+    if (ast.fork !== undefined) bound.fork = ast.fork;
+    if (base !== undefined) bound.base = base;
     if (addedParams.length > 0) bound.params = addedParams;
     if (version !== undefined) bound.version = version;
     if (ast.note !== undefined) bound.note = ast.note;

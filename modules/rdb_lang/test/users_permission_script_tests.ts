@@ -215,7 +215,7 @@ export const usersPermissionScriptTests = {
                 // cap, read through the binding as users.caps, next to an
                 // ungated one
                 await runScriptText(`
-                    CREATE SCHEMA docs_gated_schema CREATORS ($admin) AS (
+                    CREATE SCHEMA docs_gated_schema BY $admin AS (
                       TABLE docs ( body string )
                     );
                     CREATE CATALOG gated VERSION '1.0.0' AS (

@@ -11,7 +11,7 @@ import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
 import { RTableGroupImpl, rTableGroupFactory } from "../src/rtable_group/group.js";
 import { deriveRowId } from "../src/rtable/hash.js";
-import type { TableDef, Predicate, SchemaCreator, CreateRSchemaPayload } from "../src/rschema/payload.js";
+import type { TableDef, Predicate, SchemaCreator, CreateRSchemaPayload, MigrationRule } from "../src/rschema/payload.js";
 import type { CreateTableGroupPayload } from "../src/rtable_group/payload.js";
 import { killedRowIds } from "../src/rtable_group/scopes.js";
 import type { RTableView } from "../src/rtable/interfaces.js";
@@ -40,7 +40,7 @@ async function createEnv(tables: TableDef[]) {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'deploy:test_schema',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables,
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -154,7 +154,7 @@ async function createAuthEnv(tables: TableDef[], group: {
 }, admin: OwnIdentity, ctx: RContext = newCtx()) {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: 'deploy:auth_schema',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables,
     }))) as RSchemaImpl;
     const pinned = await schemaFrontier(schema);
@@ -829,7 +829,7 @@ export const rtableDeployTests = {
                 const schemaInit = await RSchemaImpl.create({
                     name: 'dep19:schema',
                     version: '1.0.0',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     params: [
                         { name: 'max_qty', type: 'integer' },
                         { name: 'prefix', type: 'string', default: 'ORD-' },
@@ -1160,6 +1160,165 @@ export const rtableDeployTests = {
                 const liveFromDeploy = await deltaOf(stray, version(stray.deployHash));
                 assertEquals(liveFromDeploy.row, 'absent -> live: title unset -> a',
                     "from the deploy's branch, the row arrives with no write to the re-added column");
+            }
+        },
+        {
+            name: '[DEPLOY29] one group through a fork: adopted as it is, forked, moved to a new upstream version, merged back',
+            invoke: async () => {
+                const { group, schema, admin: mb, pinned: v1, schemaInit, groupInit } = await createEnv([
+                    open('messages', { body: { type: 'string' }, kind: { type: 'string' } }),
+                ]);
+                const sb = await makeIdentity();
+                const messages = await group.getTable('messages');
+
+                const column = (name: string): MigrationRule =>
+                    ({ rule: 'add-column', table: 'messages', column: name, def: { type: 'boolean', default: false } });
+                const valuesOf = async (uuid: string, replica: RTableGroupImpl = group): Promise<string> => {
+                    const frontier = await groupFrontier(replica);
+                    const row = await (await viewAt(replica, 'messages', frontier, frontier)).getRow(deriveRowId(uuid));
+                    return json.toStringNormalized(row!.values as json.Literal);
+                };
+
+                // upstream as it is
+                await messages.insert('m1', { body: 'one', kind: 'text' });
+
+                // the fork: another key adds a column on top of upstream
+                const fork1 = version(await schema.updateSchema([column('flagged')], sb, { name: 'sb:test_schema', at: v1 }));
+                await group.deploy(fork1);
+                await messages.insert('m2', { body: 'two', kind: 'text', flagged: true });
+                assertEquals(await valuesOf('m1'), json.toStringNormalized({ body: 'one', kind: 'text', flagged: false }),
+                    'a row from before the fork reads the default of the fork\'s column');
+
+                // upstream moves, and the fork is written again on the new version
+                const v2 = version(await schema.updateSchema([column('edited')], mb, { at: v1 }));
+                const fork2 = version(await schema.updateSchema([column('flagged')], sb,
+                    { name: 'sb:test_schema', at: version(...fork1, ...v2), base: v2 }));
+                await group.deploy(fork2);
+                assertEquals(await valuesOf('m2'), json.toStringNormalized({ body: 'two', kind: 'text', flagged: true, edited: false }),
+                    'the value written to the fork\'s column carries over to the fork on its new base');
+
+                // the merge back: upstream's schema, and the fork's column is hidden
+                const merged = version(await schema.updateSchema([], sb, { at: fork2, base: v2 }));
+                await group.deploy(merged);
+                assertEquals(await valuesOf('m2'), json.toStringNormalized({ body: 'two', kind: 'text', edited: false }),
+                    'after the merge the row reads upstream\'s columns only, and loses none of their values');
+                assertTrue((await group.getView()).getSchemaView().isOwnLine(), 'the group is on the schema\'s own line again');
+
+                // upstream moves again: the group follows with no entry of its own
+                const v3 = version(await schema.updateSchema([column('pinned')], mb, { at: v2 }));
+                await group.deploy(version(...merged, ...v3));
+                await messages.insert('m3', { body: 'three', kind: 'text', pinned: true });
+                assertEquals(await valuesOf('m1'), json.toStringNormalized({ body: 'one', kind: 'text', edited: false, pinned: false }),
+                    'the first row made it through every step');
+
+                // a second replica, built by applying the same entries, reads the same
+                const copy = await replicate(schema, schemaInit, group, groupInit);
+                for (const uuid of ['m1', 'm2', 'm3']) {
+                    assertEquals(await valuesOf(uuid, copy), await valuesOf(uuid), `row ${uuid} reads the same on a second replica`);
+                }
+            }
+        },
+        {
+            name: '[DEPLOY30] a fork drops a column every row must have, restores it with a backfill, and merges back',
+            invoke: async () => {
+                const { group, schema, pinned: v1, schemaInit, groupInit } = await createEnv([
+                    open('messages', { body: { type: 'string' }, kind: { type: 'string' } }),
+                    open('tags', { name: { type: 'string' } }),
+                ]);
+                const sb = await makeIdentity();
+                const messages = await group.getTable('messages');
+                const valuesOf = async (table: string, uuid: string, replica: RTableGroupImpl = group): Promise<string> => {
+                    const frontier = await groupFrontier(replica);
+                    const row = await (await viewAt(replica, table, frontier, frontier)).getRow(deriveRowId(uuid));
+                    return row === undefined ? 'no row' : json.toStringNormalized(row.values as json.Literal);
+                };
+                const forkEntry = async (rules: MigrationRule[], at: Version, base?: Version): Promise<Version> =>
+                    version(await schema.updateSchema(rules, sb, { name: 'sb:test_schema', at, ...(base !== undefined ? { base } : {}) }));
+
+                await messages.insert('m1', { body: 'one', kind: 'note' });
+                await (await group.getTable('tags')).insert('t1', { name: 'urgent' });
+
+                // the fork drops the column and the table, and rows are written without them
+                const dropped = await forkEntry([
+                    { rule: 'drop-column', table: 'messages', column: 'kind' },
+                    { rule: 'drop-table', table: 'tags' },
+                ], v1);
+                await group.deploy(dropped);
+                await messages.insert('m2', { body: 'two' });
+                assertEquals(await valuesOf('messages', 'm1'), json.toStringNormalized({ body: 'one' }), 'the dropped column is hidden');
+                const whileDropped = await groupFrontier(group);
+
+                // the fork restores both, with a backfill for the rows that have no kind
+                const restored = await forkEntry([
+                    { rule: 'restore-column', table: 'messages', column: 'kind', backfill: 'text' },
+                    { rule: 'restore-table', table: 'tags' },
+                ], dropped, v1);
+                await group.deploy(restored);
+                assertEquals(await valuesOf('messages', 'm1'), json.toStringNormalized({ body: 'one', kind: 'note' }),
+                    'a row from before the drop has the value it held');
+                assertEquals(await valuesOf('messages', 'm2'), json.toStringNormalized({ body: 'two', kind: 'text' }),
+                    'a row written while the column was dropped reads the backfill');
+                assertEquals(await valuesOf('tags', 't1'), json.toStringNormalized({ name: 'urgent' }), 'the restored table has the rows it held');
+
+                // a backfill is not a default: a new insert has to supply the column
+                assertTrue((await failureOf(() => messages.insert('m3', { body: 'three' }))) !== undefined,
+                    'an insert without the restored column is refused');
+                await messages.insert('m3', { body: 'three', kind: 'reply' });
+
+                // a device that had not applied the restore still writes a row without the column
+                await messages.insert('m4', { body: 'four' }, undefined, whileDropped);
+                assertEquals(await valuesOf('messages', 'm4'), json.toStringNormalized({ body: 'four', kind: 'text' }),
+                    'a row that arrives from before the restore reads the backfill too');
+
+                // the merge back discards the fork's entries, and the backfill is still read
+                const merged = version(await schema.updateSchema([], sb, { at: restored, base: v1 }));
+                await group.deploy(merged);
+                assertTrue((await group.getView()).getSchemaView().isOwnLine(), 'the group is on the schema\'s own line again');
+                assertEquals(await valuesOf('messages', 'm2'), json.toStringNormalized({ body: 'two', kind: 'text' }),
+                    'after the merge the row still reads the backfill');
+                assertEquals(await valuesOf('messages', 'm3'), json.toStringNormalized({ body: 'three', kind: 'reply' }), 'and a written value is its own');
+
+                const copy = await replicate(schema, schemaInit, group, groupInit);
+                for (const uuid of ['m1', 'm2', 'm3', 'm4']) {
+                    assertEquals(await valuesOf('messages', uuid, copy), await valuesOf('messages', uuid), `row ${uuid} reads the same on a second replica`);
+                }
+            }
+        },
+        {
+            name: '[DEPLOY31] a foreign key that returns with a restored table keeps the rows that point at its rows',
+            invoke: async () => {
+                const { group, schema, pinned: v1 } = await createEnv([
+                    open('tags', { name: { type: 'string' } }),
+                    open('messages', { body: { type: 'string' }, tag: { type: 'string', nullable: true } }, { fks: { tag: 'tags' } }),
+                ]);
+                const sb = await makeIdentity();
+                const messages = await group.getTable('messages');
+                const liveRow = async (table: string, uuid: string): Promise<boolean> => {
+                    const frontier = await groupFrontier(group);
+                    return (await viewAt(group, table, frontier, frontier)).hasRow(deriveRowId(uuid));
+                };
+
+                await (await group.getTable('tags')).insert('t1', { name: 'urgent' });
+                await messages.insert('m1', { body: 'one', tag: deriveRowId('t1') });
+
+                // the fork drops the table, and its foreign key first
+                const dropped = version(await schema.updateSchema([
+                    { rule: 'set-fks', table: 'messages', fks: {} },
+                    { rule: 'drop-table', table: 'tags' },
+                ], sb, { name: 'sb:test_schema', at: v1 }));
+                await group.deploy(dropped);
+                await messages.insert('m2', { body: 'two', tag: deriveRowId('t1') });
+                await messages.insert('m3', { body: 'three', tag: deriveRowId('no such tag') });
+
+                // the fork restores the table, and the foreign key is upstream's again
+                const restored = version(await schema.updateSchema([{ rule: 'restore-table', table: 'tags' }], sb,
+                    { name: 'sb:test_schema', at: dropped, base: v1 }));
+                await group.deploy(restored);
+
+                assertTrue(await liveRow('tags', 't1'), 'the restored table has its row');
+                assertTrue(await liveRow('messages', 'm1'), 'a row that pointed at it before the drop stays');
+                assertTrue(await liveRow('messages', 'm2'), 'so does a row written meanwhile that points at a row the table has again');
+                assertFalse(await liveRow('messages', 'm3'), 'a row written meanwhile that points nowhere is deleted, as when any foreign key is adopted');
             }
         },
     ],

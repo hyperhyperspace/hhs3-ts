@@ -1,17 +1,20 @@
 import { assertEquals, assertFalse, assertTrue } from "@hhs3/util/dist/test.js";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import { dag, position } from "@hhs3/dag";
 
 import {
     buildVersion, importSchema, initProject, logReleases, newVersion, publishRelease, releaseVersion, RpackError, statusOf,
     type RpackContext,
 } from "../src/commands.js";
-import { isSchemaReleaseFile, parseAnyReleaseFile, parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
+import { isSchemaReleaseFile, parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
 import { formatReleasePreview, type ReleasePreview } from "../src/format_draft.js";
 import { MemoryProject, parseRpackConfig, SCHEMA_SOURCE_FILE, SOURCE_FILE, UPGRADE_MANUAL_FILE, workPath } from "../src/project.js";
-import { readLockedImports, resolveCatalogInRegistry } from "../src/registry.js";
+import { readLockedImports, REGISTRY_INDEX_FILE, resolveCatalogInRegistry } from "../src/registry.js";
+import { Released } from "../src/released.js";
 import { readSource } from "../src/source.js";
 import { verifyRelease } from "../src/verify.js";
 import { writeSource } from "../src/write_source.js";
-import { devKeys, expectThrows, PASSPHRASE } from "./fixtures.js";
+import { devKeys, expectThrows, PASSPHRASE, type DevKeys } from "./fixtures.js";
 
 const COMMENTS_100 = `CREATE SCHEMA hhs:comments PARAMS (:maxLen integer DEFAULT 200) AS (
   TABLE comments (
@@ -32,6 +35,39 @@ const COMMENTS_110 = `CREATE SCHEMA hhs:comments PARAMS (:maxLen integer DEFAULT
 );
 `;
 
+// The cast: `alice` is the author of the reusable schemas, and signs their
+// releases. `dev` signs the catalogs that import them.
+const unlockOf = (dev: DevKeys) => (label: string) => dev.vault.unlock(label, PASSPHRASE);
+
+// A schema repository, signed by `key`. `release` writes a version's source
+// and releases it, on `base` when given.
+async function schemaRepo(dev: DevKeys, name: string, key = 'alice') {
+    const project = new MemoryProject();
+    const ctx: RpackContext = { project, vault: dev.vault };
+    await initProject(project, name, key, { kind: 'schema' });
+    const release = async (version: string, source: string, base?: string[]) => {
+        await newVersion(ctx, version, base !== undefined ? { base } : {});
+        await project.write(workPath(version, SCHEMA_SOURCE_FILE), source);
+        return releaseVersion(ctx, version, unlockOf(dev));
+    };
+    return { project, ctx, release };
+}
+
+// A catalog repository, signed by `dev`.
+async function catalogRepo(dev: DevKeys, name: string) {
+    const project = new MemoryProject();
+    const ctx: RpackContext = { project, vault: dev.vault };
+    await initProject(project, name, 'dev');
+    return { project, ctx };
+}
+
+// The schema a release file ships under `name`, as verify reports it.
+async function shipped(project: MemoryProject, releaseName: string, schema: string) {
+    const report = await verifyRelease(project.files.get(`releases/${releaseName}.rpack`)!);
+    assertTrue(report.ok, `${releaseName} verifies: ${report.problems.join('; ')}`);
+    return report.summary!.schemas.find((s) => s.name === schema)!;
+}
+
 async function expectRpackError(fn: () => Promise<unknown>, check: (err: RpackError) => void, what: string): Promise<void> {
     try {
         await fn();
@@ -47,28 +83,33 @@ async function expectRpackError(fn: () => Promise<unknown>, check: (err: RpackEr
 
 export const composabilityTests = [
     {
-        name: '[RPACK20] schema pack repository: keyless init --schema, build, release, params, verify, and tamper checks',
+        name: '[RPACK20] schema repository: init with a key, build, release as signed entries, params, verify, and tamper checks',
         invoke: async () => {
+            const dev = await devKeys();
+            const unlock = unlockOf(dev);
+            const alice = dev.keys.get('alice')!.keyId;
             const schemaProj = new MemoryProject();
-            const ctx: RpackContext = { project: schemaProj };
+            const ctx: RpackContext = { project: schemaProj, vault: dev.vault };
 
-            await initProject(schemaProj, 'hhs:comments', '', { kind: 'schema' });
+            await expectThrows(() => initProject(schemaProj, 'hhs:comments', '', { kind: 'schema' }), 'needs a key', 'a schema repository without a key');
+            await initProject(schemaProj, 'hhs:comments', 'alice', { kind: 'schema' });
             const cfg = parseRpackConfig(schemaProj.files.get('rpack.json')!);
             assertEquals(cfg.kind, 'schema', 'rpack.json records kind = schema');
             assertEquals(cfg.name, 'hhs:comments', 'rpack.json records schema name');
+            assertEquals(cfg.key, 'alice', 'and the key that signs its releases');
 
             // 1.0.0
             await newVersion(ctx, '1.0.0');
             assertTrue(schemaProj.files.get(workPath('1.0.0', SCHEMA_SOURCE_FILE))!.includes('CREATE SCHEMA hhs:comments'),
                 'schema skeleton written to target-schema.sql');
 
-            // CREATORS in target-schema.sql is refused
+            // BY in target-schema.sql is refused
             await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE),
-                COMMENTS_100.replace('CREATE SCHEMA hhs:comments', 'CREATE SCHEMA hhs:comments CREATORS ($dev)'));
+                COMMENTS_100.replace('CREATE SCHEMA hhs:comments', 'CREATE SCHEMA hhs:comments BY $dev'));
             await expectRpackError(
                 () => buildVersion(ctx, '1.0.0'),
-                (err) => assertTrue(err.lines.join('\n').includes('remove CREATORS'), `expected CREATORS refusal, got: ${err.lines.join('\n')}`),
-                'CREATORS in target-schema.sql',
+                (err) => assertTrue(err.lines.join('\n').includes('remove BY'), `expected a BY refusal, got: ${err.lines.join('\n')}`),
+                'BY in target-schema.sql',
             );
 
             await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), COMMENTS_100);
@@ -77,14 +118,19 @@ export const composabilityTests = [
             assertTrue(schemaProj.files.get(workPath('1.0.0', 'build/update.sql'))!.includes(':maxLen integer DEFAULT 200'),
                 'build/update.sql renders PARAMS');
 
-            const r100 = await releaseVersion(ctx, '1.0.0');
+            // The first release is the schema's create, signed by rpack.json's key
+            const r100 = await releaseVersion(ctx, '1.0.0', unlock);
             const f100Text = schemaProj.files.get(`releases/${r100.produced.name}.rpack`)!;
             const f100 = parseSchemaReleaseFile(f100Text);
             assertTrue(isSchemaReleaseFile(f100), 'produced file is a SchemaReleaseFile');
             assertEquals(f100.manifest.kind, 'schema', 'manifest.kind is schema');
-            assertEquals(f100.steps.length, 1, '1.0.0 has 1 step');
+            assertEquals(f100.manifest.release, f100.manifest.schema, 'the first release is the create, whose hash is the schema\'s id');
+            assertEquals(f100.objects.length, 1, 'the file holds one object, the schema');
+            assertEquals(f100.objects[0]!.entries.length, 0, 'with no entry beyond its create');
+            assertEquals(f100.objects[0]!.create['author'], alice, 'the create is signed by the key, which is the schema\'s author');
             const v100 = await verifyRelease(f100Text);
             assertTrue(v100.ok, '1.0.0 verifies');
+            assertEquals(v100.summary?.signer, alice, 'verify reports who signed the release');
 
             // 1.1.0: adding a param without DEFAULT on ALTER SCHEMA is refused
             await newVersion(ctx, '1.1.0');
@@ -125,12 +171,15 @@ export const composabilityTests = [
                 'unreadable target-schema.sql fails status',
             );
 
-            // 1.1.0 with DEFAULT builds and releases
+            // 1.1.0 with DEFAULT builds and releases: an update of the same schema, on 1.0.0
             await schemaProj.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), COMMENTS_110);
-            const r110 = await releaseVersion(ctx, '1.1.0');
+            const r110 = await releaseVersion(ctx, '1.1.0', unlock);
             const f110Text = schemaProj.files.get(`releases/${r110.produced.name}.rpack`)!;
             const f110 = parseSchemaReleaseFile(f110Text);
-            assertEquals(f110.steps.length, 2, '1.1.0 ships both steps in causal order');
+            assertEquals(f110.manifest.schema, f100.manifest.schema, '1.1.0 is a release of the same schema');
+            assertEquals(f110.objects[0]!.entries.map((e) => e.hash).join(','), f110.manifest.release, '1.1.0 ships the create and its own entry');
+            assertEquals(f110.manifest.parents.join(','), f100.manifest.release, 'whose parent is 1.0.0');
+            assertEquals((f110.objects[0]!.entries[0]!.payload as { author: string }).author, alice, 'signed by the same key');
             const v110 = await verifyRelease(f110Text);
             assertTrue(v110.ok, '1.1.0 verifies');
 
@@ -143,46 +192,54 @@ export const composabilityTests = [
             const log = await logReleases(ctx);
             assertEquals(log.length, 2, 'log lists 1.0.0 and 1.1.0');
 
-            // Tampering with a step fails verification
+            // An entry that was changed no longer hashes to what the file records
             const tampered = JSON.parse(f110Text);
-            tampered.steps[1].version = '1.2.0';
+            tampered.objects[0].entries[0].payload.version = '1.2.0';
             const badVer = await verifyRelease(JSON.stringify(tampered));
-            assertFalse(badVer.ok, 'tampered step version fails hash verification');
+            assertFalse(badVer.ok, 'a tampered entry fails verification');
+
+            // ...and one that records its new hash is still not signed by its author
+            const forged = JSON.parse(f110Text);
+            const entry = forged.objects[0].entries[0];
+            entry.payload.note = 'not what alice signed';
+            entry.hash = dag.createEntry(entry.payload, {}, position(...entry.prevs), createBasicCrypto().hash(HASH_SHA256)).hash;
+            forged.manifest.release = entry.hash;
+            forged.manifest.note = entry.payload.note;
+            const badSignature = await verifyRelease(JSON.stringify(forged));
+            assertTrue(!badSignature.ok && badSignature.problems.join(' ').includes('signature'),
+                `a wrongly signed entry fails verification: ${badSignature.problems.join('; ')}`);
         },
     },
     {
-        name: '[RPACK21] registry publish & import, IMPORT SCHEMA DAG replay, tableMaps, and effective group params',
+        name: '[RPACK21] registry publish & import: a schema is imported as it is, with its id and entries; tableMaps, and effective group params',
         invoke: async () => {
             const dev = await devKeys();
-            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const unlock = unlockOf(dev);
+            const alice = dev.keys.get('alice')!.keyId;
             const registry = new MemoryProject();
 
             // 1. Create and publish hhs:comments 1.0.0 and 1.1.0
-            const schemaProj = new MemoryProject();
-            const schemaCtx: RpackContext = { project: schemaProj };
-            await initProject(schemaProj, 'hhs:comments', '', { kind: 'schema' });
-            await newVersion(schemaCtx, '1.0.0');
-            await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), COMMENTS_100);
-            await releaseVersion(schemaCtx, '1.0.0');
-            await newVersion(schemaCtx, '1.1.0');
-            await schemaProj.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), COMMENTS_110);
-            await releaseVersion(schemaCtx, '1.1.0');
+            const comments = await schemaRepo(dev, 'hhs:comments');
+            await comments.release('1.0.0', COMMENTS_100);
+            await comments.release('1.1.0', COMMENTS_110);
 
-            const pubLines = await publishRelease(schemaProj, registry);
+            const pubLines = await publishRelease(comments.project, registry);
             assertEquals(pubLines.length, 2, 'published both 1.0.0 and 1.1.0 to registry');
-            assertTrue((await registry.list('hhs/comments')).length === 2, 'registry stores under hhs/comments/');
+            assertEquals((await registry.list('hhs/comments')).filter((n) => n.endsWith('.rpack')).length, 2, 'registry stores under hhs/comments/');
+            const index = JSON.parse(registry.files.get(`hhs/comments/${REGISTRY_INDEX_FILE}`)!);
+            assertEquals(index.signer, alice, 'and records who signs the name\'s releases');
 
             // 2. Initialize catalog repo `blog` and import hhs:comments 1.0.0
-            const catProj = new MemoryProject();
-            const catCtx: RpackContext = { project: catProj, vault: dev.vault };
-            await initProject(catProj, 'blog', 'dev');
+            const { project: catProj, ctx: catCtx } = await catalogRepo(dev, 'blog');
             await newVersion(catCtx, '1.0.0');
 
             const imp100 = await importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.0.0');
             assertEquals(imp100.file.manifest.version, '1.0.0', 'imported 1.0.0');
-            const cfgAfterImp100 = parseRpackConfig(catProj.files.get('rpack.json')!);
-            assertEquals(cfgAfterImp100.imports?.['hhs:comments']?.['1.0.0'], imp100.file.manifest.release,
-                'rpack.json locks step hash of hhs:comments 1.0.0');
+            const lock = parseRpackConfig(catProj.files.get('rpack.json')!).imports?.['hhs:comments'];
+            assertEquals(lock?.versions['1.0.0'], imp100.file.manifest.release, 'rpack.json locks the entry of hhs:comments 1.0.0');
+            assertEquals(lock?.schema, imp100.file.manifest.schema, 'the schema\'s id');
+            assertEquals(lock?.signer, alice, 'and its signer');
+            assertEquals(index.schema, lock?.schema, 'the id the registry has the name under');
 
             const blog100 = `IMPORT SCHEMA hhs:comments VERSION '1.0.0';
 
@@ -200,10 +257,15 @@ CREATE CATALOG blog CREATORS ($dev) AS (
 );
 `;
             await catProj.write(workPath('1.0.0', SOURCE_FILE), blog100);
+            const built100 = await buildVersion(catCtx, '1.0.0');
+            assertTrue(!built100.draft.schemas.some((step) => (step.kind === 'create' ? step.schema.name : step.schema) === 'hhs:comments'),
+                'the release signs nothing for the imported schema');
             const rel100 = await releaseVersion(catCtx, '1.0.0', unlock);
             const rel100File = parseReleaseFile(catProj.files.get(`releases/${rel100.produced.name}.rpack`)!);
             assertTrue((await verifyRelease(rel100File)).ok, 'blog 1.0.0 release verifies');
             const commentsObj100 = rel100File.objects.find((o) => o.create['name'] === 'hhs:comments')!;
+            assertEquals(commentsObj100.id, imp100.file.manifest.schema, 'the catalog ships the schema itself, under its own id');
+            assertEquals(commentsObj100.create['author'], alice, 'with the create its author signed');
             assertEquals(commentsObj100.entries.length, 0, 'hhs:comments at 1.0.0 is at genesis in blog 1.0.0');
 
             // 3. Start blog 1.1.0: writeFresh preserves IMPORT SCHEMA and renders BIND tableMaps + WITH PARAMS
@@ -234,8 +296,17 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             const rel110File = parseReleaseFile(catProj.files.get(`releases/${rel110.produced.name}.rpack`)!);
             assertTrue((await verifyRelease(rel110File)).ok, 'blog 1.1.0 release verifies');
             const commentsObj110 = rel110File.objects.find((o) => o.create['name'] === 'hhs:comments')!;
-            assertEquals(commentsObj110.id, commentsObj100.id, 'DAG-preserving replay keeps the same RSchema object ID across releases');
-            assertEquals(commentsObj110.entries.length, 1, 'blog 1.1.0 appends only the 1.1.0 schema step entry');
+            assertEquals(commentsObj110.id, commentsObj100.id, 'the schema is the same object across releases');
+            assertEquals(commentsObj110.entries.map((e) => e.hash).join(','), imp110.file.manifest.release, 'blog 1.1.0 ships the author\'s 1.1.0 entry, as it is');
+
+            // Another catalog that imports the schema holds the same id and the same entries
+            const { project: wiki, ctx: wikiCtx } = await catalogRepo(dev, 'wiki');
+            await newVersion(wikiCtx, '1.0.0');
+            await importSchema(wiki, registry, '1.0.0', 'hhs:comments', '1.1.0');
+            await wiki.write(workPath('1.0.0', SOURCE_FILE), blog100.replace("VERSION '1.0.0'", "VERSION '1.1.0'").replace(/blog/g, 'wiki').replace('\n    WITH PARAMS (:maxLen = 500)', ''));
+            const wikiRel = await releaseVersion(wikiCtx, '1.0.0', unlock);
+            const wikiObj = parseReleaseFile(wiki.files.get(`releases/${wikiRel.produced.name}.rpack`)!).objects.find((o) => o.create['name'] === 'hhs:comments')!;
+            assertEquals(JSON.stringify(wikiObj), JSON.stringify(commentsObj110), 'two catalogs that import one schema hold the same object');
 
             // 4. Publish blog 1.0.0 and 1.1.0 to registry and resolve via resolveCatalogInRegistry
             await publishRelease(catProj, registry);
@@ -262,45 +333,20 @@ CREATE CATALOG blog CREATORS ($dev) AS (
         name: '[RPACK22] switching between IMPORT SCHEMA and inline CREATE SCHEMA',
         invoke: async () => {
             const dev = await devKeys();
-            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const unlock = unlockOf(dev);
             const registry = new MemoryProject();
 
             // Publish hhs:comments 1.0.0 and 2.0.0
-            const schemaProj = new MemoryProject();
-            await initProject(schemaProj, 'hhs:comments', '', { kind: 'schema' });
-            await newVersion({ project: schemaProj }, '1.0.0');
-            await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), COMMENTS_100);
-            await releaseVersion({ project: schemaProj }, '1.0.0');
-            await newVersion({ project: schemaProj }, '2.0.0');
-            await schemaProj.write(workPath('2.0.0', SCHEMA_SOURCE_FILE), COMMENTS_110);
-            await releaseVersion({ project: schemaProj }, '2.0.0');
-            await publishRelease(schemaProj, registry);
+            const comments = await schemaRepo(dev, 'hhs:comments');
+            await comments.release('1.0.0', COMMENTS_100);
+            await comments.release('2.0.0', COMMENTS_110);
+            await publishRelease(comments.project, registry);
 
             // Release blog 1.0.0 with imported hhs:comments 1.0.0
-            const catProj = new MemoryProject();
-            const catCtx: RpackContext = { project: catProj, vault: dev.vault };
-            await initProject(catProj, 'blog', 'dev');
+            const { project: catProj, ctx: catCtx } = await catalogRepo(dev, 'blog');
             await newVersion(catCtx, '1.0.0');
             await importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.0.0');
-            await catProj.write(workPath('1.0.0', SOURCE_FILE), `IMPORT SCHEMA hhs:comments VERSION '1.0.0';
-
-CREATE SCHEMA blog:posts AS (
-  TABLE items (
-    title string PUB
-  )
-);
-
-CREATE CATALOG blog CREATORS ($dev) AS (
-  TABLEGROUP target USING SCHEMA blog:posts,
-  TABLEGROUP comments USING SCHEMA hhs:comments BIND target => target
-);
-`);
-            await releaseVersion(catCtx, '1.0.0', unlock);
-
-            // In 1.1.0, switch hhs:comments from IMPORT SCHEMA to inline CREATE SCHEMA and add a column
-            await newVersion(catCtx, '1.1.0');
-            const inline110 = `${COMMENTS_100.replace('len integer READONLY\n', 'len integer READONLY,\n    edited boolean NULL\n')}
-CREATE SCHEMA blog:posts AS (
+            const posts = `CREATE SCHEMA blog:posts AS (
   TABLE items (
     title string PUB
   )
@@ -311,20 +357,36 @@ CREATE CATALOG blog CREATORS ($dev) AS (
   TABLEGROUP comments USING SCHEMA hhs:comments BIND target => target
 );
 `;
+            await catProj.write(workPath('1.0.0', SOURCE_FILE), `IMPORT SCHEMA hhs:comments VERSION '1.0.0';\n\n${posts}`);
+            await releaseVersion(catCtx, '1.0.0', unlock);
+
+            // In 1.1.0, switch hhs:comments from IMPORT SCHEMA to inline CREATE SCHEMA and add a column
+            await newVersion(catCtx, '1.1.0');
+            const inline110 = `${COMMENTS_100.replace('len integer READONLY\n', 'len integer READONLY,\n    edited boolean NULL\n')}\n${posts}`;
             await catProj.write(workPath('1.1.0', SOURCE_FILE), inline110);
             const b110 = await buildVersion(catCtx, '1.1.0');
-            assertTrue(b110.draft.refusals.some((r) => r.message.includes('was imported')),
+            assertTrue(b110.draft.refusals.some((r) => r.message.includes('was imported') && r.message.includes('FORK TO')),
                 `switching an imported schema to inline CREATE SCHEMA is refused: ${JSON.stringify(b110.draft.refusals)}`);
+
+            // The other way: a schema the catalog created is not replaced by an import of that name
+            const { project: own, ctx: ownCtx } = await catalogRepo(dev, 'blog');
+            await newVersion(ownCtx, '1.0.0');
+            await own.write(workPath('1.0.0', SOURCE_FILE), `${COMMENTS_100}\n${posts}`);
+            await releaseVersion(ownCtx, '1.0.0', unlock);
+            await newVersion(ownCtx, '1.1.0');
+            await importSchema(own, registry, '1.1.0', 'hhs:comments', '1.0.0');
+            await own.write(workPath('1.1.0', SOURCE_FILE), `IMPORT SCHEMA hhs:comments VERSION '1.0.0';\n\n${posts}`);
+            const swapped = await buildVersion(ownCtx, '1.1.0');
+            assertTrue(swapped.draft.refusals.some((r) => r.message.includes('the import is another schema') && r.message.includes("can't be replaced")),
+                `an import cannot take the place of a schema the catalog created: ${JSON.stringify(swapped.draft.refusals)}`);
         },
     },
     {
-        name: '[RPACK23] multi-version import, local patches, and branch merge',
+        name: '[RPACK23] multi-version import, a fork of the import, and branch merge',
         invoke: async () => {
             const dev = await devKeys();
-            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const unlock = unlockOf(dev);
             const registry = new MemoryProject();
-            const schemaProj = new MemoryProject();
-            const schemaCtx: RpackContext = { project: schemaProj };
             const notes100 = `CREATE SCHEMA hhs:notes AS (
   TABLE notes (
     body string PUB
@@ -345,17 +407,11 @@ CREATE CATALOG blog CREATORS ($dev) AS (
   ) ALLOW insert IF true
 );
 `;
-            await initProject(schemaProj, 'hhs:notes', '', { kind: 'schema' });
-            await newVersion(schemaCtx, '1.0.0');
-            await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), notes100);
-            await releaseVersion(schemaCtx, '1.0.0');
-            await newVersion(schemaCtx, '1.1.0');
-            await schemaProj.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), notes110);
-            await releaseVersion(schemaCtx, '1.1.0');
-            await newVersion(schemaCtx, '1.0.1', { base: ['1.0.0'] });
-            await schemaProj.write(workPath('1.0.1', SCHEMA_SOURCE_FILE), notes101);
-            await releaseVersion(schemaCtx, '1.0.1');
-            await publishRelease(schemaProj, registry);
+            const notes = await schemaRepo(dev, 'hhs:notes');
+            await notes.release('1.0.0', notes100);
+            await notes.release('1.1.0', notes110);
+            await notes.release('1.0.1', notes101, ['1.0.0']);
+            await publishRelease(notes.project, registry);
 
             const catalogOf = (name: string, versions: string, alter = '') => `${versions}
 ${alter}
@@ -364,47 +420,67 @@ CREATE CATALOG ${name} CREATORS ($dev) AS (
   TABLEGROUP notes USING SCHEMA hhs:notes
 );
 `;
+            const FORK = `ALTER SCHEMA hhs:notes FORK TO blog:notes AS (\n  ADD COLUMN notes.modNote string NULL,\n  SET ALLOW RULES notes (\n    ALLOW insert IF false\n  )\n);`;
 
-            const blog = new MemoryProject();
-            const blogCtx: RpackContext = { project: blog, vault: dev.vault };
-            await initProject(blog, 'blog', 'dev');
+            const { project: blog, ctx: blogCtx } = await catalogRepo(dev, 'blog');
             await newVersion(blogCtx, '1.0.0');
             await importSchema(blog, registry, '1.0.0', 'hhs:notes', '1.0.0');
-            await blog.write(workPath('1.0.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.0';`,
-                `ALTER SCHEMA hhs:notes AS (\n  ADD COLUMN notes.modNote string NULL,\n  SET ALLOW RULES notes (\n    ALLOW insert IF false\n  )\n);`));
-            const patched = await buildVersion(blogCtx, '1.0.0');
-            assertEquals(patched.draft.refusals.length, 0, `local patch builds: ${JSON.stringify(patched.draft.refusals)}`);
+
+            // What a catalog changes in an import is a fork, and has to be named
+            await blog.write(workPath('1.0.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.0';`, FORK.replace(' FORK TO blog:notes', '')));
+            await expectRpackError(
+                () => buildVersion(blogCtx, '1.0.0'),
+                (err) => assertTrue(err.lines.join('\n').includes('makes a fork of it: add FORK TO'), `an ALTER SCHEMA on an import with no FORK TO: ${err.lines.join('\n')}`),
+                'ALTER SCHEMA on an import without FORK TO',
+            );
+
+            await blog.write(workPath('1.0.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.0';`, FORK));
+            const forked = await buildVersion(blogCtx, '1.0.0');
+            assertEquals(forked.draft.refusals.length, 0, `the fork builds: ${JSON.stringify(forked.draft.refusals)}`);
             const update = blog.files.get(workPath('1.0.0', 'build/update.sql'))!;
-            assertTrue(update.includes("VERSION '1001.0.0'"), `patch version is written: ${update}`);
-            assertTrue(update.includes('imported from hhs:notes 1.0.0'), `upstream step is annotated: ${update}`);
-            assertTrue(update.includes('Local patch for catalog 1.0.0'), `patch step is annotated: ${update}`);
-            await releaseVersion(blogCtx, '1.0.0', unlock);
+            assertTrue(update.includes("ALTER SCHEMA hhs:notes FORK TO blog:notes VERSION '1.0.1' AS (   -- on: hhs:notes 1.0.0"),
+                `the fork's entry takes the next version above the import, with no reserved range: ${update}`);
+            assertTrue(!update.includes('CREATE SCHEMA hhs:notes'), `the import is not created again: ${update}`);
+            assertTrue(forked.lines.join('\n').includes('fork blog:notes on hhs:notes 1.0.0\n  mergeable: yes'), `the build says where the fork stands:\n${forked.lines.join('\n')}`);
+            const first = await releaseVersion(blogCtx, '1.0.0', unlock);
+            assertEquals((await shipped(blog, first.produced.name, 'hhs:notes')).line, 'blog:notes 1.0.1, on hhs:notes 1.0.0', 'the release ships the schema on the fork');
 
             await newVersion(blogCtx, '1.1.0');
             await importSchema(blog, registry, '1.1.0', 'hhs:notes', '1.1.0');
             await blog.write(workPath('1.1.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA hhs:notes VERSION '1.1.0';`,
-                `ALTER SCHEMA hhs:notes VERSION '9.0.0' AS (\n  ADD COLUMN notes.extra string NULL\n);`));
+                `ALTER SCHEMA hhs:notes FORK TO blog:notes VERSION '9.0.0' AS (\n  ADD COLUMN notes.extra string NULL\n);`));
             await expectRpackError(
                 () => buildVersion(blogCtx, '1.1.0'),
-                (err) => assertTrue(err.lines.join('\n').includes('remove VERSION'), `version on a local patch: ${err.lines.join('\n')}`),
-                'VERSION on a local ALTER SCHEMA',
+                (err) => assertTrue(err.lines.join('\n').includes('remove VERSION'), `version on a fork: ${err.lines.join('\n')}`),
+                'VERSION on the ALTER SCHEMA of an import',
             );
-            await blog.write(workPath('1.1.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA hhs:notes VERSION '1.1.0';`,
-                `ALTER SCHEMA hhs:notes AS (\n  ADD COLUMN notes.modNote string NULL,\n  SET ALLOW RULES notes (\n    ALLOW insert IF false\n  )\n);`));
-            const warned = await buildVersion(blogCtx, '1.1.0');
-            assertEquals(warned.draft.refusals.length, 0, `kept patch builds: ${JSON.stringify(warned.draft.refusals)}`);
-            assertTrue(warned.draft.warnings.some((w) => w.includes('restrictions')),
-                `an upstream restriction change overridden by the patch warns: ${warned.draft.warnings.join('; ')}`);
 
+            // The fork follows upstream: it is written again, with the new import as its base
+            await blog.write(workPath('1.1.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA hhs:notes VERSION '1.1.0';`, FORK));
+            const warned = await buildVersion(blogCtx, '1.1.0');
+            assertEquals(warned.draft.refusals.length, 0, `the kept fork builds: ${JSON.stringify(warned.draft.refusals)}`);
+            const followed = blog.files.get(workPath('1.1.0', 'build/update.sql'))!;
+            assertTrue(/ALTER SCHEMA hhs:notes FORK TO blog:notes VERSION '1\.1\.1' BASE \{#[^}]+\} AS \(   -- base: hhs:notes 1\.1\.0/.test(followed),
+                `the fork's entry names its base: ${followed}`);
+            assertTrue(warned.draft.warnings.some((w) => w.includes('the restrictions of table notes') && w.includes('the fork blog:notes also writes')),
+                `an upstream restriction change the fork writes over warns: ${warned.draft.warnings.join('; ')}`);
+
+            // A column reset is stated in the fork itself
             await blog.write(workPath('1.1.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA hhs:notes VERSION '1.1.0';`,
-                `ALTER SCHEMA hhs:notes AS (\n  ADD COLUMN notes.modNote string NULL,\n  DROP COLUMN notes.body,\n  ADD COLUMN notes.body integer NULL\n);`));
-            await blog.write(workPath('1.1.0', UPGRADE_MANUAL_FILE), `ALTER SCHEMA hhs:notes AS (\n  DROP COLUMN notes.body\n);\n`);
+                `ALTER SCHEMA hhs:notes FORK TO blog:notes AS (\n  ADD COLUMN notes.modNote string NULL,\n  DROP COLUMN notes.body,\n  ADD COLUMN notes.body integer NULL\n);`));
             const reset = await buildVersion(blogCtx, '1.1.0');
             assertEquals(reset.draft.refusals.length, 0, `column reset builds: ${JSON.stringify(reset.draft.refusals)}`);
+            assertTrue(reset.draft.warnings.some((w) => w.includes('resets column notes.body')), `and the draft says what it resets: ${reset.draft.warnings.join('; ')}`);
+            assertTrue(/mergeable: no\n    notes\.body\s+reset: the fork has a column of its own in its place\. Upstream requires it: RESTORE COLUMN notes\.body BACKFILL <value>/.test(reset.lines.join('\n')),
+                `the report names it as what a merge lacks:\n${reset.lines.join('\n')}`);
 
-            const merge = new MemoryProject();
-            const mergeCtx: RpackContext = { project: merge, vault: dev.vault };
-            await initProject(merge, 'merge', 'dev');
+            // upgrade-manual.sql does not alter an import
+            await blog.write(workPath('1.1.0', UPGRADE_MANUAL_FILE), `ALTER SCHEMA hhs:notes AS (\n  DROP COLUMN notes.body\n);\n`);
+            const manual = await buildVersion(blogCtx, '1.1.0');
+            assertTrue(manual.draft.refusals.some((r) => r.message.includes('is imported') && r.message.includes('FORK TO')),
+                `upgrade-manual.sql on an import is refused: ${JSON.stringify(manual.draft.refusals)}`);
+
+            const { project: merge, ctx: mergeCtx } = await catalogRepo(dev, 'merge');
             await newVersion(mergeCtx, '1.0.0');
             await importSchema(merge, registry, '1.0.0', 'hhs:notes', '1.0.0');
             await importSchema(merge, registry, '1.0.0', 'hhs:notes', '1.1.0');
@@ -422,43 +498,29 @@ CREATE CATALOG ${name} CREATORS ($dev) AS (
             assertTrue(both.includes("'1.0.1'") && both.includes("'1.1.0'"), `concurrent imports stay: ${both}`);
             await merge.write(workPath('1.0.0', SOURCE_FILE), catalogOf('merge', `IMPORT SCHEMA hhs:notes VERSION '1.0.1', '1.1.0';`));
             const merged = await releaseVersion(mergeCtx, '1.0.0', unlock);
-            const mergedReport = await verifyRelease(merge.files.get(`releases/${merged.produced.name}.rpack`)!);
-            assertTrue(mergedReport.ok, `merged import verifies: ${mergedReport.problems.join('; ')}`);
-            const heads = mergedReport.summary?.schemas.find((s) => s.name === 'hhs:notes')?.versions ?? [];
+            const heads = (await shipped(merge, merged.produced.name, 'hhs:notes')).versions;
             assertTrue(heads.includes('1.0.1') && heads.includes('1.1.0'), `two upstream heads: ${heads.join(', ')}`);
         },
     },
     {
-        name: '[RPACK25] import edge cases: merge, sibling history, pins, and slot warnings',
+        name: '[RPACK25] import edge cases: merge, sibling history, pins, leaving a branch, and slot warnings',
         invoke: async () => {
             const dev = await devKeys();
-            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const unlock = unlockOf(dev);
             const registry = new MemoryProject();
-            const schemaProj = new MemoryProject();
-            const schemaCtx: RpackContext = { project: schemaProj };
-            const notes = (columns: string, allow: string) => `CREATE SCHEMA hhs:notes AS (
+            const notesOf = (columns: string, allow: string) => `CREATE SCHEMA hhs:notes AS (
   TABLE notes (
     body string PUB${columns}
   ) ALLOW insert IF ${allow}
 );
 `;
-            await initProject(schemaProj, 'hhs:notes', '', { kind: 'schema' });
-            await newVersion(schemaCtx, '1.0.0');
-            await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), notes('', 'true'));
-            await releaseVersion(schemaCtx, '1.0.0');
-            await newVersion(schemaCtx, '1.1.0');
-            await schemaProj.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), notes(',\n    pinned boolean NULL', 'true'));
-            const released110 = await releaseVersion(schemaCtx, '1.1.0');
-            await newVersion(schemaCtx, '1.2.0');
-            await schemaProj.write(workPath('1.2.0', SCHEMA_SOURCE_FILE), notes(',\n    pinned boolean NULL', 'false'));
-            await releaseVersion(schemaCtx, '1.2.0');
-            await newVersion(schemaCtx, '1.0.1', { base: ['1.0.0'] });
-            await schemaProj.write(workPath('1.0.1', SCHEMA_SOURCE_FILE), notes(',\n    flagged boolean NULL', 'true'));
-            await releaseVersion(schemaCtx, '1.0.1');
-            await newVersion(schemaCtx, '1.0.2', { base: ['1.0.1'] });
-            await schemaProj.write(workPath('1.0.2', SCHEMA_SOURCE_FILE), notes(',\n    flagged boolean NULL,\n    extra string NULL', 'true'));
-            await releaseVersion(schemaCtx, '1.0.2');
-            await publishRelease(schemaProj, registry);
+            const notes = await schemaRepo(dev, 'hhs:notes');
+            await notes.release('1.0.0', notesOf('', 'true'));
+            await notes.release('1.1.0', notesOf(',\n    pinned boolean NULL', 'true'));
+            await notes.release('1.2.0', notesOf(',\n    pinned boolean NULL', 'false'));
+            await notes.release('1.0.1', notesOf(',\n    flagged boolean NULL', 'true'), ['1.0.0']);
+            await notes.release('1.0.2', notesOf(',\n    flagged boolean NULL,\n    extra string NULL', 'true'), ['1.0.1']);
+            await publishRelease(notes.project, registry);
 
             const posts = (extra = '') => `CREATE SCHEMA blog:posts AS (
   TABLE items (
@@ -472,9 +534,7 @@ CREATE CATALOG ${name} CREATORS ($dev) AS (
 );
 `;
 
-            const wide = new MemoryProject();
-            const wideCtx: RpackContext = { project: wide, vault: dev.vault };
-            await initProject(wide, 'blog', 'dev');
+            const { project: wide, ctx: wideCtx } = await catalogRepo(dev, 'blog');
             await newVersion(wideCtx, '1.0.0');
             await wide.write(workPath('1.0.0', SOURCE_FILE), catalog('blog', posts(), 'TABLEGROUP posts USING SCHEMA blog:posts'));
             await releaseVersion(wideCtx, '1.0.0', unlock);
@@ -497,7 +557,7 @@ CREATE CATALOG ${name} CREATORS ($dev) AS (
             const packs = await readLockedImports(wide, parseRpackConfig(wide.files.get('rpack.json')!));
             const patched = `IMPORT SCHEMA hhs:notes VERSION '1.0.0';
 
-ALTER SCHEMA hhs:notes AS (
+ALTER SCHEMA hhs:notes FORK TO blog:notes AS (
   ADD COLUMN notes.modNote string NULL
 );
 
@@ -506,19 +566,20 @@ CREATE CATALOG blog CREATORS ($dev) AS (
 );
 `;
             const patchedModel = (await readSource(patched, dev.keys, 'dev', SOURCE_FILE, { imports: packs })).model;
+            assertEquals(patchedModel.schemas.get('hhs:notes')!.fork, 'blog:notes', 'the model has the schema on the fork the source names');
             patchedModel.schemas.get('hhs:notes')!.origin = undefined;
             const blank = await writeSource('', patchedModel, dev.keys, 'dev', {
                 imports: packs,
                 importedVersions: new Map([['hhs:notes', ['1.0.0']]]),
             });
             assertTrue(blank.includes("IMPORT SCHEMA hhs:notes VERSION '1.0.0';"), `blank text keeps the import:\n${blank}`);
-            assertTrue(blank.includes('ADD COLUMN notes.modNote'), `blank text keeps the patch:\n${blank}`);
+            assertTrue(blank.includes('ALTER SCHEMA hhs:notes FORK TO blog:notes AS (') && blank.includes('ADD COLUMN notes.modNote'), `blank text keeps the fork, by its name:\n${blank}`);
             assertTrue(!blank.includes('CREATE SCHEMA hhs:notes'), `blank text does not inline the import:\n${blank}`);
 
             const bothAlters = `IMPORT SCHEMA hhs:notes VERSION '1.0.0';
 
 -- keep me
-ALTER SCHEMA hhs:notes AS (
+ALTER SCHEMA hhs:notes FORK TO blog:notes AS (
   ADD COLUMN notes.modNote string NULL
 );
 
@@ -529,7 +590,7 @@ CREATE SCHEMA blog:posts AS (
 );
 
 -- drop me
-ALTER SCHEMA hhs:notes AS (
+ALTER SCHEMA hhs:notes FORK TO blog:notes AS (
   ADD COLUMN notes.flagged boolean NULL
 );
 
@@ -538,32 +599,20 @@ CREATE CATALOG blog CREATORS ($dev) AS (
   TABLEGROUP posts USING SCHEMA blog:posts
 );
 `;
-            const oneAlter = bothAlters.replace(/\n-- drop me\nALTER SCHEMA hhs:notes AS \(\n  ADD COLUMN notes\.flagged boolean NULL\n\);\n/, '\n');
+            const oneAlter = bothAlters.replace(/\n-- drop me\nALTER SCHEMA hhs:notes FORK TO blog:notes AS \(\n  ADD COLUMN notes\.flagged boolean NULL\n\);\n/, '\n');
             const kept = await writeSource(bothAlters, (await readSource(oneAlter, dev.keys, 'dev', SOURCE_FILE, { imports: packs })).model, dev.keys, 'dev', { imports: packs });
             assertTrue(kept.includes('CREATE SCHEMA blog:posts'), `the statement between the alters survives:\n${kept}`);
             assertTrue(kept.includes('ADD COLUMN notes.modNote') && !kept.includes('flagged'), `only the still-needed alter remains:\n${kept}`);
-            const bare = oneAlter.replace(/\n-- keep me\nALTER SCHEMA hhs:notes AS \(\n  ADD COLUMN notes\.modNote string NULL\n\);\n/, '\n');
+            const bare = oneAlter.replace(/\n-- keep me\nALTER SCHEMA hhs:notes FORK TO blog:notes AS \(\n  ADD COLUMN notes\.modNote string NULL\n\);\n/, '\n');
             const cleared = await writeSource(bothAlters, (await readSource(bare, dev.keys, 'dev', SOURCE_FILE, { imports: packs })).model, dev.keys, 'dev', { imports: packs });
-            assertTrue(!cleared.includes('ALTER SCHEMA') && !cleared.includes('keep me') && !cleared.includes('drop me'), `a patch the merge no longer needs is removed with its comment:\n${cleared}`);
+            assertTrue(!cleared.includes('ALTER SCHEMA') && !cleared.includes('keep me') && !cleared.includes('drop me'), `a fork the merge no longer needs is removed with its comment:\n${cleared}`);
             assertTrue(cleared.includes('CREATE SCHEMA blog:posts'), `removing the alters leaves the schema between them:\n${cleared}`);
 
-            const pastFile = parseSchemaReleaseFile(schemaProj.files.get(`releases/${released110.produced.name}.rpack`)!);
-            const doctored = new Map(packs);
-            doctored.set('hhs:notes@1.0.0', pastFile);
-            const named = await readSource(`IMPORT SCHEMA hhs:notes VERSION '1.0.0';
+            // Two ALTER SCHEMA statements on one import name one fork
+            await expectThrows(() => readSource(bothAlters.replace('-- drop me\nALTER SCHEMA hhs:notes FORK TO blog:notes', '-- drop me\nALTER SCHEMA hhs:notes FORK TO other:notes'),
+                dev.keys, 'dev', SOURCE_FILE, { imports: packs }), 'name two forks', 'two fork names for one import');
 
-CREATE CATALOG blog CREATORS ($dev) AS (
-  TABLEGROUP notes USING SCHEMA hhs:notes
-);
-`, dev.keys, 'dev', SOURCE_FILE, { imports: doctored });
-            const namedSchema = named.model.schemas.get('hhs:notes')!;
-            assertTrue(namedSchema.origin?.kind === 'imported' && namedSchema.origin.steps.every((s) => s.version === '1.0.0'),
-                `steps past the named version are dropped: ${namedSchema.origin?.kind === 'imported' ? namedSchema.origin.steps.map((s) => s.version).join(', ') : namedSchema.origin?.kind}`);
-            assertTrue(!Object.keys(namedSchema.tables.get('notes')!.columns).includes('pinned'), 'a later step does not change the imported tables');
-
-            const side = new MemoryProject();
-            const sideCtx: RpackContext = { project: side, vault: dev.vault };
-            await initProject(side, 'blog', 'dev');
+            const { project: side, ctx: sideCtx } = await catalogRepo(dev, 'blog');
             await newVersion(sideCtx, '1.0.0');
             await importSchema(side, registry, '1.0.0', 'hhs:notes', '1.0.0');
             await side.write(workPath('1.0.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.0';`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
@@ -583,10 +632,9 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             const repin = await buildVersion(sideCtx, '1.2.0');
             assertEquals(repin.draft.refusals.length, 0, `repin builds: ${JSON.stringify(repin.draft.refusals)}`);
             const repinPin = repin.draft.pins.get('hhs:notes');
-            assertTrue(repinPin?.kind === 'entries' && repinPin.entries.length > 0, `an already-published head is pinned: ${JSON.stringify(repinPin)}`);
+            assertTrue(repinPin?.kind === 'entries' && repinPin.entries.length === 1, `the import's entry is pinned: ${JSON.stringify(repinPin)}`);
             const repinned = await releaseVersion(sideCtx, '1.2.0', unlock);
-            const repinReport = await verifyRelease(side.files.get(`releases/${repinned.produced.name}.rpack`)!);
-            const repinVersions = repinReport.summary?.schemas.find((s) => s.name === 'hhs:notes')?.versions ?? [];
+            const repinVersions = (await shipped(side, repinned.produced.name, 'hhs:notes')).versions;
             assertTrue(repinVersions.includes('1.1.0'), `the release pins 1.1.0: ${repinVersions.join(', ')}`);
 
             await newVersion(sideCtx, '1.3.0', { base: ['1.0.0'] });
@@ -595,16 +643,15 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             const covered = await buildVersion(sideCtx, '1.3.0');
             assertEquals(covered.draft.refusals.length, 0, `covering build: ${JSON.stringify(covered.draft.refusals)}`);
             const coveredPin = covered.draft.pins.get('hhs:notes');
-            assertTrue(coveredPin?.kind === 'update' && coveredPin.from !== undefined && coveredPin.from.length > 0,
-                `queued upstream steps start from the already-published head: ${JSON.stringify(coveredPin)}`);
+            assertTrue(coveredPin?.kind === 'entries' && coveredPin.entries.length === 2 && covered.draft.schemas.length === 0,
+                `two imported versions are pinned as they are, with nothing written: ${JSON.stringify(coveredPin)}`);
             const coveredRelease = await releaseVersion(sideCtx, '1.3.0', unlock);
-            const coveredReport = await verifyRelease(side.files.get(`releases/${coveredRelease.produced.name}.rpack`)!);
-            const coveredVersions = coveredReport.summary?.schemas.find((s) => s.name === 'hhs:notes')?.versions ?? [];
+            const coveredVersions = (await shipped(side, coveredRelease.produced.name, 'hhs:notes')).versions;
             assertTrue(coveredVersions.includes('1.1.0') && coveredVersions.includes('1.0.1'), `both heads are pinned: ${coveredVersions.join(', ')}`);
 
-            const hist = new MemoryProject();
-            const histCtx: RpackContext = { project: hist, vault: dev.vault };
-            await initProject(hist, 'blog', 'dev');
+            // Leaving a branch: the parents are on 1.0.2, and the source imports 1.1.0 alone. The pin
+            // never moves back, so the release writes an entry on both with 1.1.0 as its base.
+            const { project: hist, ctx: histCtx } = await catalogRepo(dev, 'blog');
             await newVersion(histCtx, '1.0.0');
             await importSchema(hist, registry, '1.0.0', 'hhs:notes', '1.0.2');
             await hist.write(workPath('1.0.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.2';`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
@@ -612,33 +659,22 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             await newVersion(histCtx, '1.1.0');
             await importSchema(hist, registry, '1.1.0', 'hhs:notes', '1.1.0');
             await hist.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.1.0';`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
-            const intermediate = await buildVersion(histCtx, '1.1.0');
-            assertTrue(intermediate.draft.refusals.some((r) => r.message.includes("do not have version '1.0.1'")),
-                `an intermediate parent version is named: ${JSON.stringify(intermediate.draft.refusals)}`);
+            const left = await buildVersion(histCtx, '1.1.0');
+            assertEquals(left.draft.refusals.length, 0, `leaving a branch builds: ${JSON.stringify(left.draft.refusals)}`);
+            const leaving = left.draft.schemas[0]!;
+            assertTrue(leaving.kind === 'update' && leaving.rules.length === 0 && leaving.imported?.base?.length === 1 && leaving.imported.fork === undefined,
+                `with an entry that has the import as its base and no rules: ${JSON.stringify(leaving)}`);
+            assertTrue(left.draft.warnings.some((w) => w.includes('drops column notes.flagged') && w.includes('drops column notes.extra') && w.includes('not a major bump')),
+                `and the draft says what the branch's columns come to: ${left.draft.warnings.join('; ')}`);
+            const leftRelease = await releaseVersion(histCtx, '1.1.0', unlock);
+            assertEquals((await shipped(hist, leftRelease.produced.name, 'hhs:notes')).line, 'hhs:notes 1.1.0', 'the schema is at 1.1.0 alone');
 
-            const locked = new MemoryProject();
-            const lockedCtx: RpackContext = { project: locked, vault: dev.vault };
-            await initProject(locked, 'blog', 'dev');
-            await newVersion(lockedCtx, '1.0.0');
-            await importSchema(locked, registry, '1.0.0', 'hhs:notes', '1.0.1');
-            await locked.write(workPath('1.0.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.1';`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
-            await releaseVersion(lockedCtx, '1.0.0', unlock);
-            await newVersion(lockedCtx, '1.1.0');
-            await importSchema(locked, registry, '1.1.0', 'hhs:notes', '1.1.0');
-            await locked.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.1.0';`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
-            const lockedMiss = await buildVersion(lockedCtx, '1.1.0');
-            assertTrue(lockedMiss.draft.refusals.some((r) => r.message.includes("do not have version '1.0.1'"))
-                && lockedMiss.draft.refusals.every((r) => !r.message.includes('defined inline')),
-                `a locked parent version is not called inline: ${JSON.stringify(lockedMiss.draft.refusals)}`);
-
-            const allow = (rule: string) => `ALTER SCHEMA hhs:notes AS (
+            const allow = (rule: string) => `ALTER SCHEMA hhs:notes FORK TO blog:notes AS (
   SET ALLOW RULES notes (
     ALLOW insert IF ${rule}
   )
 );`;
-            const warn = new MemoryProject();
-            const warnCtx: RpackContext = { project: warn, vault: dev.vault };
-            await initProject(warn, 'blog', 'dev');
+            const { project: warn, ctx: warnCtx } = await catalogRepo(dev, 'blog');
             await newVersion(warnCtx, '1.0.0');
             await importSchema(warn, registry, '1.0.0', 'hhs:notes', '1.0.0');
             await warn.write(workPath('1.0.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.0';\n\n${allow('false')}`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
@@ -647,18 +683,16 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             await importSchema(warn, registry, '1.1.0', 'hhs:notes', '1.2.0');
             await warn.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.2.0';\n\n${allow('true')}`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
             const edited = await buildVersion(warnCtx, '1.1.0');
-            assertEquals(edited.draft.refusals.length, 0, `edited patch builds: ${JSON.stringify(edited.draft.refusals)}`);
-            const restrictionWarnings = edited.draft.warnings.filter((w) => w.includes('overridden by the local ALTER SCHEMA patch') && w.includes('restrictions'));
-            assertTrue(restrictionWarnings.some((w) => w.includes('1.2.0') && !w.includes('1.1.0')),
-                `the warning names only the step that changed restrictions: ${edited.draft.warnings.join('; ')}`);
+            assertEquals(edited.draft.refusals.length, 0, `edited fork builds: ${JSON.stringify(edited.draft.refusals)}`);
+            const overridden = edited.draft.warnings.filter((w) => w.includes('the fork blog:notes also writes'));
+            assertTrue(overridden.length === 1 && overridden[0]!.includes('the restrictions of table notes'),
+                `the warning names only the slot both wrote, and not the column upstream added: ${edited.draft.warnings.join('; ')}`);
             await warn.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.2.0';`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
             const removed = await buildVersion(warnCtx, '1.1.0');
-            assertTrue(!removed.draft.warnings.some((w) => w.includes('overridden by the local ALTER SCHEMA patch')),
-                `removing the override does not warn: ${removed.draft.warnings.join('; ')}`);
+            assertEquals(removed.draft.refusals.length, 0, `dropping the ALTER SCHEMA merges the fork back: ${JSON.stringify(removed.draft.refusals)}`);
+            assertTrue(!removed.draft.warnings.some((w) => w.includes('also writes')), `and no fork is left to warn about: ${removed.draft.warnings.join('; ')}`);
 
-            const added = new MemoryProject();
-            const addedCtx: RpackContext = { project: added, vault: dev.vault };
-            await initProject(added, 'blog', 'dev');
+            const { project: added, ctx: addedCtx } = await catalogRepo(dev, 'blog');
             await newVersion(addedCtx, '1.0.0');
             await importSchema(added, registry, '1.0.0', 'hhs:notes', '1.0.0');
             await added.write(workPath('1.0.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.0.0';`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
@@ -667,19 +701,21 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             await importSchema(added, registry, '1.1.0', 'hhs:notes', '1.2.0');
             await added.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA hhs:notes VERSION '1.2.0';\n\n${allow('true')}`, 'TABLEGROUP notes USING SCHEMA hhs:notes'));
             const introduced = await buildVersion(addedCtx, '1.1.0');
-            assertTrue(introduced.draft.warnings.some((w) => w.includes('overridden by the local ALTER SCHEMA patch') && w.includes('restrictions') && w.includes('1.2.0')),
-                `an override added with the upstream change warns: ${introduced.draft.warnings.join('; ')}`);
+            assertTrue(introduced.draft.warnings.some((w) => w.includes('the restrictions of table notes') && w.includes('the fork blog:notes also writes')),
+                `a fork that starts with the upstream change it writes over warns: ${introduced.draft.warnings.join('; ')}`);
         },
     },
     {
-        name: '[RPACK28] a released schema folder: status and build work in it, and the step it makes decides whether it changed since release',
+        name: '[RPACK28] a released schema folder: status and build work in it, and the update it makes decides whether it changed since release',
         invoke: async () => {
+            const dev = await devKeys();
+            const unlock = unlockOf(dev);
             const project = new MemoryProject();
-            const ctx: RpackContext = { project };
-            await initProject(project, 'hhs:comments', '', { kind: 'schema' });
+            const ctx: RpackContext = { project, vault: dev.vault };
+            await initProject(project, 'hhs:comments', 'alice', { kind: 'schema' });
             await newVersion(ctx, '1.0.0');
             await project.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), COMMENTS_100);
-            const r100 = (await releaseVersion(ctx, '1.0.0')).produced.name;
+            const r100 = (await releaseVersion(ctx, '1.0.0', unlock)).produced.name;
 
             // The first version, when releases/ holds its release alone
             const first = await statusOf(ctx, '1.0.0');
@@ -692,13 +728,13 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             // ...and with a release built on it
             await newVersion(ctx, '1.1.0');
             await project.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), COMMENTS_110);
-            const r110 = (await releaseVersion(ctx, '1.1.0')).produced.name;
+            const r110 = (await releaseVersion(ctx, '1.1.0', unlock)).produced.name;
             const under = await statusOf(ctx, '1.0.0');
             assertEquals(under.draft.refusals.length, 0, `1.0.0 under 1.1.0 is not refused:\n${under.lines.join('\n')}`);
             assertEquals(under.lines[4], `Released as ${r100}`, '1.0.0 is as released with 1.1.0 built on it');
             assertEquals((await statusOf(ctx, '1.1.0')).lines[4], `Released as ${r110}`, '1.1.0 is as released');
 
-            // Comments and layout are not part of the step
+            // Comments and layout are not part of the update
             await project.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), `-- the comments schema\n${COMMENTS_100.replace('body string PUB,', 'body   string   PUB,')}`);
             assertEquals((await statusOf(ctx, '1.0.0')).lines[4], `Released as ${r100}`, 'a comment and spacing leave the folder as released');
             assertEquals((await buildVersion(ctx, '1.0.0')).matches, true, 'and build still makes the release');
@@ -732,24 +768,26 @@ CREATE CATALOG blog CREATORS ($dev) AS (
     {
         name: '[RPACK29] schema re-release: --force replaces a release and makes the ones built on it again; no writes nothing, and one that does not build fails it',
         invoke: async () => {
+            const dev = await devKeys();
+            const unlock = unlockOf(dev);
             const project = new MemoryProject();
-            const ctx: RpackContext = { project };
+            const ctx: RpackContext = { project, vault: dev.vault };
             const snapshot = () => JSON.stringify([...project.files.entries()].sort());
             const baseOf = (folder: string) => (JSON.parse(project.files.get(workPath(folder, 'version.json'))!).base as string[]).join(',');
-            await initProject(project, 'hhs:comments', '', { kind: 'schema' });
+            await initProject(project, 'hhs:comments', 'alice', { kind: 'schema' });
             await newVersion(ctx, '1.0.0');
             await project.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), COMMENTS_100);
-            const r100 = (await releaseVersion(ctx, '1.0.0')).produced.name;
+            const r100 = (await releaseVersion(ctx, '1.0.0', unlock)).produced.name;
             await newVersion(ctx, '1.1.0');
             await project.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), COMMENTS_110);
-            const r110 = (await releaseVersion(ctx, '1.1.0')).produced.name;
+            const r110 = (await releaseVersion(ctx, '1.1.0', unlock)).produced.name;
             await newVersion(ctx, '1.2.0');
             assertEquals(baseOf('1.2.0'), r110, 'the unreleased 1.2.0 is on 1.1.0');
 
             // A released folder needs --force, and an unchanged one has nothing to re-release
             const asReleased = snapshot();
-            await expectThrows(() => releaseVersion(ctx, '1.0.0'), `1.0.0 is released as ${r100}; rpack release --force re-releases it`, 'a released folder without --force');
-            await expectThrows(() => releaseVersion(ctx, '1.0.0', undefined, { force: true }), `nothing to re-release: work/1.0.0/ makes ${r100} as it is`,
+            await expectThrows(() => releaseVersion(ctx, '1.0.0', unlock), `1.0.0 is released as ${r100}; rpack release --force re-releases it`, 'a released folder without --force');
+            await expectThrows(() => releaseVersion(ctx, '1.0.0', unlock, { force: true }), `nothing to re-release: work/1.0.0/ makes ${r100} as it is`,
                 'an unchanged folder has nothing to re-release');
             assertEquals(snapshot(), asReleased, 'neither writes anything');
 
@@ -759,9 +797,9 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             await project.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), withLang(COMMENTS_110));
             const edited = snapshot();
 
-            await expectThrows(() => releaseVersion(ctx, '1.0.0', undefined, { force: true }), '--yes', 'without a confirm, releases built on it need --yes');
+            await expectThrows(() => releaseVersion(ctx, '1.0.0', unlock, { force: true }), '--yes', 'without a confirm, releases built on it need --yes');
             let preview: ReleasePreview | undefined;
-            await expectThrows(() => releaseVersion(ctx, '1.0.0', undefined, { force: true, confirm: async (p) => { preview = p; return false; } }), 'aborted', 'no aborts');
+            await expectThrows(() => releaseVersion(ctx, '1.0.0', unlock, { force: true, confirm: async (p) => { preview = p; return false; } }), 'aborted', 'no aborts');
             assertEquals(snapshot(), edited, 'no writes nothing');
             const shown = formatReleasePreview(preview!).join('\n');
             assertTrue(shown.startsWith(`Re-releasing 1.0.0 replaces ${r100}.\n`), `the preview names the release it replaces:\n${shown}`);
@@ -773,15 +811,15 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             assertEquals(preview!.catalog, 'hhs:comments', 'the question can name the schema');
             assertEquals(preview!.rebuilt.length, 1, 'and how many are built on it');
 
-            // Yes re-releases both
-            const done = await releaseVersion(ctx, '1.0.0', undefined, { force: true, confirm: async () => true });
+            // Yes re-releases both. The first release is the schema's create, so this is a new schema.
+            const done = await releaseVersion(ctx, '1.0.0', unlock, { force: true, confirm: async () => true });
             const n100 = done.produced.name;
             const n110 = done.rebuilt[0]!.name;
             assertTrue(n100 !== r100 && n110 !== r110, 'both releases are new');
             assertEquals((await project.list('releases')).sort().join(','), [`${n100}.rpack`, `${n110}.rpack`].sort().join(','), 'the old files are gone');
             for (const name of [n100, n110]) assertTrue((await verifyRelease(project.files.get(`releases/${name}.rpack`)!)).ok, `${name} verifies`);
-            const steps110 = parseSchemaReleaseFile(project.files.get(`releases/${n110}.rpack`)!).steps.map((s) => s.hash).join(',');
-            assertEquals(steps110, [done.produced.hash, done.rebuilt[0]!.hash].join(','), '1.1.0 ships the new 1.0.0 step and its own');
+            const object110 = parseSchemaReleaseFile(project.files.get(`releases/${n110}.rpack`)!).objects[0]!;
+            assertEquals([object110.id, ...object110.entries.map((e) => e.hash)].join(','), [done.produced.hash, done.rebuilt[0]!.hash].join(','), '1.1.0 ships the new 1.0.0 and its own entry');
             const config = parseRpackConfig(project.files.get('rpack.json')!);
             assertEquals([config.released.get('1.0.0'), config.released.get('1.1.0')].join(','), [n100, n110].join(','), 'rpack.json names the new releases');
             assertEquals(baseOf('1.1.0'), n100, "1.1.0's version.json names the new 1.0.0");
@@ -794,10 +832,20 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             assertTrue(said.includes(`removed releases/${r100}.rpack, releases/${r110}.rpack`), `the result names the removed files:\n${said}`);
             assertTrue(said.includes(`Warning: copies of ${r100} and ${r110} that were published or imported are not replaced.`), `and warns about the copies:\n${said}`);
 
+            // A re-release that makes the same entries replaces nothing: a signature is the same over the same content
+            await project.write(workPath('1.1.0', 'version.json'), JSON.stringify({ base: [n100], note: 'pins' }));
+            const noted = await releaseVersion(ctx, '1.1.0', unlock, { force: true, yes: true });
+            assertTrue(noted.produced.name !== n110, 'a new note makes a new 1.1.0');
+            await project.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), `-- a comment\n${withLang(COMMENTS_100)}`);
+            await project.write(workPath('1.0.0', '.released/update.sql'), '-- lost\n');
+            const same = await releaseVersion(ctx, '1.0.0', unlock, { force: true, yes: true });
+            assertEquals(same.produced.name, n100, 'the same content under the same key is the same release');
+            assertTrue(same.lines.join('\n').includes('is unchanged: the re-release is the same release'), `and it says so:\n${same.lines.join('\n')}`);
+
             // 1.0.0 now holds all of 1.1.0, so 1.1.0 has nothing to release on it
             await project.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), withLang(COMMENTS_110));
             const stable = snapshot();
-            await expectRpackError(() => releaseVersion(ctx, '1.0.0', undefined, { force: true, yes: true }), (err) => {
+            await expectRpackError(() => releaseVersion(ctx, '1.0.0', unlock, { force: true, yes: true }), (err) => {
                 assertEquals(err.message, "1.1.0 doesn't build on the new 1.0.0; nothing was written", 'a release built on it that does not build fails it');
                 assertTrue(err.lines.join('\n').includes('nothing to release'), `with the reason:\n${err.lines.join('\n')}`);
             }, 'a dependent that does not build');
@@ -808,31 +856,26 @@ CREATE CATALOG blog CREATORS ($dev) AS (
         name: '[RPACK30] after a schema re-release: publish and import refuse and name --force; with it publish replaces the registry\'s files and import the lock and the copy, and the re-released catalog is published over the old one',
         invoke: async () => {
             const dev = await devKeys();
-            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const unlock = unlockOf(dev);
             const registry = new MemoryProject();
             const tagOf = (name: string) => name.slice(name.lastIndexOf('-') + 1);
-            const listed = async (project: MemoryProject, dir: string) => (await project.list(dir)).sort().join(',');
+            const listed = async (project: MemoryProject, dir: string) => (await project.list(dir)).filter((n) => n.endsWith('.rpack')).sort().join(',');
             const files = (...names: string[]) => names.map((n) => `${n}.rpack`).sort().join(',');
+            const COMMENTS_120 = COMMENTS_110.replace('pinned boolean NULL', 'pinned boolean NULL,\n    tags string NULL');
 
-            // hhs:comments 1.0.0 and 1.1.0, published
-            const schemaProj = new MemoryProject();
-            const schemaCtx: RpackContext = { project: schemaProj };
-            await initProject(schemaProj, 'hhs:comments', '', { kind: 'schema' });
-            await newVersion(schemaCtx, '1.0.0');
-            await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), COMMENTS_100);
-            const old100 = (await releaseVersion(schemaCtx, '1.0.0')).produced.name;
-            await newVersion(schemaCtx, '1.1.0');
-            await schemaProj.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), COMMENTS_110);
-            const old110 = (await releaseVersion(schemaCtx, '1.1.0')).produced.name;
+            // hhs:comments 1.0.0, 1.1.0 and 1.2.0, published
+            const comments = await schemaRepo(dev, 'hhs:comments');
+            const { project: schemaProj, ctx: schemaCtx } = comments;
+            const kept100 = (await comments.release('1.0.0', COMMENTS_100)).produced.name;
+            const old110 = (await comments.release('1.1.0', COMMENTS_110)).produced.name;
+            const old120 = (await comments.release('1.2.0', COMMENTS_120)).produced.name;
             await publishRelease(schemaProj, registry);
 
-            // blog 1.0.0 imports 1.0.0 and blog 1.1.0 imports 1.1.0, both released and published
-            const catProj = new MemoryProject();
-            const catCtx: RpackContext = { project: catProj, vault: dev.vault };
-            await initProject(catProj, 'blog', 'dev');
+            // blog 1.0.0 imports 1.1.0 and blog 1.1.0 imports 1.2.0, both released and published
+            const { project: catProj, ctx: catCtx } = await catalogRepo(dev, 'blog');
             await newVersion(catCtx, '1.0.0');
-            await importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.0.0');
-            await catProj.write(workPath('1.0.0', SOURCE_FILE), `IMPORT SCHEMA hhs:comments VERSION '1.0.0';
+            await importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.1.0');
+            await catProj.write(workPath('1.0.0', SOURCE_FILE), `IMPORT SCHEMA hhs:comments VERSION '1.1.0';
 
 CREATE SCHEMA blog:posts AS (
   TABLE articles (
@@ -848,59 +891,56 @@ CREATE CATALOG blog CREATORS ($dev) AS (
 `);
             const blog100 = (await releaseVersion(catCtx, '1.0.0', unlock)).produced.name;
             await newVersion(catCtx, '1.1.0');
-            await importSchema(catProj, registry, '1.1.0', 'hhs:comments', '1.1.0');
+            await importSchema(catProj, registry, '1.1.0', 'hhs:comments', '1.2.0');
             const blog110 = (await releaseVersion(catCtx, '1.1.0', unlock)).produced.name;
             await publishRelease(catProj, registry);
             assertEquals(await listed(registry, 'blog'), files(blog100, blog110), 'the registry holds both blog releases');
 
-            // The schema's 1.0.0 is re-released with a column, and 1.1.0 on it
+            // The schema's 1.1.0 is re-released with a column, and 1.2.0 on it. The schema is the same one.
             const withLang = (source: string) => source.replace('len integer READONLY', 'len integer READONLY,\n    lang string NULL');
-            await schemaProj.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), withLang(COMMENTS_100));
             await schemaProj.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), withLang(COMMENTS_110));
-            const redone = await releaseVersion(schemaCtx, '1.0.0', undefined, { force: true, yes: true });
-            const new100 = redone.produced.name;
-            const new110 = redone.rebuilt[0]!.name;
+            await schemaProj.write(workPath('1.2.0', SCHEMA_SOURCE_FILE), withLang(COMMENTS_120));
+            const redone = await releaseVersion(schemaCtx, '1.1.0', unlock, { force: true, yes: true });
+            const new110 = redone.produced.name;
+            const new120 = redone.rebuilt[0]!.name;
+            assertEquals(parseSchemaReleaseFile(schemaProj.files.get(`releases/${new110}.rpack`)!).manifest.schema, parseSchemaReleaseFile(schemaProj.files.get(`releases/${kept100}.rpack`)!).manifest.schema,
+                'a re-release above the first is still of the same schema');
             const warned = redone.lines.join('\n');
-            assertTrue(warned.includes(`Warning: copies of ${old100} and ${old110} that were published or imported are not replaced.`)
+            assertTrue(warned.includes(`Warning: copies of ${old110} and ${old120} that were published or imported are not replaced.`)
                 && warned.includes('rpack publish --force replaces it there') && warned.includes('rpack import --force replaces its copy and its lock'),
                 `the result warns about the copies and names the commands:\n${warned}`);
 
             // The registry holds the old ones: publish refuses, naming every file and the flag
             await expectThrows(() => publishRelease(schemaProj, registry),
-                `'hhs:comments' 1.0.0 and 1.1.0 are already in the registry with a different hash `
-                + `(hhs/comments/${old100}.rpack, hhs/comments/${old110}.rpack): rpack publish --force replaces them`, 'publishing over the old releases');
-            assertEquals(await listed(registry, 'hhs/comments'), files(old100, old110), 'the registry is as it was');
+                `'hhs:comments' 1.1.0 and 1.2.0 are already in the registry with a different hash `
+                + `(hhs/comments/${old110}.rpack, hhs/comments/${old120}.rpack): rpack publish --force replaces them`, 'publishing over the old releases');
+            assertEquals(await listed(registry, 'hhs/comments'), files(kept100, old110, old120), 'the registry is as it was');
             const published = (await publishRelease(schemaProj, registry, undefined, { force: true })).join('\n');
-            assertEquals(await listed(registry, 'hhs/comments'), files(new100, new110), '--force replaces both');
-            assertTrue(published.includes(`removed hhs/comments/${old100}.rpack from the registry`) && published.includes(`removed hhs/comments/${old110}.rpack from the registry`),
+            assertEquals(await listed(registry, 'hhs/comments'), files(kept100, new110, new120), '--force replaces both');
+            assertTrue(published.includes(`removed hhs/comments/${old110}.rpack from the registry`) && published.includes(`removed hhs/comments/${old120}.rpack from the registry`),
                 `and says what it removed:\n${published}`);
             assertTrue(published.includes('A catalog that imported one keeps it until rpack import --force.'), `and who still has them:\n${published}`);
 
             // The catalog locks the old ones: import refuses, and leaves imports/ as it was
-            await expectThrows(() => importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.0.0'),
-                `rpack.json already locks hhs:comments 1.0.0 at #${tagOf(old100)}, not #${tagOf(new100)}: rpack import --force replaces the lock and imports/${old100}.rpack`,
+            await expectThrows(() => importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.1.0'),
+                `rpack.json already locks hhs:comments 1.1.0 at #${tagOf(old110)}, not #${tagOf(new110)}: rpack import --force replaces the lock and imports/${old110}.rpack`,
                 'importing over the lock');
-            assertEquals(await listed(catProj, 'imports'), files(old100, old110), 'a refused import leaves imports/ as it was');
+            assertEquals(await listed(catProj, 'imports'), files(old110, old120), 'a refused import leaves imports/ as it was');
 
-            // --force replaces that one version, and warns about the other one, made on the old 1.0.0
-            const imported = await importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.0.0', { force: true });
-            assertEquals(imported.file.manifest.release, redone.produced.hash, 'the new 1.0.0 is imported');
-            assertEquals(await listed(catProj, 'imports'), files(new100, old110), 'its copy replaces the old one');
-            assertEquals(parseRpackConfig(catProj.files.get('rpack.json')!).imports?.['hhs:comments']?.['1.0.0'], redone.produced.hash, 'and so does its lock');
+            // --force replaces that one version, and warns about the other one, made on the old 1.1.0
+            const imported = await importSchema(catProj, registry, '1.0.0', 'hhs:comments', '1.1.0', { force: true });
+            assertEquals(imported.file.manifest.release, redone.produced.hash, 'the new 1.1.0 is imported');
+            assertEquals(await listed(catProj, 'imports'), files(new110, old120), 'its copy replaces the old one');
+            assertEquals(parseRpackConfig(catProj.files.get('rpack.json')!).imports?.['hhs:comments']?.versions['1.1.0'], redone.produced.hash, 'and so does its lock');
             const said = imported.lines.join('\n');
-            assertTrue(said.includes(`replaced the lock at #${tagOf(old100)} and removed imports/${old100}.rpack`), `the import says what it replaced:\n${said}`);
-            assertTrue(said.includes(`Warning: imports/${old110}.rpack was made on another 1.0.0: rpack import --force hhs:comments 1.1.0 takes its new release.`),
-                `and warns about the copy made on the old 1.0.0:\n${said}`);
-            assertTrue(said.includes('Warning: a release of blog made on the old hhs:comments 1.0.0 has to be re-released'), `and about the catalog's releases:\n${said}`);
+            assertTrue(said.includes(`replaced the lock at #${tagOf(old110)} and removed imports/${old110}.rpack`), `the import says what it replaced:\n${said}`);
+            assertTrue(said.includes(`Warning: imports/${old120}.rpack was made on another 1.1.0: rpack import --force hhs:comments 1.2.0 takes its new release.`),
+                `and warns about the copy made on the old 1.1.0:\n${said}`);
+            assertTrue(said.includes('Warning: a release of blog made on the old hhs:comments 1.1.0 has to be re-released'), `and about the catalog's releases:\n${said}`);
 
-            // With one lock replaced and the other not, the catalog's re-release is refused whole
-            const mixed = catProj.files.size;
-            await expectThrows(() => releaseVersion(catCtx, '1.0.0', unlock, { force: true, yes: true }), "1.1.0 doesn't build on the new 1.0.0; nothing was written",
-                'a catalog on a mix of the old and the new schema');
-            assertEquals(catProj.files.size, mixed, 'and nothing is written');
-            const second = (await importSchema(catProj, registry, '1.1.0', 'hhs:comments', '1.1.0', { force: true })).lines.join('\n');
+            const second = (await importSchema(catProj, registry, '1.1.0', 'hhs:comments', '1.2.0', { force: true })).lines.join('\n');
             assertTrue(!second.includes('was made on another'), `with both replaced, no copy is of the old history:\n${second}`);
-            assertEquals(await listed(catProj, 'imports'), files(new100, new110), 'imports/ holds the new releases');
+            assertEquals(await listed(catProj, 'imports'), files(new110, new120), 'imports/ holds the new releases');
 
             // The catalog is re-released on the new schema: a new catalog, which the registry refuses beside the old one
             const again = await releaseVersion(catCtx, '1.0.0', unlock, { force: true, yes: true });
@@ -913,6 +953,276 @@ CREATE CATALOG blog CREATORS ($dev) AS (
             assertEquals(await listed(registry, 'blog'), files(newBlog100, newBlog110), '--force replaces the old catalog');
             assertTrue(over.includes("Hosts of the removed catalog take none of the new one's releases."), `and says what that means for its hosts:\n${over}`);
             for (const name of [newBlog100, newBlog110]) assertTrue((await verifyRelease(registry.files.get(`blog/${name}.rpack`)!)).ok, `${name} verifies`);
+        },
+    },
+    {
+        name: '[RPACK31] a name keeps its schema and its signer: publish and import refuse another one, and --force takes a new signer',
+        invoke: async () => {
+            const dev = await devKeys();
+            const unlock = unlockOf(dev);
+            const alice = dev.keys.get('alice')!.keyId;
+            const devKey = dev.keys.get('dev')!.keyId;
+            const registry = new MemoryProject();
+            const tags = (extra = '') => `CREATE SCHEMA hhs:tags AS (\n  TABLE tags (\n    label string PUB${extra}\n  )\n);\n`;
+            const source = (version: string) => `IMPORT SCHEMA hhs:tags VERSION '${version}';\n\nCREATE CATALOG blog CREATORS ($dev) AS (\n  TABLEGROUP tags USING SCHEMA hhs:tags\n);\n`;
+
+            // alice's hhs:tags, published and imported
+            const repo = await schemaRepo(dev, 'hhs:tags');
+            await repo.release('1.0.0', tags());
+            await publishRelease(repo.project, registry);
+            const { project: blog, ctx: blogCtx } = await catalogRepo(dev, 'blog');
+            await newVersion(blogCtx, '1.0.0');
+            await importSchema(blog, registry, '1.0.0', 'hhs:tags', '1.0.0');
+            await blog.write(workPath('1.0.0', SOURCE_FILE), source('1.0.0'));
+            await releaseVersion(blogCtx, '1.0.0', unlock);
+            const lockOf = () => parseRpackConfig(blog.files.get('rpack.json')!).imports!['hhs:tags']!;
+            assertEquals(lockOf().signer, alice, 'the catalog holds the name to its signer');
+
+            // The schema moves to another key: its next release is a fork that keeps the name
+            const config = parseRpackConfig(repo.project.files.get('rpack.json')!);
+            await repo.project.write('rpack.json', repo.project.files.get('rpack.json')!.replace('"key": "alice"', '"key": "dev"'));
+            assertEquals(config.key, 'alice', 'sanity: the repository was signed by alice');
+            const moved = await repo.release('1.1.0', tags(',\n    color string NULL'));
+            assertTrue(moved.lines.join('\n').includes("rpack.json's key 'dev' is not the author of hhs:tags, so 1.1.0 is released as a fork that keeps the name"),
+                `the release says it is a fork:\n${moved.lines.join('\n')}`);
+            const report = await verifyRelease(repo.project.files.get(`releases/${moved.produced.name}.rpack`)!);
+            assertTrue(report.ok, `it verifies: ${report.problems.join('; ')}`);
+            assertEquals(report.summary?.signer, devKey, 'signed by the new key');
+            assertEquals(report.summary?.schemas[0]?.line, 'hhs:tags 1.1.0, on hhs:tags 1.0.0', 'and shown as a fork under the same name');
+
+            // The registry has the name under alice's key
+            await expectThrows(() => publishRelease(repo.project, registry),
+                `'hhs:tags' in the registry is signed by #${alice.slice(0, 8)}, and 1.1.0 is signed by #${devKey.slice(0, 8)}: rpack publish --force takes the new signer`,
+                'publishing a release signed by another key');
+            assertEquals((await registry.list('hhs/tags')).filter((n) => n.endsWith('.rpack')).length, 1, 'the registry is as it was');
+            const taken = (await publishRelease(repo.project, registry, undefined, { force: true })).join('\n');
+            assertTrue(taken.includes(`'hhs:tags' in the registry is now signed by #${devKey.slice(0, 8)}`), `--force takes the new signer and says so:\n${taken}`);
+            assertEquals(JSON.parse(registry.files.get(`hhs/tags/${REGISTRY_INDEX_FILE}`)!).signer, devKey, 'the index records it');
+            assertEquals((await registry.list('hhs/tags')).filter((n) => n.endsWith('.rpack')).length, 2, 'and alice\'s release stays: it is the same schema');
+
+            // ...and so does the catalog
+            await newVersion(blogCtx, '1.1.0');
+            await expectThrows(() => importSchema(blog, registry, '1.1.0', 'hhs:tags', '1.1.0'),
+                `rpack.json holds hhs:tags to schema #${lockOf().schema.slice(0, 8)} signed by #${alice.slice(0, 8)}, and 1.1.0 in the registry is signed by #${devKey.slice(0, 8)}: rpack import --force takes it`,
+                'importing a release signed by another key');
+            await importSchema(blog, registry, '1.1.0', 'hhs:tags', '1.1.0', { force: true });
+            assertEquals(lockOf().signer, devKey, '--force takes the new signer');
+            assertEquals(Object.keys(lockOf().versions).sort().join(','), '1.0.0,1.1.0', 'and keeps the versions it had: they are of the same schema');
+            await blog.write(workPath('1.1.0', SOURCE_FILE), source('1.1.0'));
+            const followed = await releaseVersion(blogCtx, '1.1.0', unlock);
+            assertEquals((await shipped(blog, followed.produced.name, 'hhs:tags')).line, 'hhs:tags 1.1.0, on hhs:tags 1.0.0', 'the catalog is on the release it imported');
+
+            // Another schema under the name is refused by both
+            const other = await schemaRepo(dev, 'hhs:tags', 'dev');
+            await other.release('2.0.0', tags(',\n    weight integer NULL'));
+            await expectThrows(() => publishRelease(other.project, registry), "'hhs:tags' in the registry is another schema (#", 'publishing another schema under the name');
+
+            // A pack with an entry its author did not sign is not imported
+            const path = (await registry.list('hhs/tags')).filter((n) => n.includes('1.1.0'))[0]!;
+            const forged = JSON.parse(registry.files.get(`hhs/tags/${path}`)!);
+            forged.objects[0].entries[0].payload.migration[0].def.nullable = false;
+            await registry.write(`hhs/tags/${path}`, JSON.stringify(forged));
+            const { project: late, ctx: lateCtx } = await catalogRepo(dev, 'late');
+            await newVersion(lateCtx, '1.0.0');
+            await expectThrows(() => importSchema(late, registry, '1.0.0', 'hhs:tags', '1.1.0'), 'in the registry is invalid', 'importing a tampered pack');
+        },
+    },
+    {
+        name: '[RPACK32] one catalog over five releases: adopting a schema as it is, forking it, following upstream while forked, merging back, and following again',
+        invoke: async () => {
+            const dev = await devKeys();
+            const unlock = unlockOf(dev);
+            const alice = dev.keys.get('alice')!.keyId;
+            const devKey = dev.keys.get('dev')!.keyId;
+            const registry = new MemoryProject();
+            const chat = (extra = '') => `CREATE SCHEMA mb:chat AS (
+  TABLE threads (
+    title string PUB
+  ),
+  TABLE messages (
+    thread string READONLY REFERENCES threads,
+    body string,
+    kind string${extra}
+  )
+);
+`;
+            const upstream = await schemaRepo(dev, 'mb:chat');
+            await upstream.release('1.1.0', chat());
+            await upstream.release('1.2.2', chat(',\n    edited boolean NULL'));
+            await upstream.release('1.3.0', chat(',\n    edited boolean NULL,\n    lang string NULL'));
+            await publishRelease(upstream.project, registry);
+
+            const FORK = `ALTER SCHEMA mb:chat FORK TO sb:chat AS (\n  ADD COLUMN messages.flagged boolean DEFAULT false\n);\n`;
+            const source = (version: string, alter = '') => `IMPORT SCHEMA mb:chat VERSION '${version}';\n\n${alter}
+CREATE CATALOG chat_server CREATORS ($dev) AS (
+  TABLEGROUP chat USING SCHEMA mb:chat
+);
+`;
+            const { project, ctx } = await catalogRepo(dev, 'chat_server');
+            // Releases the catalog's `version` with `text` as its source, importing `imports` first.
+            const release = async (version: string, imports: string | undefined, text: string) => {
+                await newVersion(ctx, version);
+                if (imports !== undefined) await importSchema(project, registry, version, 'mb:chat', imports);
+                await project.write(workPath(version, SOURCE_FILE), text);
+                const built = await buildVersion(ctx, version);
+                assertEquals(built.draft.refusals.length, 0, `${version} builds: ${JSON.stringify(built.draft.refusals)}`);
+                const released = await releaseVersion(ctx, version, unlock);
+                const file = parseReleaseFile(project.files.get(`releases/${released.produced.name}.rpack`)!);
+                const object = file.objects.find((o) => o.create['name'] === 'mb:chat')!;
+                return { draft: built.draft, lines: built.lines, object, line: (await shipped(project, released.produced.name, 'mb:chat')).line };
+            };
+            const signers = (object: { entries: { payload: unknown }[] }) => object.entries.map((e) => (e.payload as { author: string }).author);
+
+            // 1.0.0 adopts mb:chat 1.1.0 as it is
+            const r1 = await release('1.0.0', '1.1.0', source('1.1.0'));
+            assertEquals(r1.draft.schemas.length, 0, '1.0.0 writes nothing on the schema');
+            assertEquals(r1.line, 'mb:chat 1.1.0', '1.0.0 is on mb:chat 1.1.0');
+            assertEquals(r1.object.create['author'], alice, 'the schema is its author\'s');
+            assertEquals(r1.draft.forks.length, 0, 'and there is no fork to report');
+
+            // 1.1.0 forks it, in place: one entry on top of 1.1.0
+            const r2 = await release('1.1.0', undefined, source('1.1.0', FORK));
+            const f1 = r2.draft.schemas[0]!;
+            assertTrue(f1.kind === 'update' && f1.imported?.fork === 'sb:chat' && f1.imported.base === undefined && f1.version === '1.1.1',
+                `F1 is sb:chat 1.1.1, on top of 1.1.0: ${JSON.stringify(f1)}`);
+            assertEquals(r2.line, 'sb:chat 1.1.1, on mb:chat 1.1.0', '1.1.0 is on the fork');
+            assertEquals(signers(r2.object).join(','), devKey, 'the fork\'s entry is signed by the catalog\'s key');
+            assertEquals(r2.object.id, r1.object.id, 'in the same schema object');
+
+            // 1.2.0 follows upstream to 1.2.2, still forked: the fork is written again, on the new base
+            const r3 = await release('1.2.0', '1.2.2', source('1.2.2', FORK));
+            const f2 = r3.draft.schemas[0]!;
+            assertTrue(f2.kind === 'update' && f2.imported?.fork === 'sb:chat' && f2.imported.base?.length === 1 && f2.version === '1.2.3',
+                `F2 is sb:chat 1.2.3, with 1.2.2 as its base: ${JSON.stringify(f2)}`);
+            assertEquals(r3.line, 'sb:chat 1.2.3, on mb:chat 1.2.2', '1.2.0 is on the fork, on the newer upstream');
+            assertEquals(r3.draft.warnings.filter((w) => w.includes('mb:chat')).length, 0, `nothing is lost or written over: ${r3.draft.warnings.join('; ')}`);
+            assertTrue(r3.lines.join('\n').includes("fork sb:chat on mb:chat 1.2.2\n  mergeable: yes\n  a merge would hide\n    messages.flagged   the fork's own column"),
+                `the build says where the fork stands:\n${r3.lines.join('\n')}`);
+
+            // 1.3.0 drops the ALTER SCHEMA: the fork merges back, with an entry that has 1.2.2 as its base and no rules
+            const r4 = await release('1.3.0', undefined, source('1.2.2'));
+            const r = r4.draft.schemas[0]!;
+            assertTrue(r.kind === 'update' && r.rules.length === 0 && r.imported?.fork === undefined && r.imported?.base?.length === 1,
+                `R has a base and no rules: ${JSON.stringify(r)}`);
+            assertEquals(r4.line, 'mb:chat 1.2.2', '1.3.0 is on mb:chat 1.2.2 again');
+            assertTrue(r4.draft.warnings.some((w) => w.includes('drops column messages.flagged')), `the draft says what the merge hides: ${r4.draft.warnings.join('; ')}`);
+            assertEquals(r4.draft.forks.length, 0, 'and no fork is left to report');
+
+            // 1.4.0 follows upstream to 1.3.0, and needs no entry of its own
+            const r5 = await release('1.4.0', '1.3.0', source('1.3.0'));
+            assertEquals(r5.draft.schemas.length, 0, '1.4.0 writes nothing on the schema');
+            const pin = r5.draft.pins.get('mb:chat');
+            assertTrue(pin?.kind === 'entries' && pin.entries.length === 2, `its pin is R together with 1.3.0: ${JSON.stringify(pin)}`);
+            assertEquals(r5.line, 'mb:chat 1.3.0', '1.4.0 is on mb:chat 1.3.0, as a catalog that never forked');
+            assertEquals(r5.object.id, r1.object.id, 'all five releases are of one schema object');
+            assertEquals(new Set(signers(r5.object)).size, 2, 'whose entries are the author\'s and the catalog\'s');
+        },
+    },
+    {
+        name: '[RPACK33] a fork that dropped a required column: the merge and a silent return are refused, RESTORE with a BACKFILL brings it back, and then the merge is a release of its own',
+        invoke: async () => {
+            const dev = await devKeys();
+            const unlock = unlockOf(dev);
+            const registry = new MemoryProject();
+            const upstream = await schemaRepo(dev, 'mb:chat');
+            await upstream.release('1.2.2', `CREATE SCHEMA mb:chat AS (
+  TABLE threads (
+    title string PUB
+  ),
+  TABLE messages (
+    thread string READONLY REFERENCES threads,
+    body string,
+    kind string
+  )
+);
+`);
+            await publishRelease(upstream.project, registry);
+
+            const source = (rules?: string) => `IMPORT SCHEMA mb:chat VERSION '1.2.2';\n\n${rules === undefined ? '' : `ALTER SCHEMA mb:chat FORK TO sb:chat AS (\n  ${rules}\n);\n`}
+CREATE CATALOG chat_server CREATORS ($dev) AS (
+  TABLEGROUP chat USING SCHEMA mb:chat
+);
+`;
+            const FLAGGED = 'ADD COLUMN messages.flagged boolean DEFAULT false';
+            const { project, ctx } = await catalogRepo(dev, 'chat_server');
+            const build = async (version: string, text: string) => {
+                await project.write(workPath(version, SOURCE_FILE), text);
+                return buildVersion(ctx, version);
+            };
+            const refusal = (built: Awaited<ReturnType<typeof build>>) => built.draft.refusals.map((r) => `${r.message}\n${r.hint ?? ''}`).join('\n');
+
+            // The fork drops a column that upstream requires
+            await newVersion(ctx, '1.0.0');
+            await importSchema(project, registry, '1.0.0', 'mb:chat', '1.2.2');
+            const dropped = await build('1.0.0', source(`DROP COLUMN messages.kind,\n  ${FLAGGED}`));
+            assertEquals(dropped.draft.refusals.length, 0, `the fork builds: ${refusal(dropped)}`);
+            const unmergeable = [
+                'fork sb:chat on mb:chat 1.2.2',
+                '  mergeable: no',
+                '    messages.kind      dropped. Upstream requires it: RESTORE COLUMN messages.kind BACKFILL <value>',
+                '  a merge would hide',
+                "    messages.flagged   the fork's own column",
+            ].join('\n');
+            assertTrue(dropped.lines.join('\n').includes(unmergeable), `the build reports the fork as not mergeable, and what it lacks:\n${dropped.lines.join('\n')}`);
+            await releaseVersion(ctx, '1.0.0', unlock);
+
+            // Dropping the ALTER SCHEMA would merge it, and it is not mergeable
+            await newVersion(ctx, '1.1.0');
+            const merge = await build('1.1.0', source());
+            assertTrue(refusal(merge).includes('merges the fork sb:chat back into mb:chat 1.2.2, and the fork is not mergeable: it lacks messages.kind')
+                && refusal(merge).includes('RESTORE COLUMN messages.kind BACKFILL <value> in ALTER SCHEMA mb:chat FORK TO sb:chat'),
+                `a merge of a fork that is not mergeable is refused, naming what is missing:\n${refusal(merge)}`);
+            assertTrue(merge.lines.join('\n').includes(unmergeable), `with the report:\n${merge.lines.join('\n')}`);
+
+            // Just no longer dropping it would bring it back unasked
+            const silent = await build('1.1.0', source(FLAGGED));
+            assertTrue(refusal(silent).includes('messages.kind would come back, with what it held')
+                && refusal(silent).includes('say RESTORE COLUMN messages.kind BACKFILL <value> in ALTER SCHEMA mb:chat FORK TO sb:chat'),
+                `a source that stops dropping the column is refused, naming the RESTORE it needs:\n${refusal(silent)}`);
+
+            // A column every row must have is not restored without a backfill
+            const bare = await build('1.1.0', source(`RESTORE COLUMN messages.kind,\n  ${FLAGGED}`));
+            assertTrue(refusal(bare).includes('without a backfill'), `a required column needs a backfill:\n${refusal(bare)}`);
+
+            // The fork restores it, with a backfill for the rows written meanwhile
+            const restored = await build('1.1.0', source(`RESTORE COLUMN messages.kind BACKFILL 'text',\n  ${FLAGGED}`));
+            assertEquals(restored.draft.refusals.length, 0, `the restore builds: ${refusal(restored)}`);
+            const written = project.files.get(workPath('1.1.0', 'build/update.sql'))!;
+            assertTrue(written.includes("RESTORE COLUMN messages.kind BACKFILL 'text'") && written.includes(FLAGGED), `the release writes the restore:\n${written}`);
+            assertTrue(restored.draft.warnings.some((w) => w.includes("column messages.kind comes back with the values it held; rows written meanwhile read 'text'")),
+                `the draft says what comes back and what the rows written meanwhile read: ${restored.draft.warnings.join('; ')}`);
+            assertTrue(restored.lines.join('\n').includes('fork sb:chat on mb:chat 1.2.2\n  mergeable: yes'), `and the fork is mergeable now:\n${restored.lines.join('\n')}`);
+            await releaseVersion(ctx, '1.1.0', unlock);
+
+            // The RESTORE may stay in the source: it changes nothing once the column is back
+            await newVersion(ctx, '1.2.0');
+            const stays = await build('1.2.0', source(`RESTORE COLUMN messages.kind BACKFILL 'text',\n  ${FLAGGED}`));
+            assertTrue(refusal(stays).includes('nothing to release'), `the same source makes no new release:\n${refusal(stays)}`);
+
+            // The merge is a release of its own: the ALTER SCHEMA is gone
+            const merged = await build('1.2.0', source());
+            assertEquals(merged.draft.refusals.length, 0, `the merge builds: ${refusal(merged)}`);
+            const entry = merged.draft.schemas[0]!;
+            assertTrue(entry.kind === 'update' && entry.rules.length === 0 && entry.imported?.base?.length === 1, `it is an entry with a base and no rules: ${JSON.stringify(entry)}`);
+            const done = await releaseVersion(ctx, '1.2.0', unlock);
+            assertEquals((await shipped(project, done.produced.name, 'mb:chat')).line, 'mb:chat 1.2.2', 'the catalog is on mb:chat 1.2.2 again');
+
+            // The merged schema is upstream's, and the backfill is still read by the rows the fork left without a value
+            const released = await Released.open([parseReleaseFile(project.files.get(`releases/${done.produced.name}.rpack`)!)], 'chat_server');
+            try {
+                const view = (await released.base([done.produced.hash])).schemas.get('mb:chat')!.view;
+                assertTrue(view.isOwnLine(), 'every entry in effect is upstream\'s');
+                const kind = view.getTable('messages')!.columns['kind']!;
+                assertEquals(kind.backfill, 'text', 'the backfill outlives the fork');
+                assertTrue(kind.default === undefined && !(kind.nullable ?? false), 'and the column is as upstream has it: required, with no default');
+                assertEquals(view.getTable('messages')!.columns['flagged'], undefined, 'the fork\'s own column is gone');
+            } finally {
+                await released.close();
+            }
+
+            // After the merge, the same source makes nothing new
+            await newVersion(ctx, '1.3.0');
+            assertTrue(refusal(await build('1.3.0', source())).includes('nothing to release'), 'later releases write no entry for the schema');
         },
     },
 ];

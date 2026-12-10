@@ -58,7 +58,7 @@ function openTable(name: string, columns: TableDef['columns'], extra?: Partial<T
 
 async function makeGroup(ctx: RContext, name: string, creator: OwnIdentity, tables: TableDef[], opts: Partial<Parameters<typeof RTableGroupImpl.create>[0]> = {}): Promise<RTableGroupImpl> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: `${name.replace(/[^a-zA-Z0-9_]+/g, '_')}_schema`, creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }], tables,
+        name: `${name.replace(/[^a-zA-Z0-9_]+/g, '_')}_schema`, author: creator, tables,
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({
         name, seed: `${name}-seed`,
@@ -119,7 +119,7 @@ async function gateGraph(): Promise<GateGraph> {
     const ctx = newCtx();
     const [root, bob, alice] = [await makeIdentity(), await makeIdentity(), await makeIdentity()];
     const kSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'gate_k_users', creators: [{ keyId: root.keyId, publicKey: root.publicKey }], tables: usersSchemaTables(),
+        name: 'gate_k_users', author: root, tables: usersSchemaTables(),
     }))) as RSchemaImpl;
     const K = (await ctx.createObject(await RTableGroupImpl.create({
         name: 'gate-k', seed: 'gate-k-seed',

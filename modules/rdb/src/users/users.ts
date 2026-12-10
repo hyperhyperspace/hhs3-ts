@@ -156,7 +156,7 @@ export async function createUsersGroup(
 
     const schemaInit = await RSchemaImpl.create({
         name: USERS_SCHEMA_NAME,
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: usersSchemaTables(managerLabel),
     });
     const schema = (await ctx.createObject(schemaInit, opts?.backendLabel)) as RSchemaImpl;

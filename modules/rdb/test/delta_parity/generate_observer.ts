@@ -48,7 +48,7 @@ async function frontier(group: RTableGroupImpl): Promise<Version> {
 async function createGroup(ctx: RContext, creator: OwnIdentity, name: string, tables: TableDef[], extra: object): Promise<RTableGroupImpl> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: `parity:${name.replace(/-/g, '_')}_schema`,
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables,
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({

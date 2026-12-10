@@ -225,6 +225,10 @@ export async function planIncrementalRowActions(
         if ((!change.existedBefore && change.existsAfter) || change.reincarnated) {
             backfillTables.add(change.table);
         }
+        // a column that came back holds the values it had, and its rows with
+        // none read its backfill: it is filled from the rows, where a new
+        // column is filled from its default.
+        if (change.columnChanges.some((c) => c.restored)) backfillTables.add(change.table);
     }
     // Recreating a reincarnated table also resets its local ids, so a table
     // with a local FK into it is re-scanned too: its rows' FK values (dangling

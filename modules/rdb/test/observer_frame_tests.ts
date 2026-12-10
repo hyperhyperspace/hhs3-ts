@@ -75,7 +75,7 @@ const NOTES: TableDef = { name: 'notes', columns: { body: { type: 'string' } }, 
 export async function makeUsers(ctx: RContext, seed: string, opts: { identities: OwnIdentity[]; managers: OwnIdentity[] }): Promise<RTableGroupImpl> {
     const creator = opts.managers[0] ?? opts.identities[0]!;
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: USERS_SCHEMA_NAME, creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }], tables: usersSchemaTables(),
+        name: USERS_SCHEMA_NAME, author: creator, tables: usersSchemaTables(),
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({
         name: seed, seed: seed + '-group',
@@ -91,7 +91,7 @@ export async function makeUsers(ctx: RContext, seed: string, opts: { identities:
 // H: a data group with one open table, advanced past its genesis.
 export async function makeData(ctx: RContext, seed: string, creator: OwnIdentity): Promise<RTableGroupImpl> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:data`, creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:data`, author: creator,
         tables: [{ name: 'items', columns: { body: { type: 'string' } }, restrictions: [{ on: 'all', rule: { p: 'true' } }] }],
     }))) as RSchemaImpl;
     const group = (await ctx.createObject(await RTableGroupImpl.create({
@@ -116,7 +116,7 @@ export async function makeObserver(ctx: RContext, seed: string, opts: {
     const seeds: { [table: string]: OwnIdentity[] } = { ...(opts.seeds ?? {}), ...(opts.admins !== undefined ? { admins: opts.admins } : {}) };
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:observer`,
-        creators: [{ keyId: opts.creator.keyId, publicKey: opts.creator.publicKey }],
+        author: opts.creator,
         tables: opts.tables ?? [NOTES],
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({
@@ -207,7 +207,7 @@ async function makeAuth(ctx: RContext, seed: string, opts: {
 }): Promise<{ K: RTableGroupImpl; schema: RSchemaImpl; capRow: (who: OwnIdentity) => B64Hash }> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:auth`,
-        creators: [{ keyId: opts.creator.keyId, publicKey: opts.creator.publicKey }],
+        author: opts.creator,
         tables: opts.tables ?? authTables(),
     }))) as RSchemaImpl;
     const capUuid = (who: OwnIdentity) => `${seed}-cap-${who.keyId}`;

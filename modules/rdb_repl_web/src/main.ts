@@ -31,7 +31,7 @@ async function runSmoke(activeClient: DirectReplClient): Promise<void> {
         assertSuccess(await activeClient.execute('\\key create alice', interactions), 'create key');
         assertSuccess(await activeClient.execute('\\author alice', interactions), 'select author');
         const setup = await activeClient.execute(`
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE products (
     sku string PUB READONLY,
     name string
@@ -58,7 +58,7 @@ SELECT sku, name FROM shop_prod.products;
         if (invalid.exitCode !== 2) throw new Error(`expected diagnostic exit code 2, received ${invalid.exitCode}`);
 
         assertSuccess(await activeClient.execute(`
-CREATE SCHEMA web_auth CREATORS ($me) AS (
+CREATE SCHEMA web_auth BY $me AS (
   TABLE caps (
     label string PUB,
     grantee string PUB

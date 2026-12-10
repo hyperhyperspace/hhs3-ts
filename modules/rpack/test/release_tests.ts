@@ -12,7 +12,7 @@ import { verifyRelease } from "../src/verify.js";
 import { stripCatalogVersion } from "../src/write_source.js";
 import { EDITOR_SOURCE, PASSPHRASE, devKeys, expectThrows, type DevKeys } from "./fixtures.js";
 
-const TAGS = 'CREATE SCHEMA hhs:tags CREATORS ($dev) AS (\n  TABLE tags (label string PUB)\n);';
+const TAGS = 'CREATE SCHEMA hhs:tags BY $dev AS (\n  TABLE tags (label string PUB)\n);';
 
 const withTags = (source: string) => source
     .replace('-- :admin', `${TAGS}\n\n-- :admin`)
@@ -317,7 +317,7 @@ export const releaseTests = [
             const project = new MemoryProject();
             const ctx: RpackContext = { project, vault: dev.vault };
             const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
-            const withDoc = EDITOR_SOURCE.replace('CREATE SCHEMA hhs:doc CREATORS ($dev)', "CREATE SCHEMA hhs:doc CREATORS ($dev) VERSION '1.0.0'");
+            const withDoc = EDITOR_SOURCE.replace('CREATE SCHEMA hhs:doc BY $dev', "CREATE SCHEMA hhs:doc BY $dev VERSION '1.0.0'");
             const catalogAt = (source: string, v: string) => source.replace('CREATE CATALOG editor CREATORS ($dev)', `CREATE CATALOG editor CREATORS ($dev) VERSION '${v}'`);
 
             await initProject(project, 'editor', 'dev');

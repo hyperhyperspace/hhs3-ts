@@ -73,7 +73,7 @@ async function testExistsMatchingMissingTable() {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: 'posts:schema',
         version: '1.0.0',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [{ name: 'posts', columns: { title: { type: 'string', pub: true } } }],
     }))) as RSchemaImpl;
     const group = (await ctx.createObject(await RTableGroupImpl.create({
@@ -97,7 +97,7 @@ async function testDeployParamType() {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: 'dep:schema',
         version: '1.0.0',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         params: [{ name: 'max_qty', type: 'integer' }],
         tables: [{ name: 'orders', columns: { qty: { type: 'integer' } } }],
     }))) as RSchemaImpl;

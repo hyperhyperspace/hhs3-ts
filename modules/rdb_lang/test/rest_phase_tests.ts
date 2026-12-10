@@ -33,10 +33,10 @@ async function createEnv() {
     const admin = await newIdentity();
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA test:users_schema CREATORS ($admin) AS (
+        CREATE SCHEMA test:users_schema BY $admin AS (
           TABLE caps (label string PUB) ALLOW all IF true
         );
-        CREATE SCHEMA shop CREATORS ($admin) AS (
+        CREATE SCHEMA shop BY $admin AS (
           TABLE products (
             sku string PUB READONLY,
             name string
@@ -199,7 +199,7 @@ export const restPhaseTests = {
             name: '[REST01b] a release adding a group deploys a new member, and the database dump replays',
             invoke: async () => {
                 const { env, db, admin } = await createEnv();
-                await env.run(`CREATE SCHEMA notes CREATORS ($admin) AS (TABLE notes (text string) ALLOW all IF true);`);
+                await env.run(`CREATE SCHEMA notes BY $admin AS (TABLE notes (text string) ALLOW all IF true);`);
                 await releaseAndDeploy(env, '1.1.0', 'ADD TABLEGROUP notes USING SCHEMA notes BIND shop => shop_prod');
                 const names = await db.getMemberGroupNames();
                 assertEquals([...names.keys()].sort().join(','), 'notes,shop_prod,users', 'the new group is a member');
@@ -373,7 +373,7 @@ export const restPhaseTests = {
                 assertTrue(renderedSchema.includes('ALLOW all IF true'), 'rendered schema uses ALLOW IF syntax');
                 assertTrue(renderedSchema.includes('TABLE products (\n    sku string PUB READONLY,\n    name string\n  )\n    ALLOW all IF true'),
                     'rendered schema uses multiline column layout');
-                const authorKeyId = schema.createOp.creators[0].keyId;
+                const authorKeyId = schema.createOp.author;
                 const renderedMigration = renderSchemaUpdate({
                     action: 'schema-update',
                     version: '0.0.2',
@@ -460,7 +460,7 @@ export const restPhaseTests = {
                 assertTrue(hasLine(`DELETE FROM products WHERE rowId = #${insert.value.rowId}`), 'dumped anonymous delete includes causal AT');
 
                 await env.run(`
-                    CREATE SCHEMA test:members CREATORS ($admin) AS (
+                    CREATE SCHEMA test:members BY $admin AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE notes (body string)
                     );
@@ -486,7 +486,7 @@ export const restPhaseTests = {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA users_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA users_schema BY $dev AS (
                       TABLE identities (
                         keyId string PUB READONLY,
                         publicKey string PUB READONLY,
@@ -573,7 +573,7 @@ export const restPhaseTests = {
 
                 const schemaInit = await RSchemaImpl.create({
                     name: 'test:bare_schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables: [{
                         name: 'identities',
                         columns: {
@@ -732,7 +732,7 @@ export const restPhaseTests = {
                 const { env, lang } = await createEnv();
 
                 await env.run(`
-                    CREATE SCHEMA finance CREATORS ($admin) AS (
+                    CREATE SCHEMA finance BY $admin AS (
                       TABLE ledger (
                         seq bigint PUB READONLY,
                         memo string(8),
@@ -813,7 +813,7 @@ export const restPhaseTests = {
                 const { env, lang } = await createEnv();
 
                 await env.run(`
-                    CREATE SCHEMA docs CREATORS ($admin) AS (
+                    CREATE SCHEMA docs BY $admin AS (
                       TABLE notes (
                         slug string PUB READONLY,
                         body json DEFAULT JSON '{"tags":[],"v":0}'
@@ -908,7 +908,7 @@ export const restPhaseTests = {
             invoke: async () => {
                 const { env, lang } = await createEnv();
                 await env.run(`
-                    CREATE SCHEMA docs CREATORS ($admin) AS (
+                    CREATE SCHEMA docs BY $admin AS (
                       TABLE notes (
                         title string NULL,
                         memo string NULL,
@@ -995,7 +995,7 @@ export const restPhaseTests = {
             invoke: async () => {
                 const { env, lang } = await createEnv();
                 await env.run(`
-                    CREATE SCHEMA docs CREATORS ($admin) AS (
+                    CREATE SCHEMA docs BY $admin AS (
                       TABLE notes (
                         title string PUB,
                         memo string NULL,
@@ -1028,7 +1028,7 @@ export const restPhaseTests = {
 
                 // an allow rule: one error for both forms
                 const inRule = (condition: string) => env.fail(`
-                    CREATE SCHEMA ruled CREATORS ($admin) AS (
+                    CREATE SCHEMA ruled BY $admin AS (
                       TABLE t (a string NULL READONLY) ALLOW insert IF ${condition}
                     );`);
                 const isNullError = await inRule('a IS NULL');
@@ -1037,7 +1037,7 @@ export const restPhaseTests = {
 
                 // an EXISTS filter takes neither
                 const inExists = (filter: string) => env.fail(`
-                    CREATE SCHEMA gated CREATORS ($admin) AS (
+                    CREATE SCHEMA gated BY $admin AS (
                       TABLE caps (label string PUB, memo string NULL PUB) ALLOW all IF true,
                       TABLE t (a string) ALLOW insert IF EXISTS (caps WHERE ${filter})
                     );`);

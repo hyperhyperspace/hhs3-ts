@@ -43,21 +43,42 @@ async function bindCreateDatabase(sql: string, context: ReturnType<typeof create
     return bound.value;
 }
 
+// A catalog with no groups: the shortest statement that takes CREATORS.
+function catalogWith(creators: string): string {
+    return `CREATE CATALOG c CREATORS (${creators}) VERSION '1.0.0' AS () BY $admin;`;
+}
+
+async function bindCreateCatalog(sql: string, context: ReturnType<typeof createTestBindContext>) {
+    const parsed = parseStatement(sql);
+    assertTrue(parsed.ok, `parse should succeed: ${sql}`);
+    if (!parsed.ok) throw new Error(parsed.diagnostics[0].message);
+    const bound = await bind(parsed.value, context);
+    assertTrue(bound.ok, `bind should succeed: ${sql}`);
+    if (!bound.ok) throw new Error(bound.diagnostics[0].message);
+    if (bound.value.kind !== 'create-catalog') throw new Error('expected create-catalog');
+    return bound.value;
+}
+
 export const creatorResolutionTests = {
     title: '[RDB_LANG:CREATORS] Keystore creator resolution',
     tests: [
         {
-            name: '[CREATORS01] CREATORS ($admin) binds with identity variable',
+            name: '[CREATORS01] CREATE SCHEMA BY $admin is signed by that identity, who is the schema\'s author',
             invoke: async () => {
                 const ctx = createMockRContext();
                 const admin = await createIdentity(SIGNING_ED25519, hashSuite);
                 const lang = createTestBindContext(ctx, { admin, me: admin });
-                const bound = await bindCreateSchema(`CREATE SCHEMA s CREATORS ($admin) AS (${schemaBody});`, lang);
-                const plan = await compileCreate(bound);
-                assertEquals(plan.kind, 'create-schema', 'create plan kind');
-                if (plan.kind !== 'create-schema') return;
-                assertEquals(plan.payload.creators[0].keyId, admin.keyId, 'creator keyId');
-                assertEquals(plan.payload.creators[0].publicKey, serializePublicKeyToBase64(admin.publicKey), 'creator publicKey');
+                for (const sql of [`CREATE SCHEMA s BY $admin AS (${schemaBody});`, `CREATE SCHEMA s AS (${schemaBody}) BY $admin;`]) {
+                    const plan = await compileCreate(await bindCreateSchema(sql, lang));
+                    assertEquals(plan.kind, 'create-schema', 'create plan kind');
+                    if (plan.kind !== 'create-schema') return;
+                    assertEquals(plan.payload.author, admin.keyId, 'the signer is the author');
+                    assertEquals(plan.payload.authorKey, serializePublicKeyToBase64(admin.publicKey), 'the create carries the author\'s key');
+                    assertTrue(plan.payload.signature.length > 0, 'the create is signed');
+                }
+
+                const parsed = parseStatement(`CREATE SCHEMA s CREATORS ($admin) AS (${schemaBody});`);
+                assertTrue(!parsed.ok && parsed.diagnostics[0].message.includes('takes no CREATORS'), 'CREATORS on CREATE SCHEMA is a parse error');
             },
         },
         {
@@ -66,12 +87,8 @@ export const creatorResolutionTests = {
                 const ctx = createMockRContext();
                 const admin = await createIdentity(SIGNING_ED25519, hashSuite);
                 const lang = createTestBindContext(ctx, { admin, me: admin });
-                const prefix = admin.keyId.slice(0, 8);
-                const bound = await bindCreateSchema(`CREATE SCHEMA s CREATORS (#${prefix}) AS (${schemaBody});`, lang);
-                const plan = await compileCreate(bound);
-                assertEquals(plan.kind, 'create-schema', 'create plan kind');
-                if (plan.kind !== 'create-schema') return;
-                assertEquals(plan.payload.creators[0].keyId, admin.keyId, 'creator keyId');
+                const bound = await bindCreateCatalog(catalogWith(`#${admin.keyId.slice(0, 8)}`), lang);
+                assertEquals(bound.creators[0].keyId, admin.keyId, 'creator keyId');
             },
         },
         {
@@ -80,11 +97,8 @@ export const creatorResolutionTests = {
                 const ctx = createMockRContext();
                 const admin = await createIdentity(SIGNING_ED25519, hashSuite);
                 const lang = createTestBindContext(ctx, { admin, me: admin });
-                const bound = await bindCreateSchema(`CREATE SCHEMA s CREATORS ('${admin.keyId}') AS (${schemaBody});`, lang);
-                const plan = await compileCreate(bound);
-                assertEquals(plan.kind, 'create-schema', 'create plan kind');
-                if (plan.kind !== 'create-schema') return;
-                assertEquals(plan.payload.creators[0].keyId, admin.keyId, 'creator keyId');
+                const bound = await bindCreateCatalog(catalogWith(`'${admin.keyId}'`), lang);
+                assertEquals(bound.creators[0].keyId, admin.keyId, 'creator keyId');
             },
         },
         {
@@ -93,7 +107,7 @@ export const creatorResolutionTests = {
                 const ctx = createMockRContext();
                 const admin = await createIdentity(SIGNING_ED25519, hashSuite);
                 const lang = createTestBindContext(ctx, { admin, me: admin });
-                const parsed = parseStatement(`CREATE SCHEMA s CREATORS (#deadbeef) AS (${schemaBody});`);
+                const parsed = parseStatement(catalogWith('#deadbeef'));
                 assertTrue(parsed.ok, 'parse should succeed');
                 if (!parsed.ok) return;
                 const bound = await bind(parsed.value, lang);
@@ -111,10 +125,7 @@ export const creatorResolutionTests = {
                 const lang = createTestBindContext(ctx, { admin, me: admin });
                 delete (lang as { resolvePublicKey?: unknown }).resolvePublicKey;
 
-                for (const sql of [
-                    `CREATE SCHEMA s CREATORS (#${admin.keyId.slice(0, 8)}) AS (${schemaBody});`,
-                    `CREATE SCHEMA s CREATORS ('${admin.keyId}') AS (${schemaBody});`,
-                ]) {
+                for (const sql of [catalogWith(`#${admin.keyId.slice(0, 8)}`), catalogWith(`'${admin.keyId}'`)]) {
                     const parsed = parseStatement(sql);
                     assertTrue(parsed.ok, `parse should succeed: ${sql}`);
                     if (!parsed.ok) continue;
@@ -134,7 +145,7 @@ export const creatorResolutionTests = {
             invoke: async () => {
                 const admin = await createIdentity(SIGNING_ED25519, hashSuite);
                 const env = await createLangEnv({ vars: { admin, me: admin } });
-                await env.run(`CREATE SCHEMA s CREATORS ($admin) AS (${schemaBody});
+                await env.run(`CREATE SCHEMA s BY $admin AS (${schemaBody});
                     CREATE CATALOG c VERSION '1.0.0' AS (TABLEGROUP g USING SCHEMA s);`);
                 const bound = await bindCreateDatabase('CREATE DATABASE app USING CATALOG c CREATORS ($admin);', env.lang);
                 const plan = await compileCreate(bound);
@@ -151,7 +162,7 @@ export const creatorResolutionTests = {
                 const dev = await createIdentity(SIGNING_ED25519, hashSuite);
                 const other = await createIdentity(SIGNING_ED25519, hashSuite);
                 const env = await createLangEnv({ vars: { dev, other, me: dev } });
-                await env.run(`CREATE SCHEMA s CREATORS ($dev) AS (${schemaBody});
+                await env.run(`CREATE SCHEMA s BY $dev AS (${schemaBody});
                     CREATE CATALOG c VERSION '1.0.0' AS (TABLEGROUP g USING SCHEMA s);`);
                 assertEquals(JSON.stringify((await env.catalog('c')).getCreators().map((c) => c.keyId)), JSON.stringify([dev.keyId]),
                     'the author is the default creator');
@@ -168,24 +179,24 @@ export const creatorResolutionTests = {
             invoke: async () => {
                 const ctx = createMockRContext();
                 const admin = await createIdentity(SIGNING_ED25519, hashSuite);
-                const lang = createTestBindContext(ctx, {});
+                const other = await createIdentity(SIGNING_ED25519, hashSuite);
+                const lang = createTestBindContext(ctx, { admin, me: admin });
                 delete (lang as { resolvePublicKey?: unknown }).resolvePublicKey;
-                const b64 = serializePublicKeyToBase64(admin.publicKey);
+                const b64 = serializePublicKeyToBase64(other.publicKey);
 
-                const bound = await bindCreateSchema(`CREATE SCHEMA s CREATORS (publicKey('${b64}')) AS (${schemaBody});`, lang);
-                const plan = await compileCreate(bound);
-                if (plan.kind !== 'create-schema') throw new Error('expected create-schema');
-                assertEquals(plan.payload.creators[0].keyId, admin.keyId, 'keyId derived from the public key');
-                assertEquals(plan.payload.creators[0].publicKey, b64, 'public key kept verbatim');
+                const bound = await bindCreateCatalog(catalogWith(`$admin, publicKey('${b64}')`), lang);
+                const fromKey = bound.creators.find((c) => c.keyId === other.keyId);
+                assertTrue(fromKey !== undefined, 'keyId derived from the public key');
+                assertEquals(serializePublicKeyToBase64(fromKey!.publicKey), b64, 'public key kept verbatim');
 
-                const parsed = parseStatement(`CREATE SCHEMA s CREATORS (publicKey('not a key')) AS (${schemaBody});`);
+                const parsed = parseStatement(catalogWith("$admin, publicKey('not a key')"));
                 if (!parsed.ok) throw new Error('parse should succeed');
                 const bad = await bind(parsed.value, lang);
                 assertTrue(!bad.ok && bad.diagnostics[0].message.includes('not a valid public key'), 'an invalid key is a bind error');
             },
         },
         {
-            name: '[CREATORS09] CREATE SCHEMA without CREATORS defaults to the selected author, and fails without one',
+            name: '[CREATORS09] CREATE SCHEMA without BY is signed by the selected author, and fails without one',
             invoke: async () => {
                 const ctx = createMockRContext();
                 const dev = await createIdentity(SIGNING_ED25519, hashSuite);
@@ -193,15 +204,14 @@ export const creatorResolutionTests = {
                 const bound = await bindCreateSchema(`CREATE SCHEMA s AS (${schemaBody});`, lang);
                 const plan = await compileCreate(bound);
                 if (plan.kind !== 'create-schema') throw new Error('expected create-schema');
-                assertEquals(plan.payload.creators.length, 1, 'one default creator');
-                assertEquals(plan.payload.creators[0].keyId, dev.keyId, 'creator defaults to the current author');
+                assertEquals(plan.payload.author, dev.keyId, 'the author defaults to the current author');
 
                 const noAuthorLang = createTestBindContext(ctx, {});
                 const parsed = parseStatement(`CREATE SCHEMA s AS (${schemaBody});`);
                 if (!parsed.ok) throw new Error('parse should succeed');
                 const failed = await bind(parsed.value, noAuthorLang);
-                assertTrue(!failed.ok && failed.diagnostics[0].message.includes('CREATE SCHEMA requires CREATORS (...) or a selected author'),
-                    'CREATE SCHEMA without CREATORS or a selected author fails bind');
+                assertTrue(!failed.ok && failed.diagnostics[0].message.includes('CREATE SCHEMA requires an author identity'),
+                    'CREATE SCHEMA without a selected author fails bind');
             },
         },
     ],

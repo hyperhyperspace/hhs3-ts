@@ -107,7 +107,7 @@ async function createGroup(name = 'books') {
     ctx.getRegistry().register(RTableGroupImpl.typeId, rTableGroupFactory);
     const admin: OwnIdentity = await createIdentity(SIGNING_ED25519, hashSuite);
     const schemaInit = await RSchemaImpl.create({
-        name, creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }], tables: tables(),
+        name, author: admin, tables: tables(),
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
     const pinned = await (await schema.getScopedDag()).getFrontier();

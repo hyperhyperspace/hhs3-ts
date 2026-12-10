@@ -1,7 +1,10 @@
 // Producing a release: signing a draft in the released replica, then checking
 // the result before anything is written.
 //
-//   1. create the new schemas and append each update, at the parents' pins
+//   1. create the new schemas and append each update, at the parents' pins.
+//      An imported schema is already in the replica, with its author's
+//      entries: the draft installed it. What the release writes on it is the
+//      fork's entry, or the entry that merges the fork back.
 //   2. create the catalog (first release) or publish the release on the
 //      parents, which declares the new schemas
 //   3. export the release file, and verify its bytes in a fresh replica
@@ -18,7 +21,7 @@ import {
 
 import { exportRelease } from "./export.js";
 import { releaseFileName, serializeReleaseFile, type ReleaseFile } from "./format.js";
-import { isPatchVersion, modelDifferences, patchVersion, type GroupModel } from "./model.js";
+import { modelDifferences, type GroupModel } from "./model.js";
 import type { ReleaseDraft } from "./draft.js";
 import { SOURCE_FILE } from "./project.js";
 import type { Released } from "./released.js";
@@ -59,15 +62,21 @@ export async function produceRelease(
     const schemaIds = new Map<string, B64Hash>();
     const schemaObjects = new Map<string, RSchemaImpl>();
     const pins = new Map<string, B64Hash[]>();
-    const stepToEntry = new Map<B64Hash, B64Hash>();
     for (const [name, schema] of base?.schemas ?? []) {
         schemaIds.set(name, schema.id);
         schemaObjects.set(name, schema.object);
         pins.set(name, schema.at);
     }
+    for (const [name, schema] of draft.desired.schemas) {
+        if (schema.origin?.kind !== 'imported') continue;
+        const id = schema.origin.packs[0]!.manifest.schema;
+        const object = await ctx.getObject(id);
+        if (object === undefined) throw new ProduceError(`schema ${name} is imported and is not in the released replica: the draft was made elsewhere`);
+        schemaIds.set(name, id);
+        schemaObjects.set(name, object as unknown as RSchemaImpl);
+    }
     for (const [name, pin] of draft.pins) {
         if (pin.kind === 'entries') pins.set(name, pin.entries);
-        else if (pin.kind === 'update' && pin.from !== undefined) pins.set(name, pin.from);
     }
 
     for (const step of draft.schemas) {
@@ -78,7 +87,7 @@ export async function produceRelease(
             const payload = await RSchemaImpl.create({
                 name: step.schema.name,
                 version: step.version,
-                creators: publicCreators(step.schema.creators),
+                author: key,
                 ...(params !== undefined ? { params } : {}),
                 tables: [...step.schema.tables.values()],
                 ...(step.schema.hashAlgorithm !== undefined ? { hashAlgorithm: step.schema.hashAlgorithm } : {}),
@@ -87,40 +96,19 @@ export async function produceRelease(
             schemaIds.set(step.schema.name, object.getId());
             schemaObjects.set(step.schema.name, object);
             pins.set(step.schema.name, [object.getId()]);
-            if (step.stepHash !== undefined) stepToEntry.set(step.stepHash, object.getId());
         } else {
             const schemaObj = schemaObjects.get(step.schema)!;
-            const atHashes: B64Hash[] = [];
-            if (step.at !== undefined) atHashes.push(...step.at);
-            if (step.parentStepHashes !== undefined) {
-                for (const p of step.parentStepHashes) {
-                    const mapped = stepToEntry.get(p);
-                    if (mapped === undefined) {
-                        throw new ProduceError(`schema ${step.schema}: parent step ${p} was not published before ${step.version}`);
-                    }
-                    atHashes.push(mapped);
-                }
-            }
-            if (atHashes.length === 0) {
-                if (step.stepHash !== undefined || step.at !== undefined || step.parentStepHashes !== undefined) {
-                    throw new ProduceError(`schema ${step.schema}: upstream step ${step.version} resolves no parents`);
-                }
-                atHashes.push(...(pins.get(step.schema) ?? base!.schemas.get(step.schema)!.at));
-            }
-            const covered = [...await (await schemaObj.getScopedDag()).findMinimalCover(versionOf(...atHashes))].sort();
-            const note = isPatchVersion(step.version) ? options.note : step.note;
-
+            const { imported } = step;
             const hash = await schemaObj.updateSchema(step.rules.map((r) => r.rule), key, {
                 version: step.version,
                 ...(step.params !== undefined && step.params.length > 0 ? { params: step.params } : {}),
-                ...(note !== undefined ? { note } : {}),
-                at: versionOf(...covered),
+                at: versionOf(...(imported?.at ?? pins.get(step.schema)!)),
+                // on an import: the fork's name, its base, and the release's note
+                ...(imported?.fork !== undefined ? { name: imported.fork } : {}),
+                ...(imported?.base !== undefined ? { base: versionOf(...imported.base) } : {}),
+                ...(imported !== undefined && options.note !== undefined ? { note: options.note } : {}),
             });
-            if (step.stepHash !== undefined) stepToEntry.set(step.stepHash, hash);
-            const cover = await (await schemaObj.getScopedDag()).findMinimalCover(
-                versionOf(...(pins.get(step.schema) ?? []), hash),
-            );
-            pins.set(step.schema, [...cover].sort());
+            pins.set(step.schema, [hash]);
         }
     }
 
@@ -204,20 +192,9 @@ export async function produceRelease(
     const after = await released.base([release]);
     const left = modelDifferences(after.model, draft.desired);
     if (left.length > 0) throw new ProduceError(`the release doesn't describe ${SOURCE_FILE} (a bug in rpack): ${left.join('; ')}`);
-    const patch = patchVersion(draft.version);
     for (const [name, model] of draft.desired.schemas) {
+        if (model.origin?.kind === 'imported') continue;
         const versions = after.schemas.get(name)?.view.getVersions() ?? [];
-        if (model.origin?.kind === 'imported') {
-            const allowed = new Set<string>([...model.origin.versions, patch]);
-            for (const version of draft.base?.schemas.get(name)?.view.getVersions() ?? []) {
-                if (isPatchVersion(version)) allowed.add(version);
-            }
-            const stray = versions.filter((v) => !allowed.has(v));
-            if (stray.length > 0) {
-                throw new ProduceError(`schema ${name} is at ${versions.join(', ')}, which is not its import or its local patch (a bug in rpack)`);
-            }
-            continue;
-        }
         const step = [...draft.schemas].reverse().find((s) => (s.kind === 'create' ? s.schema.name : s.schema) === name);
         if (step !== undefined && (versions.length !== 1 || versions[0] !== step.version)) {
             throw new ProduceError(`schema ${name} is at ${versions.join(', ') || 'no version'} in the release, not ${step.version} (a bug in rpack)`);

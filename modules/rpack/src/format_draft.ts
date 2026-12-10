@@ -8,7 +8,8 @@ import {
 } from "@hhs3/rdb_lang";
 
 import type { ReleaseDraft } from "./draft.js";
-import { isPatchVersion } from "./model.js";
+import { formatForkReport } from "./fork.js";
+import { releaseTag } from "./format.js";
 import { SOURCE_FILE, UPGRADE_MANUAL_FILE, type RpackKind } from "./project.js";
 import { describeRelease, type ReleaseInfo } from "./released.js";
 import { formatWhere } from "./source.js";
@@ -27,22 +28,25 @@ function quote(version: string): string {
 
 // The C-SQL the release would sign: schema creates and updates, then the
 // catalog statement. No title, warnings, or refusals. A blank line separates
-// statements.
+// statements. Before them, each imported schema with the entries it is taken
+// at: the release signs nothing for those, and pins them.
 export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): string[] {
     if (plan.refusals.length > 0) return [];
     const lines: string[] = [];
+    for (const schema of plan.desired.schemas.values()) {
+        if (schema.origin?.kind !== 'imported') continue;
+        const { versions, packs } = schema.origin;
+        lines.push(`IMPORT SCHEMA ${renderIdent(schema.name)} VERSION ${versions.map(quote).join(', ')};   -- ${packs.map((p) => `#${releaseTag(p.manifest.release)}`).join(', ')}`);
+    }
     for (const step of plan.schemas) {
         if (lines.length > 0) lines.push('');
-        if (isPatchVersion(step.version)) {
-            lines.push(`-- Local patch for catalog ${plan.version} (major 1000+ is reserved for local patches on imported schemas)`);
-        }
         if (step.kind === 'create') {
             const params = step.schema.params !== undefined && step.schema.params.size > 0
                 ? [...step.schema.params.values()]
                 : undefined;
             const rendered = renderSourceSchema({
                 name: step.schema.name,
-                creators: step.schema.creators,
+                ...(step.schema.author !== undefined ? { author: step.schema.author } : {}),
                 ...(params !== undefined ? { params } : {}),
                 ...(step.schema.hashAlgorithm !== undefined ? { hashAlgorithm: step.schema.hashAlgorithm } : {}),
                 tables: [...step.schema.tables.values()],
@@ -53,18 +57,24 @@ export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): st
                 : rendered.includes(' HASH ALGORITHM ')
                     ? rendered.replace(' HASH ALGORITHM ', `${versionClause} HASH ALGORITHM `)
                     : rendered.replace(/ AS \(\n/, `${versionClause} AS (\n`);
-            const created = withVer.split('\n');
-            const imported = step.stepHash !== undefined ? ` -- imported from ${step.schema.name} ${step.version}` : '';
-            if (created.length > 0 && imported.length > 0) created[0] = `${created[0]}${imported}`;
-            lines.push(...created);
+            lines.push(...withVer.split('\n'));
             continue;
         }
         const paramsClause = step.params !== undefined && step.params.length > 0
             ? ` ${renderSchemaParamDecls(step.params)}`
             : '';
-        const imported = step.stepHash !== undefined && !isPatchVersion(step.version) ? ` -- imported from ${step.schema} ${step.version}` : '';
+        // An entry on an imported schema is written on the imported versions:
+        // the fork's entry, or with no rules, the one that puts the schema back
+        // on them alone. BASE names them when the entry sits on more than them.
+        const { imported } = step;
+        const fork = imported?.fork !== undefined ? ` FORK TO ${renderIdent(imported.fork)}` : '';
+        const base = imported?.base !== undefined ? ` BASE {${imported.base.map((hash) => `#${hash.slice(0, 8)}`).join(', ')}}` : '';
+        const head = `ALTER SCHEMA ${renderIdent(step.schema)}${fork} VERSION ${quote(step.version)}${base}${paramsClause}`;
+        const on = imported === undefined ? ''
+            : step.rules.length === 0 ? `   -- base: ${imported.on}, and no rules: back on it alone`
+                : `   -- ${imported.base !== undefined ? 'base' : 'on'}: ${imported.on}`;
         if (step.rules.length === 0) {
-            lines.push(`ALTER SCHEMA ${renderIdent(step.schema)} VERSION ${quote(step.version)}${paramsClause};${imported}`);
+            lines.push(`${head};${on}`);
             continue;
         }
         const rules = step.rules.map((r, i) => {
@@ -72,7 +82,7 @@ export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): st
             const comment = r.where !== undefined ? `    -- ${r.where.file}:${r.where.line}` : '';
             return `  ${renderMigrationRule(r.rule)}${separator}${comment}`;
         });
-        lines.push(`ALTER SCHEMA ${renderIdent(step.schema)} VERSION ${quote(step.version)}${paramsClause} AS (${imported}`, ...rules.join('\n').split('\n'), ');');
+        lines.push(`${head} AS (${on}`, ...rules.join('\n').split('\n'), ');');
     }
 
     if (lines.length > 0) lines.push('');
@@ -124,16 +134,24 @@ export function formatDraft(plan: ReleaseDraft, labels?: SourceKeyLabels): strin
             lines.push(`  ${formatWhere(refusal.where)}${refusal.message}`);
             if (refusal.hint !== undefined) lines.push(`    ${refusal.hint}`);
         }
+        lines.push(...formatForks(plan));
         return lines;
     }
 
     lines.push('', ...formatDraftSql(plan, labels));
+    lines.push(...formatForks(plan));
 
     if (plan.warnings.length > 0) {
         lines.push('', 'warnings');
         for (const warning of plan.warnings) lines.push(`  ${warning}`);
     }
     return lines;
+}
+
+// Where each fork of an imported schema stands, after a blank line. Nothing
+// when the catalog has no fork.
+export function formatForks(plan: ReleaseDraft): string[] {
+    return plan.forks.flatMap((report) => ['', ...formatForkReport(report)]);
 }
 
 function countPhrase(n: number, verb: string, one: string, many: string): string | undefined {
@@ -169,18 +187,23 @@ export function statusSummary(plan: ReleaseDraft): string {
     let restrictions = 0;
     let concurrentDeletes = 0;
     let droppedTables = 0;
+    let restored = 0;
+    let merged = 0;
     for (const step of plan.schemas) {
         if (step.kind === 'create') {
             addedSchemas += 1;
             addedTables += step.schema.tables.size;
             continue;
         }
+        if (step.imported !== undefined && step.rules.length === 0) merged += 1;
         for (const { rule } of step.rules) {
             switch (rule.rule) {
                 case 'add-table': addedTables += 1; break;
                 case 'drop-table': droppedTables += 1; break;
                 case 'add-column': addedColumns += 1; break;
                 case 'drop-column': droppedColumns += 1; break;
+                case 'restore-table': restored += 1; break;
+                case 'restore-column': restored += 1; break;
                 case 'set-fks': foreignKeys += 1; break;
                 case 'set-restrictions': restrictions += 1; break;
                 case 'set-concurrent-deletes': concurrentDeletes += 1; break;
@@ -196,6 +219,8 @@ export function statusSummary(plan: ReleaseDraft): string {
         countPhrase(concurrentDeletes, 'changed', 'concurrent delete', 'concurrent deletes'),
         countPhrase(droppedTables, 'dropped', 'table', 'tables'),
         countPhrase(droppedColumns, 'dropped', 'column', 'columns'),
+        countPhrase(restored, 'restored', 'table or column', 'tables or columns'),
+        countPhrase(merged, 'put', 'schema back on its imported versions', 'schemas back on their imported versions'),
         countPhrase(plan.add.length, 'added', 'group', 'groups'),
         countPhrase(plan.addFiles.length, 'added', 'FILES', 'FILES'),
         countPhrase(plan.changes.length, 'set', 'group', 'groups'),
@@ -279,10 +304,12 @@ export function formatStatus(plan: ReleaseDraft, released?: string): string[] {
             lines.push(`  ${formatWhere(refusal.where)}${refusal.message}`);
             if (refusal.hint !== undefined) lines.push(`    ${refusal.hint}`);
         }
+        lines.push(...formatForks(plan));
         return lines;
     }
 
     lines.push(statusSummary(plan));
     if (plan.warnings.length > 0) lines.push(`${plan.warnings.length} ${plan.warnings.length === 1 ? 'warning' : 'warnings'}`);
+    lines.push(...formatForks(plan));
     return lines;
 }

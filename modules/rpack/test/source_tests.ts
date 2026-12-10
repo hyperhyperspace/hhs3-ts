@@ -30,7 +30,7 @@ export const sourceTests = [
             assertEquals(model.groups.get('doc')!.schema, 'hhs:doc', "a group's schema by name");
             assertEquals([...model.params.keys()].join(','), 'admin', 'params');
             assertEquals(model.creators.map((c) => c.keyId).join(','), dev.keyId, 'the catalog creators are the real keys');
-            assertEquals(model.schemas.get('hhs:user')!.creators[0]!.publicKey, dev.publicKey, 'schema creators carry the real public key');
+            assertEquals(model.schemas.get('hhs:user')!.author, dev.keyId, "a schema's author is the real key");
             const text = modelText(model);
             assertTrue(read.standIns.length > 0 && read.standIns.every((s) => !text.includes(s)), 'no stand-in key is left in the model');
             assertEquals(read.locate('table hhs:doc pages')?.line, 20, 'units are located in target-catalog.sql');
@@ -40,7 +40,7 @@ export const sourceTests = [
             const withRows = modelText((await readSource(rows, keys, 'dev')).model);
             assertTrue(withRows.includes(alice.keyId), "a $label in a row is the label's real key");
 
-            const schemaVersion = EDITOR_SOURCE.replace('CREATE SCHEMA hhs:doc CREATORS ($dev)', "CREATE SCHEMA hhs:doc CREATORS ($dev) VERSION '9.9.9'");
+            const schemaVersion = EDITOR_SOURCE.replace('CREATE SCHEMA hhs:doc BY $dev', "CREATE SCHEMA hhs:doc BY $dev VERSION '9.9.9'");
             const catalogAgreed = schemaVersion
                 .replace('CREATE CATALOG editor CREATORS ($dev)', "CREATE CATALOG editor CREATORS ($dev) VERSION '1.0.0'")
                 .replace(/;\s*$/, " NOTE 'initial release';\n");
@@ -76,7 +76,7 @@ export const sourceTests = [
             assertTrue(alter.includes('schema hhs:doc is defined inline in target-catalog.sql'), `ALTER on an inline schema is named: ${alter}`);
             const database = await issuesOf(() => readSource(`${EDITOR_SOURCE}\nCREATE DATABASE app USING CATALOG editor BY $dev;`, keys, 'dev'));
             assertTrue(database.includes('CREATE DATABASE app does not belong in target-catalog.sql'), `CREATE DATABASE is named: ${database}`);
-            const unknown = await issuesOf(() => readSource(EDITOR_SOURCE.replace('CREATE SCHEMA hhs:doc CREATORS ($dev)', 'CREATE SCHEMA hhs:doc CREATORS ($bob)'), keys, 'dev'));
+            const unknown = await issuesOf(() => readSource(EDITOR_SOURCE.replace('CREATE SCHEMA hhs:doc BY $dev', 'CREATE SCHEMA hhs:doc BY $bob'), keys, 'dev'));
             assertTrue(unknown.includes('$bob is not a key in your keystore'), `an unknown label is refused: ${unknown}`);
             await expectThrows(() => readSource(EDITOR_SOURCE, keys, 'carol'), "rpack.json's key 'carol' is not in your keystore", 'an unknown release key');
             const notCreator = await issuesOf(() => readSource(EDITOR_SOURCE, keys, 'alice'));
@@ -84,7 +84,7 @@ export const sourceTests = [
 
             const { view, close } = await schemaView(vault, DOC_SCHEMA, 'hhs:doc');
             try {
-                const views = (name: string) => (name === 'hhs:doc' ? view : undefined);
+                const views = (name: string) => (name === 'hhs:doc' ? { view } : undefined);
                 const next = readNext('-- reset the title\nALTER SCHEMA hhs:doc AS (\n  DROP COLUMN pages.title,\n  ADD COLUMN pages.title integer DEFAULT 0\n);\n', views);
                 const rules = next.rules.get('hhs:doc')!;
                 assertEquals(rules.map((r) => r.rule.rule).join(','), 'drop-column,add-column', 'upgrade-manual rules, in order');

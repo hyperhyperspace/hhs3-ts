@@ -1,6 +1,12 @@
 // The .rpack registry: publishing schema and catalog releases, importing
 // schema releases into a catalog repository's imports/ folder, and resolving
 // catalog releases for rhost.
+//
+// A name keeps what it was first published as. A catalog name keeps its
+// catalog. A schema name keeps its schema and the key that signs its
+// releases, which the name's index.json records: a release of another schema,
+// or one signed by another key, is refused. `--force` takes it, which is how a
+// schema moves to a new key.
 
 import type { B64Hash } from "@hhs3/crypto";
 import { compareSemver, isValidSchemaName } from "@hhs3/rdb";
@@ -53,6 +59,39 @@ async function readDirectoryReleases(project: RpackProject, dir: string): Promis
     return out;
 }
 
+export const REGISTRY_INDEX_FILE = 'index.json';
+
+// A schema name's index.json: the schema it is, and who signs its releases.
+export type RegistryIndex = { kind: 'schema'; schema: B64Hash; signer: string };
+
+async function readIndex(registry: RpackProject, dir: string): Promise<RegistryIndex | undefined> {
+    const path = `${dir}/${REGISTRY_INDEX_FILE}`;
+    const text = await registry.read(path);
+    if (text === undefined) return undefined;
+    let value: unknown;
+    try {
+        value = JSON.parse(text);
+    } catch (err) {
+        throw new Error(`${path} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const index = value as Partial<RegistryIndex> | null;
+    if (index === null || typeof index !== 'object' || index.kind !== 'schema' || typeof index.schema !== 'string' || typeof index.signer !== 'string') {
+        throw new Error(`${path} must hold kind "schema", the schema's id and its signer`);
+    }
+    return { kind: 'schema', schema: index.schema, signer: index.signer };
+}
+
+function formatIndex(index: RegistryIndex): string {
+    return `{\n  "kind": "schema",\n  "schema": ${JSON.stringify(index.schema)},\n  "signer": ${JSON.stringify(index.signer)}\n}\n`;
+}
+
+// Who signed a schema release, with its file verified.
+async function signerOf(path: string, file: SchemaReleaseFile): Promise<string> {
+    const report = await verifyRelease(file);
+    if (!report.ok) throw new Error(`${path} failed verification: ${report.problems.join('; ')}`);
+    return report.summary!.signer!;
+}
+
 function matchSelector(entries: StoredEntry[], pkgName: string, selector: string): StoredEntry {
     let text = selector.endsWith('.rpack') ? selector.slice(0, -'.rpack'.length) : selector;
     const slash = text.lastIndexOf('/');
@@ -96,16 +135,19 @@ export type RegistryOptions = {
     force?: boolean;
 };
 
-function catalogIdOf(file: AnyReleaseFile): B64Hash | undefined {
-    return isSchemaReleaseFile(file) ? undefined : file.manifest.catalog;
+// The object a release is of: the catalog, or the schema.
+function objectIdOf(file: AnyReleaseFile): B64Hash {
+    return isSchemaReleaseFile(file) ? file.manifest.schema : file.manifest.catalog;
 }
 
 // Publishes one or all released versions of `project` into `registry`. Files
-// already there stand in the way when they are of another catalog under the
-// name (a re-released first release starts one), or hold a version being
-// published at another hash. That is refused, naming them, unless `force`:
-// then the new files are written and those are removed, in that order, so the
-// registry never lacks a version it had.
+// already there stand in the way when they are of another catalog or schema
+// under the name (a re-released first release starts one), or hold a version
+// being published at another hash. A schema release also stands refused when
+// it is signed by another key than the name's. All of that is refused, naming
+// what is in the way, unless `force`: then the new files are written and the
+// ones in the way are removed, in that order, so the registry never lacks a
+// version it had, and the name takes the new signer.
 export async function publishToRegistry(
     project: RpackProject,
     registry: RpackProject,
@@ -152,14 +194,14 @@ export async function publishToRegistry(
         }
     }
 
-    const catalogId = catalogIdOf(toPublish[0].file);
-    const strangers = existing.filter((ex) => catalogIdOf(ex.file) !== catalogId);
+    const objectId = objectIdOf(toPublish[0].file);
+    const strangers = existing.filter((ex) => objectIdOf(ex.file) !== objectId);
     const clashes = existing.filter((ex) => !strangers.includes(ex)
         && toPublish.some((e) => e.file.manifest.version === ex.file.manifest.version && e.file.manifest.release !== ex.file.manifest.release));
     const paths = (entries: StoredEntry[]) => entries.map((e) => e.path).join(', ');
     if (options.force !== true) {
         if (strangers.length > 0) {
-            throw new Error(`'${config.name}' in the registry is another catalog (#${catalogIdOf(strangers[0].file)!.slice(0, 8)}, not #${catalogId!.slice(0, 8)}), `
+            throw new Error(`'${config.name}' in the registry is another ${expectedKind} (#${objectIdOf(strangers[0].file).slice(0, 8)}, not #${objectId.slice(0, 8)}), `
                 + `in ${paths(strangers)}: rpack publish --force replaces ${strangers.length === 1 ? 'it' : 'them'}`);
         }
         if (clashes.length > 0) {
@@ -167,6 +209,26 @@ export async function publishToRegistry(
             throw new Error(`'${config.name}' ${clashes.map((e) => e.file.manifest.version).join(' and ')} ${one ? 'is' : 'are'} already in the registry `
                 + `with a different hash (${paths(clashes)}): rpack publish --force replaces ${one ? 'it' : 'them'}`);
         }
+    }
+
+    // A schema name keeps the key that signs its releases. The releases the
+    // registry does not hold yet are checked against it.
+    let index: RegistryIndex | undefined;
+    if (expectedKind === 'schema') {
+        const held = new Set(existing.map((ex) => ex.file.manifest.release));
+        const fresh = toPublish.filter((e) => !held.has(e.file.manifest.release));
+        const signers = new Map<StoredEntry, string>();
+        for (const entry of fresh) signers.set(entry, await signerOf(entry.path, entry.file as SchemaReleaseFile));
+        const current = strangers.length > 0 ? undefined : await readIndex(registry, regDir);
+        const others = fresh.filter((e) => current !== undefined && signers.get(e) !== current.signer);
+        if (others.length > 0 && options.force !== true) {
+            throw new Error(`'${config.name}' in the registry is signed by #${current!.signer.slice(0, 8)}, and ${others.map((e) => e.file.manifest.version).join(' and ')} `
+                + `${others.length === 1 ? 'is' : 'are'} signed by #${signers.get(others[0]!)!.slice(0, 8)}: rpack publish --force takes the new signer`);
+        }
+        // The name's signer is the one of the highest version it was last given.
+        const latest = [...fresh].sort((a, b) => compareSemver(a.file.manifest.version, b.file.manifest.version)).pop();
+        const signer = latest !== undefined ? signers.get(latest)! : current?.signer;
+        if (signer !== undefined) index = { kind: 'schema', schema: objectId, signer };
     }
 
     const lines: string[] = [];
@@ -178,6 +240,13 @@ export async function publishToRegistry(
         await registry.write(dest, serializeReleaseFile(entry.file));
         written.add(dest);
         lines.push(`published ${entry.releaseName} to ${dest}`);
+    }
+    if (index !== undefined) {
+        const before = await registry.read(`${regDir}/${REGISTRY_INDEX_FILE}`);
+        if (before !== formatIndex(index)) {
+            await registry.write(`${regDir}/${REGISTRY_INDEX_FILE}`, formatIndex(index));
+            if (before !== undefined) lines.push(`'${config.name}' in the registry is now signed by #${index.signer.slice(0, 8)}`);
+        }
     }
     const removed = [...strangers, ...clashes].filter((old) => !written.has(old.path));
     for (const old of removed) {
@@ -197,11 +266,16 @@ export async function publishToRegistry(
     return lines;
 }
 
-// Imports a schema release from `registry` into `project`'s `imports/`, locks
-// its step hash in `rpack.json`, and inserts or updates `IMPORT SCHEMA` in
-// `work/<folderName>/target-catalog.sql`. A version locked at another hash (a
-// re-released schema) is refused unless `force`: then the lock and the copy
-// of that one version are replaced.
+// Imports a schema release from `registry` into `project`'s `imports/`: the
+// file is verified, which checks every signature in it, and copied, and
+// `rpack.json` locks the schema's id, its signer and the released entry. Then
+// `IMPORT SCHEMA` is inserted or updated in
+// `work/<folderName>/target-catalog.sql`.
+//
+// Refused unless `force`: a name already locked to another schema or another
+// signer, and a version locked at another entry (a re-released schema). With
+// `force` the lock takes the new one. Another schema replaces every version
+// of the old one, whose copies are removed.
 export async function importSchemaFromRegistry(
     project: RpackProject,
     registry: RpackProject,
@@ -246,28 +320,42 @@ export async function importSchemaFromRegistry(
     if (!report.ok) {
         throw new Error(`schema '${schemaName}' ${schemaFile.manifest.version} in the registry is invalid: ${report.problems.join('; ')}`);
     }
+    const signer = report.summary!.signer!;
 
     // The lock is checked before anything is written, so a refused import
     // leaves imports/ as it was.
-    const { name, version, release } = schemaFile.manifest;
-    const existingLock = config.imports?.[schemaName]?.[version];
-    const lockedPath = existingLock !== undefined && existingLock !== release
-        ? `${IMPORTS_DIR}/${releaseFileName(name, version, existingLock)}`
+    const { name, version, release, schema } = schemaFile.manifest;
+    const lock = config.imports?.[schemaName];
+    const anotherSchema = lock !== undefined && lock.schema !== schema;
+    const anotherSigner = lock !== undefined && !anotherSchema && lock.signer !== signer;
+    if ((anotherSchema || anotherSigner) && options.force !== true) {
+        throw new Error(`${CONFIG_FILE} holds ${schemaName} to schema #${lock!.schema.slice(0, 8)} signed by #${lock!.signer.slice(0, 8)}, `
+            + `and ${version} in the registry is ${anotherSchema ? `another schema (#${schema.slice(0, 8)})` : `signed by #${signer.slice(0, 8)}`}: `
+            + `rpack import --force takes it`);
+    }
+    const lockedEntry = anotherSchema ? undefined : lock?.versions[version];
+    const lockedPath = lockedEntry !== undefined && lockedEntry !== release
+        ? `${IMPORTS_DIR}/${releaseFileName(name, version, lockedEntry)}`
         : undefined;
     if (lockedPath !== undefined && options.force !== true) {
-        throw new Error(`${CONFIG_FILE} already locks ${schemaName} ${version} at #${releaseTag(existingLock!)}, not #${releaseTag(release)}: `
+        throw new Error(`${CONFIG_FILE} already locks ${schemaName} ${version} at #${releaseTag(lockedEntry!)}, not #${releaseTag(release)}: `
             + `rpack import --force replaces the lock and ${lockedPath}`);
     }
+    // Another schema under the name: none of the old one's versions go with it.
+    const dropped = anotherSchema
+        ? Object.entries(lock!.versions).map(([v, hash]) => `${IMPORTS_DIR}/${releaseFileName(name, v, hash)}`)
+        : [];
 
     const importFileName = releaseFileName(name, version, release);
     const importPath = `${IMPORTS_DIR}/${importFileName}`;
     await project.write(importPath, serializeReleaseFile(schemaFile));
 
     if (config.imports === undefined) config.imports = {};
-    if (config.imports[schemaName] === undefined) config.imports[schemaName] = {};
-    config.imports[schemaName][version] = release;
+    config.imports[schemaName] = { schema, signer, versions: { ...(anotherSchema ? {} : lock?.versions), [version]: release } };
     await project.write(CONFIG_FILE, formatRpackConfig(config));
-    if (lockedPath !== undefined && lockedPath !== importPath) await project.remove(lockedPath);
+    for (const path of [...dropped, ...(lockedPath !== undefined ? [lockedPath] : [])]) {
+        if (path !== importPath) await project.remove(path);
+    }
 
     const updatedSource = await rewriteImportStatement(project, config, sourceText, schemaName, schemaFile);
     if (updatedSource !== sourceText) {
@@ -275,26 +363,40 @@ export async function importSchemaFromRegistry(
     }
 
     const lines = [`imported ${schemaName} ${version} (${releaseTag(release)}) into ${importPath} and ${sourcePath}`];
+    if (anotherSchema) {
+        lines.push(`${schemaName} is now schema #${schema.slice(0, 8)}, signed by #${signer.slice(0, 8)}; removed ${dropped.join(', ')}`);
+        lines.push(`Warning: the releases of ${config.name} hold the old schema. A release cannot replace a schema: this one starts under the new one only in a new catalog.`);
+    } else if (anotherSigner) {
+        lines.push(`${schemaName} is now signed by #${signer.slice(0, 8)}, not #${lock!.signer.slice(0, 8)}`);
+    }
     if (lockedPath !== undefined) {
-        lines.push(`replaced the lock at #${releaseTag(existingLock!)} and removed ${lockedPath}`, '');
+        lines.push(`replaced the lock at #${releaseTag(lockedEntry!)} and removed ${lockedPath}`, '');
         lines.push(...await staleImports(project, config, schemaFile));
         lines.push(`Warning: a release of ${config.name} made on the old ${schemaName} ${version} has to be re-released (rpack release --force), then published with --force.`);
     }
     return { file: schemaFile, lines };
 }
 
+// The version of every entry a schema release file holds, and the entry.
+function versionsIn(file: SchemaReleaseFile): Map<string, B64Hash> {
+    const object = file.objects[0]!;
+    const versions = new Map<string, B64Hash>([[String(object.create['version']), object.id]]);
+    for (const entry of object.entries) versions.set(String((entry.payload as { version?: unknown }).version), entry.hash);
+    return versions;
+}
+
 // The other locked copies of a schema that were made on another history than
-// `file`: they hold another step for a version `file` has too. A warning each.
+// `file`: they hold another entry for a version `file` has too. A warning each.
 async function staleImports(project: RpackProject, config: RpackConfig, file: SchemaReleaseFile): Promise<string[]> {
     const { name, version } = file.manifest;
-    const mine = new Map(file.steps.map((s) => [s.version, s.hash]));
+    const mine = versionsIn(file);
     const lines: string[] = [];
-    for (const [other, hash] of Object.entries(config.imports?.[name] ?? {})) {
+    for (const [other, hash] of Object.entries(config.imports?.[name]?.versions ?? {})) {
         if (other === version) continue;
         const path = `${IMPORTS_DIR}/${releaseFileName(name, other, hash)}`;
         const text = await project.read(path);
         if (text === undefined) continue;
-        const differs = parseSchemaReleaseFile(text).steps.filter((s) => mine.has(s.version) && mine.get(s.version) !== s.hash).map((s) => s.version);
+        const differs = [...versionsIn(parseSchemaReleaseFile(text))].filter(([v, h]) => mine.has(v) && mine.get(v) !== h).map(([v]) => v);
         if (differs.length > 0) {
             lines.push(`Warning: ${path} was made on another ${differs.join(' and ')}: rpack import --force ${name} ${other} takes its new release.`);
         }
@@ -314,16 +416,16 @@ async function rewriteImportStatement(
         ? parsed.value.statements.flatMap((stmt) => stmt.kind === 'import-schema' && stmt.name === schemaName ? stmt.versions : [])
         : [];
     const versions = [...new Set([...existing, file.manifest.version])];
-    const steps = [...file.steps];
+    const packs = [file];
     for (const version of existing) {
         if (version === file.manifest.version) continue;
-        const hash = config.imports?.[schemaName]?.[version];
+        const hash = config.imports?.[schemaName]?.versions[version];
         if (hash === undefined) continue;
         const locked = await project.read(`${IMPORTS_DIR}/${releaseFileName(file.manifest.name, version, hash)}`);
         if (locked === undefined) continue;
-        steps.push(...parseSchemaReleaseFile(locked).steps);
+        packs.push(parseSchemaReleaseFile(locked));
     }
-    return upsertImportStatement(text, schemaName, maximalImportedVersions(steps, versions));
+    return upsertImportStatement(text, schemaName, maximalImportedVersions(packs, versions));
 }
 
 function upsertImportStatement(text: string, schemaName: string, versions: string[]): string {
@@ -363,16 +465,25 @@ export async function readLockedImports(
         if (text === undefined) continue;
         const file = parseSchemaReleaseFile(text);
         const { name, version, release } = file.manifest;
-        const lockedHash = config.imports?.[name]?.[version];
-        if (lockedHash === undefined) {
+        const lock = config.imports?.[name];
+        const lockedHash = lock?.versions[version];
+        if (lock === undefined || lockedHash === undefined) {
             throw new Error(`${path}: ${name} ${version} is not locked in ${CONFIG_FILE}'s imports`);
         }
         if (lockedHash !== release) {
-            throw new Error(`${path}: step hash #${releaseTag(release)} does not match ${CONFIG_FILE}'s lock #${releaseTag(lockedHash)} for ${name} ${version}`);
+            throw new Error(`${path}: entry #${releaseTag(release)} does not match ${CONFIG_FILE}'s lock #${releaseTag(lockedHash)} for ${name} ${version}`);
+        }
+        if (lock.schema !== file.manifest.schema) {
+            throw new Error(`${path}: it is a release of schema #${file.manifest.schema.slice(0, 8)}, and ${CONFIG_FILE} holds ${name} to #${lock.schema.slice(0, 8)}`);
         }
         const report = await verifyRelease(file);
         if (!report.ok) {
             throw new Error(`${path}: ${report.problems.join('; ')}`);
+        }
+        // A catalog names a schema one way: by the name it was created with.
+        const created = report.summary!.schemas[0]!.name;
+        if (created !== name) {
+            throw new Error(`${path}: ${name} is a fork of ${created} released under a name of its own, which a catalog cannot import yet`);
         }
         out.set(`${name}@${version}`, file);
         const list = bySchema.get(name) ?? [];
@@ -385,8 +496,8 @@ export async function readLockedImports(
         out.set(name, sorted[sorted.length - 1]!);
     }
 
-    for (const [schema, versions] of Object.entries(config.imports ?? {})) {
-        for (const [ver, expectedHash] of Object.entries(versions)) {
+    for (const [schema, lock] of Object.entries(config.imports ?? {})) {
+        for (const [ver, expectedHash] of Object.entries(lock.versions)) {
             const loaded = out.get(`${schema}@${ver}`);
             if (loaded === undefined) {
                 throw new Error(`${CONFIG_FILE} locks ${schema} ${ver} (#${releaseTag(expectedHash)}), which is missing from ${IMPORTS_DIR}/`);

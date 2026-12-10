@@ -1,6 +1,6 @@
-// The release file: one catalog release with its whole past, as JSON.
+// The release file: one release with its whole past, as JSON.
 //
-//   { format: 1,
+//   { format: 2,
 //     manifest: { name, catalog, version, release, parents, note? },
 //     objects: [ { id, create, entries: [ { hash, prevs, payload } ] } ] }
 //
@@ -11,19 +11,24 @@
 // hash and these objects don't use it, so it isn't exported. Recorded hashes
 // are never trusted: install recomputes them.
 //
+// A schema release file is the same with one object, the schema:
+//
+//   { format: 2,
+//     manifest: { kind: 'schema', name, schema, version, release, parents, note? },
+//     objects: [ { id, create, entries } ] }
+//
+// Its release is an entry of the schema (the create, for the first), and its
+// parents are that entry's predecessors. No file carries a signature of its
+// own: an entry's signature covers its place in the history, so the one on a
+// release covers everything below it.
+//
 // Files are written pretty-printed with sorted keys, so the same release
 // always serializes to the same bytes; parsing accepts any JSON layout.
 
-import { B64Hash, base64, sha256, stringToUint8Array } from "@hhs3/crypto";
+import { B64Hash, base64 } from "@hhs3/crypto";
 import { json } from "@hhs3/json";
-import {
-    migrationRuleFormat, schemaParamDeclFormat, tableDefFormat,
-    type MigrationRule, type SchemaParamDecl, type TableDef,
-} from "@hhs3/rdb";
 
-import { isPatchVersion, PATCH_VERSION_RESERVED } from "./model.js";
-
-export const RELEASE_FILE_FORMAT = 1;
+export const RELEASE_FILE_FORMAT = 2;
 
 // A release file holds each entry payload five levels in (the file, `objects`,
 // an object, its `entries`, an entry), so it may nest that much deeper than a
@@ -43,48 +48,14 @@ export type ReleaseManifest = {
 
 export type SchemaReleaseManifest = {
     kind: 'schema';
+    // The name the release goes by: the schema's, or its fork's.
     name: string;
+    schema: B64Hash;
     version: string;
     release: B64Hash;
     parents: B64Hash[];
     note?: string;
 };
-
-export type SchemaReleaseStep = {
-    hash: B64Hash;
-    parents: B64Hash[];
-    version: string;
-    params?: SchemaParamDecl[];
-    tables?: TableDef[];
-    migration?: MigrationRule[];
-    note?: string;
-};
-
-export type SchemaReleaseFile = {
-    format: number;
-    manifest: SchemaReleaseManifest;
-    steps: SchemaReleaseStep[];
-};
-
-export type AnyReleaseFile = ReleaseFile | SchemaReleaseFile;
-
-export function isSchemaReleaseFile(file: AnyReleaseFile): file is SchemaReleaseFile {
-    return file.manifest.kind === 'schema';
-}
-
-export function schemaStepHash(name: string, step: Omit<SchemaReleaseStep, 'hash'>): B64Hash {
-    const literal: json.LiteralMap = {
-        domain: 'hhs3-rpack-schema-step-v1',
-        name,
-        version: step.version,
-        parents: [...step.parents].sort(),
-        ...(step.params !== undefined && step.params.length > 0 ? { params: step.params as unknown as json.Literal } : {}),
-        ...(step.tables !== undefined ? { tables: step.tables as unknown as json.Literal } : {}),
-        ...(step.migration !== undefined && step.migration.length > 0 ? { migration: step.migration as unknown as json.Literal } : {}),
-        ...(step.note !== undefined ? { note: step.note } : {}),
-    };
-    return sha256.hashToB64(stringToUint8Array(json.toStringNormalized(literal)));
-}
 
 export type ReleaseEntry = {
     hash: B64Hash;
@@ -103,6 +74,23 @@ export type ReleaseFile = {
     manifest: ReleaseManifest;
     objects: ReleaseObject[];
 };
+
+export type SchemaReleaseFile = {
+    format: number;
+    manifest: SchemaReleaseManifest;
+    objects: ReleaseObject[];
+};
+
+export type AnyReleaseFile = ReleaseFile | SchemaReleaseFile;
+
+export function isSchemaReleaseFile(file: AnyReleaseFile): file is SchemaReleaseFile {
+    return file.manifest.kind === 'schema';
+}
+
+// A schema release file holds its release and everything below it.
+export function holdsEntry(file: SchemaReleaseFile, hash: B64Hash): boolean {
+    return file.manifest.schema === hash || file.objects[0]!.entries.some((entry) => entry.hash === hash);
+}
 
 export class ReleaseFileError extends Error {
     constructor(message: string) {
@@ -124,19 +112,10 @@ const manifestFormat: json.Format = {
 const schemaManifestFormat: json.Format = {
     kind: [json.Type.Constant, 'schema'],
     name: json.Type.String,
+    schema: json.Type.String,
     version: json.Type.String,
     release: json.Type.String,
     parents: [json.Type.Array, json.Type.String],
-    note: [json.Type.Option, json.Type.String],
-};
-
-const schemaStepFormat: json.Format = {
-    hash: json.Type.String,
-    parents: [json.Type.Array, json.Type.String],
-    version: json.Type.String,
-    params: [json.Type.Option, [json.Type.Array, schemaParamDeclFormat]],
-    tables: [json.Type.Option, [json.Type.Array, tableDefFormat]],
-    migration: [json.Type.Option, [json.Type.Array, migrationRuleFormat]],
     note: [json.Type.Option, json.Type.String],
 };
 
@@ -157,8 +136,9 @@ function isMap(value: unknown): value is json.LiteralMap {
 }
 
 // Checks a parsed value against the release file format, naming the first
-// problem found.
-export function checkReleaseFile(value: unknown): ReleaseFile {
+// problem found. `manifest` is the format of its manifest, and `expected`
+// what that holds, for the message.
+function checkFile(value: unknown, manifestShape: json.Format, expected: string): json.LiteralMap {
     if (!isMap(value)) throw new ReleaseFileError('a release file must be a JSON object');
     const problem = json.literalProblem(value, RELEASE_FILE_MAX_DEPTH);
     if (problem !== undefined) throw new ReleaseFileError('a release file must not contain ' + problem);
@@ -172,8 +152,8 @@ export function checkReleaseFile(value: unknown): ReleaseFile {
     }
 
     const manifest = value['manifest'];
-    if (manifest === undefined || !json.checkFormat(manifestFormat, manifest)) {
-        throw new ReleaseFileError('the manifest is malformed (expected name, catalog, version, release, parents and an optional note)');
+    if (manifest === undefined || !json.checkFormat(manifestShape, manifest)) {
+        throw new ReleaseFileError(`the manifest is malformed (expected ${expected})`);
     }
 
     const objects = value['objects'];
@@ -191,49 +171,15 @@ export function checkReleaseFile(value: unknown): ReleaseFile {
         });
     });
 
-    return value as unknown as ReleaseFile;
+    return value;
+}
+
+export function checkReleaseFile(value: unknown): ReleaseFile {
+    return checkFile(value, manifestFormat, 'name, catalog, version, release, parents and an optional note') as unknown as ReleaseFile;
 }
 
 export function checkSchemaReleaseFile(value: unknown): SchemaReleaseFile {
-    if (!isMap(value)) throw new ReleaseFileError('a release file must be a JSON object');
-    const problem = json.literalProblem(value, RELEASE_FILE_MAX_DEPTH);
-    if (problem !== undefined) throw new ReleaseFileError('a release file must not contain ' + problem);
-
-    const format = value['format'];
-    if (format !== RELEASE_FILE_FORMAT) {
-        throw new ReleaseFileError(`unsupported release file format ${JSON.stringify(format)} (expected ${RELEASE_FILE_FORMAT})`);
-    }
-    for (const key of Object.keys(value)) {
-        if (key !== 'format' && key !== 'manifest' && key !== 'steps') {
-            throw new ReleaseFileError(`unexpected top-level key '${key}'`);
-        }
-    }
-
-    const manifest = value['manifest'];
-    if (manifest === undefined || !json.checkFormat(schemaManifestFormat, manifest)) {
-        throw new ReleaseFileError('the schema manifest is malformed (expected kind: "schema", name, version, release, parents and an optional note)');
-    }
-
-    const steps = value['steps'];
-    if (!Array.isArray(steps) || steps.length === 0) {
-        throw new ReleaseFileError('steps must be a non-empty array');
-    }
-    steps.forEach((step, i) => {
-        if (!json.checkFormat(schemaStepFormat, step)) {
-            throw new ReleaseFileError(`step ${i} is malformed`);
-        }
-    });
-
-    const file = value as unknown as SchemaReleaseFile;
-    if (isPatchVersion(file.manifest.version)) {
-        throw new ReleaseFileError(`schema release version '${file.manifest.version}': ${PATCH_VERSION_RESERVED}`);
-    }
-    file.steps.forEach((step, i) => {
-        if (isPatchVersion(step.version)) {
-            throw new ReleaseFileError(`step ${i} version '${step.version}': ${PATCH_VERSION_RESERVED}`);
-        }
-    });
-    return file;
+    return checkFile(value, schemaManifestFormat, 'kind: "schema", name, schema, version, release, parents and an optional note') as unknown as SchemaReleaseFile;
 }
 
 export function checkAnyReleaseFile(value: unknown): AnyReleaseFile {

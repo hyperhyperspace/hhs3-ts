@@ -7,16 +7,19 @@
 //     version a release in the past pins for it. Schema work above those
 //     versions was never released, so it stays out. A declared schema no
 //     release pins yet ships as its create alone.
+//
+// A schema release file carries the schema alone: its entries at or below the
+// released one.
 
 import type { B64Hash } from "@hhs3/crypto";
 import type { Entry } from "@hhs3/dag";
 import { json } from "@hhs3/json";
 import type { RContext, RObject } from "@hhs3/mvt";
-import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl } from "@hhs3/rdb";
+import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl, type RSchemaImpl } from "@hhs3/rdb";
 
 import {
     RELEASE_FILE_FORMAT, canonicalEntryOrder,
-    type ReleaseEntry, type ReleaseFile, type ReleaseManifest, type ReleaseObject,
+    type ReleaseEntry, type ReleaseFile, type ReleaseManifest, type ReleaseObject, type SchemaReleaseFile, type SchemaReleaseManifest,
 } from "./format.js";
 
 export class ExportError extends Error {
@@ -115,4 +118,31 @@ export async function exportRelease(ctx: RContext, catalogId: B64Hash, release: 
     if (state.note !== undefined) manifest.note = state.note;
 
     return { format: RELEASE_FILE_FORMAT, manifest, objects };
+}
+
+// The release file of one entry of a schema: the schema with every entry at
+// or below it.
+export async function exportSchemaRelease(ctx: RContext, schemaId: B64Hash, release: B64Hash): Promise<SchemaReleaseFile> {
+    const object = await ctx.getObject(schemaId);
+    if (object === undefined) throw new ExportError(`schema '${schemaId}' is not in the replica`);
+    if (object.getType() !== RSCHEMA_TYPE_ID) throw new ExportError(`object '${schemaId}' is a '${object.getType()}', not a schema`);
+    const schema = object as unknown as RSchemaImpl;
+
+    const what = `schema '${schema.getName()}'`;
+    const entries = await loadEntries(object);
+    const released = entries.get(release);
+    if (released === undefined) throw new ExportError(`${what}: entry '${release}' is not in the replica`);
+    const facts = released.payload as { version: string; note?: string; name?: string };
+
+    const manifest: SchemaReleaseManifest = {
+        kind: 'schema',
+        name: facts.name ?? schema.getName(),
+        schema: schemaId,
+        version: facts.version,
+        release,
+        parents: prevsOf(released),
+    };
+    if (facts.note !== undefined) manifest.note = facts.note;
+
+    return { format: RELEASE_FILE_FORMAT, manifest, objects: [objectOf(schemaId, entries, pastOf(entries, [release], what), what)] };
 }

@@ -62,13 +62,13 @@ async function createEnv() {
     const creators = [{ keyId: dev.keyId, publicKey: dev.publicKey }];
 
     const userSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'hhs:user', creators, tables: [identitiesTable(), capsTable()],
+        name: 'hhs:user', author: dev, tables: [identitiesTable(), capsTable()],
     }))) as RSchemaImpl;
     const docSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'hhs:doc', creators, tables: [docsTable()],
+        name: 'hhs:doc', author: dev, tables: [docsTable()],
     }))) as RSchemaImpl;
     const noteSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'hhs:note', creators, tables: [{ name: 'notes', columns: { body: { type: 'string' } } }],
+        name: 'hhs:note', author: dev, tables: [{ name: 'notes', columns: { body: { type: 'string' } } }],
     }))) as RSchemaImpl;
 
     return { ctx, dev, creators, userSchema, docSchema, noteSchema };
@@ -610,7 +610,7 @@ export const catalogTests = {
 
                 // Cross-group FK and EXISTS checks on add and on changes
                 const badFkSchema = (await ctx.createObject(await RSchemaImpl.create({
-                    name: 'hhs:bad_fk', creators,
+                    name: 'hhs:bad_fk', author: dev,
                     tables: [{ name: 'items', columns: { ref: { type: 'string' } }, fks: { ref: 'user.missing' } }],
                 }))) as RSchemaImpl;
                 const badFkPin = await frontierOf(badFkSchema);

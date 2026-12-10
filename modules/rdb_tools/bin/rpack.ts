@@ -170,18 +170,13 @@ async function initCommand(global: Global, args: string[]): Promise<number> {
     const [name, ...rest] = parsed.positional;
     if (name === undefined) throw new UsageError('Init needs a name');
     noArguments(rest);
-    if (parsed.switches.has('--schema')) {
-        if (single(parsed, '--key') !== undefined) {
-            throw new RpackError('A schema repository does not use --key; schema packs are unsigned and signed by the catalog that imports them');
-        }
-        print(await initProject(new NodeProject(global.start), name, '', { kind: 'schema' }));
-        return 0;
-    }
+    // A schema repository is signed too: its key is the schema's author.
+    const schema = parsed.switches.has('--schema');
     const keys = await openKeys(global);
     const prompter = ttyPrompter();
     try {
         const choice = await chooseKey(single(parsed, '--key'), keys, global.keystore, prompter,
-            { command: 'rpack init', question: 'Which key signs the releases?' });
+            { command: 'rpack init', question: schema ? 'Which key signs the schema? It is its author.' : 'Which key signs the releases?' });
         let label: string;
         if (choice.kind === 'existing') {
             label = choice.record.label;
@@ -189,7 +184,7 @@ async function initCommand(global: Global, args: string[]): Promise<number> {
             await keys.create(choice.label, choice.passphrase);
             label = choice.label;
         }
-        print(await initProject(new NodeProject(global.start), name, label));
+        print(await initProject(new NodeProject(global.start), name, label, schema ? { kind: 'schema' } : {}));
         return 0;
     } finally {
         prompter.close();

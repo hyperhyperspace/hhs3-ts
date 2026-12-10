@@ -6,6 +6,7 @@ import { formatPredicateTests } from "./format_predicate_tests.js";
 import { payloadFormatTests } from "./payload_format_tests.js";
 import { rowIdTests } from "./row_id_tests.js";
 import { rschemaTests } from "./rschema_tests.js";
+import { rschemaForkTests } from "./rschema_fork_tests.js";
 import { catalogTests } from "./catalog_tests.js";
 import { rdeployGateTests } from "./rdeploy_gate_tests.js";
 import { instantiateTests } from "./instantiate_tests.js";
@@ -50,6 +51,7 @@ async function main() {
     allTests.set(payloadFormatTests.title, payloadFormatTests.tests);
     allTests.set(rowIdTests.title, rowIdTests.tests);
     allTests.set(rschemaTests.title, rschemaTests.tests);
+    allTests.set(rschemaForkTests.title, rschemaForkTests.tests);
     allTests.set(catalogTests.title, catalogTests.tests);
     allTests.set(rdeployGateTests.title, rdeployGateTests.tests);
     allTests.set(instantiateTests.title, instantiateTests.tests);

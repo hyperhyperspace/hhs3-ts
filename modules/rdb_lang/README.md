@@ -92,7 +92,7 @@ DELETE FROM scratch.notes WHERE rowId = #ab12 BY NOBODY;  -- explicitly unsigned
 ```
 
 - **`NOBODY`** forces an unsigned operation even when the session has a default author (an identity literally named `nobody` is still written `$nobody`).
-- `CREATE CATALOG` and `ALTER CATALOG` always require a catalog creator signature; `ALTER SCHEMA` requires a schema creator; `UPDATE CATALOG` requires a database creator when the database declares `CREATORS`.
+- `CREATE CATALOG` and `ALTER CATALOG` always require a catalog creator signature; `CREATE SCHEMA` and `ALTER SCHEMA` are always signed, by any key (the key that signs the create is the schema's author, and an `ALTER SCHEMA` by another key is a fork, which needs `FORK TO`); `UPDATE CATALOG` requires a database creator when the database declares `CREATORS`.
 - **Anonymous table groups**: A `TABLEGROUP` without `USING IDENTITIES` cannot verify signatures and rejects signed row writes and ref updates. On such groups, C-SQL omits the session default author automatically, accepts `BY NOBODY`, and rejects `BY $name` / `BY #keyid` as well as any rule referencing `$author`.
 
 ### Causal versions (`AT` and `FROM`)
@@ -111,7 +111,7 @@ A version expression is `LATEST` (the current frontier), a single hash `#prefix`
 A schema is a standalone, semver-versioned specification for a table group:
 
 ```tsql
-CREATE SCHEMA hhs:comments CREATORS ($dev) VERSION '1.0.0'
+CREATE SCHEMA hhs:comments BY $dev VERSION '1.0.0'
   PARAMS (:write_cap string, :max_len integer DEFAULT 1000)
 AS (
   TABLE comments (
@@ -124,7 +124,7 @@ AS (
 ```
 
 - **`VERSION`** defaults to `'0.0.1'` on `CREATE SCHEMA`. Every `ALTER SCHEMA` advances the semver above all versions at `AT` (defaulting to the next patch bump); when concurrent schema updates touch the same slot, the higher semver wins.
-- **`CREATORS`** lists the keys authorized to sign updates (`$name`, `#keyIdPrefix`, key-id literal, or `publicKey('...')`; defaults to the statement's signer when omitted).
+- **`BY`** names the schema's author, who signs the create (`$name`, `#keyIdPrefix`, or `$me`; the session's default author when omitted). It may stand before `AS` or after the body. A schema takes no `CREATORS`: any key may add an entry, and what an entry proves is its signer.
 - **Schema `PARAMS`** let multiple groups in a catalog share one schema while configuring per-group literals (such as capability labels or size limits) via `WITH PARAMS`. Parameters added later via `ALTER SCHEMA` must specify a `DEFAULT`.
 - **Table options**:
   - `CONCURRENT DELETES` (or `NO CONCURRENT DELETES`): controls whether a delete acts as a barrier across concurrent branches.
@@ -146,6 +146,32 @@ ALTER SCHEMA shop VERSION '1.1.0' AS (
     ALLOW UPDATE IF rowAuthor = $author
   )
 ) NOTE 'add tags and memo' BY $dev;
+```
+
+**Forks.** An `ALTER SCHEMA` signed by a key that is not the schema's author is a fork of it, and has to say so with `FORK TO <name>`, the name the fork goes by. The author may fork their own schema the same way. `BASE <version>` names a version at or below the entry, as `AT` does, by hash (`#prefix`, or `{#a, #b}` for several heads): from this entry on, the schema is the state at the base plus the entry's rules, and the other entries below it count for nothing. That is how a fork moves to a newer version of the schema it forked. With a base and no rules, the entry merges the fork back: the schema is the base's again.
+
+```tsql
+-- a fork of mb:chat, by another key
+ALTER SCHEMA mb:chat FORK TO sb:chat AS (
+  ADD COLUMN messages.flagged boolean DEFAULT false
+) BY $sb;
+
+-- the fork written again, on a newer mb:chat (#9c1fQe is mb:chat 1.2.2)
+ALTER SCHEMA mb:chat FORK TO sb:chat BASE #9c1fQe AS (
+  ADD COLUMN messages.flagged boolean DEFAULT false
+) BY $sb;
+
+-- merged back
+ALTER SCHEMA mb:chat BASE #9c1fQe BY $sb;
+```
+
+**`RESTORE`** is the opposite of `DROP`. `RESTORE TABLE t` and `RESTORE COLUMN t.c` bring the table or column back as it was, with the rows and values it held, where an `ADD` after a `DROP` makes a new, empty one. It undoes a drop in the schema's own past, and in an entry with a `BASE` it names what may come back: nothing the fork dropped or reset returns unless a `RESTORE` says so, and never in a merge. A column that is not `NULL` and has no `DEFAULT` takes `BACKFILL <value>`, which the rows written while it was gone read. A backfill is not a default: an `INSERT` still has to give the column.
+
+```tsql
+ALTER SCHEMA mb:chat FORK TO sb:chat BASE #9c1fQe AS (
+  RESTORE COLUMN messages.kind BACKFILL 'text',
+  RESTORE TABLE reactions
+) BY $sb;
 ```
 
 ### Column types, literals, and constraints
@@ -276,7 +302,7 @@ AS (
 
 - **Binding table maps (`BIND alias => group (schemaTable => actualTable)`)** — A reusable schema like `hhs:comments` can refer to `target.subject` without knowing an application's table names; the catalog maps `subject => products` when binding `target => shop_prod`. Multiple aliases may bind the same target group (sharing one observation).
 - **Group `WITH PARAMS`** — Supplies literal values for a schema's `PARAMS`, either at `TABLEGROUP` creation or when advancing the schema in `ALTER CATALOG` (`UPDATE SCHEMA ... TO ... ON group WITH PARAMS (...)`).
-- **Source-mode `IMPORT SCHEMA`** — Inside [`rpack`](../rpack)'s `target-catalog.sql` source files, standalone schema packs are imported with `IMPORT SCHEMA hhs:comments VERSION '1.1.0';` (or multiple comma-separated versions while upstream branches are unmerged), optionally followed by a local `ALTER SCHEMA` patch.
+- **Source-mode `IMPORT SCHEMA`** — Inside [`rpack`](../rpack)'s `target-catalog.sql` source files, standalone schema packs are imported with `IMPORT SCHEMA hhs:comments VERSION '1.1.0';` (or multiple comma-separated versions while upstream branches are unmerged), optionally followed by an `ALTER SCHEMA ... FORK TO <name>` that states how the catalog's fork of it differs.
 
 ### Group gates (`ALLOW DEPLOY IF` and `ALLOW UPDATE REF ... IF`)
 

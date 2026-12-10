@@ -3,43 +3,37 @@
 // what `rpack build` writes and what `rpack release` signs.
 
 import type { B64Hash } from "@hhs3/crypto";
-import type { Entry } from "@hhs3/dag";
-import { json } from "@hhs3/json";
 import { version as versionOf } from "@hhs3/mvt";
 import {
-    applyMigrationRules, compareSemver, isValidSemver, parseSemver, resolveSchemaState, slotsTouchedByRule,
-    type CatalogParamDecl, type ColumnType, type MigrationRule, type SchemaParamDecl, type TableDef,
+    applyMigrationRules, compareSemver, isValidSemver, parseSemver,
+    type CatalogParamDecl, type ColumnType, type MigrationRule, type RSchemaImpl, type SchemaParamDecl,
 } from "@hhs3/rdb";
 
 import { diffCatalog, type CatalogChange, type Pin } from "./catalog_diff.js";
-import { canonicalEntryOrder, type SchemaReleaseStep } from "./format.js";
+import { planImport, type ForkReport } from "./fork.js";
 import type { DevKey } from "./keys.js";
-import {
-    creatorsKey, effectiveConcurrentDeletes, effectiveFks, isPatchVersion, paramDifferences, PATCH_VERSION_RESERVED, patchVersion,
-    tableDifferences,
-    type CatalogModel, type FilesModel, type GroupModel, type SchemaModel,
-} from "./model.js";
-import { describeRelease, type BaseSchema, type BaseState, type Released, type ReleaseInfo } from "./released.js";
+import { tableDifferences, tablesOf, type CatalogModel, type FilesModel, type GroupModel, type SchemaModel, type SourceRule } from "./model.js";
+import { describeRelease, type BaseState, type Released, type ReleaseInfo } from "./released.js";
 import { SOURCE_FILE, UPGRADE_MANUAL_FILE, type RpackImportsLock } from "./project.js";
 import { diffSchemaParams, diffTables, isBreaking, type Refusal } from "./schema_diff.js";
 import { isBlankSql, readNext, SourceError, unitKey, type ReadSource, type Where } from "./source.js";
 
-export type DraftRule = { rule: MigrationRule; where?: Where };
+export type DraftRule = SourceRule;
 
-// `version` is the VERSION target-catalog.sql states for the schema, or the
-// release's own.
+// What a release signs for a schema. `version` is the VERSION
+// target-catalog.sql states for the schema, or the release's own.
 export type SchemaStep =
-    | { kind: 'create'; schema: SchemaModel; version: string; stepHash?: B64Hash }
+    | { kind: 'create'; schema: SchemaModel; version: string }
     | {
         kind: 'update';
         schema: string;
         rules: DraftRule[];
         params?: SchemaParamDecl[];
         version: string;
-        note?: string;
-        stepHash?: B64Hash;
-        parentStepHashes?: B64Hash[];
-        at?: B64Hash[];
+        // An entry on an imported schema (see fork.ts): the fork's name, absent
+        // for a merge back, where the entry is written, its base, and what
+        // that base is, for showing.
+        imported?: { fork?: string; at: B64Hash[]; base?: B64Hash[]; on: string };
     };
 
 export type ReleaseDraft = {
@@ -59,6 +53,8 @@ export type ReleaseDraft = {
     params: CatalogParamDecl[];
     warnings: string[];
     refusals: Refusal[];
+    // Where each fork of an imported schema stands against what it is on.
+    forks: ForkReport[];
     desired: CatalogModel;
     base?: BaseState;
     standIns: string[];
@@ -82,399 +78,45 @@ export class DraftError extends Error {
     }
 }
 
-function copyTables(tables: Map<string, TableDef>): Map<string, TableDef> {
-    return new Map(tables);
-}
-
-function appendNewSchemaSteps(plan: ReleaseDraft, schema: SchemaModel, version: string): void {
+// A schema the parents don't have: an import is installed as it is and
+// planned, and any other is created, signed by the release key.
+async function addNewSchema(plan: ReleaseDraft, released: Released, schema: SchemaModel, version: string, breaking: Map<string, string[]>): Promise<void> {
     if (schema.origin?.kind === 'imported') {
-        const steps = schema.origin.steps;
-        const heads = headStepHashes(schema);
-        const diff = diffTables(schema.name, schema.origin.upstream.tables, schema.tables);
-        if (diff.refusals.length > 0) { plan.refusals.push(...diff.refusals); return; }
-        if (paramDifferences(schema.name, schema.origin.upstream.params, schema.params).length > 0) {
-            plan.refusals.push({ message: `schema ${schema.name}: its parameters differ from the imported schema, and a local patch cannot change parameters` });
-            return;
-        }
-        const genesis = steps.find((s) => s.parents.length === 0)!;
-        const genesisModel: SchemaModel = {
-            name: schema.name,
-            creators: schema.creators,
-            ...(schema.hashAlgorithm !== undefined ? { hashAlgorithm: schema.hashAlgorithm } : {}),
-            params: new Map((genesis.params ?? []).map((p) => [p.name, p])),
-            tables: new Map((genesis.tables ?? []).map((t) => [t.name, t])),
-        };
-        plan.schemas.push({ kind: 'create', schema: genesisModel, version: genesis.version, stepHash: genesis.hash });
-        for (const step of steps) {
-            if (step.hash === genesis.hash) continue;
-            pushUpstreamStep(plan, schema.name, step);
-        }
-        if (diff.rules.length > 0) {
-            plan.schemas.push({
-                kind: 'update',
-                schema: schema.name,
-                rules: diff.rules.map((rule) => ({ rule })),
-                version: patchVersion(version),
-                parentStepHashes: heads,
-            });
-        }
-        plan.pins.set(schema.name, steps.length === 1 && diff.rules.length === 0 ? { kind: 'create' } : { kind: 'update' });
+        await placeImport(plan, released, schema, [], breaking);
+        return;
+    }
+    // A release signs the schemas it creates, so the release key is their author.
+    if (schema.author !== undefined && schema.author !== plan.signer.keyId) {
+        plan.refusals.push({ message: `schema ${schema.name}: it names another author (BY) than the release key '${plan.signer.label}', which signs the schemas a release creates` });
         return;
     }
     plan.schemas.push({ kind: 'create', schema, version });
     plan.pins.set(schema.name, { kind: 'create' });
 }
 
-function pushUpstreamStep(plan: ReleaseDraft, name: string, step: SchemaReleaseStep, at?: B64Hash[]): void {
-    plan.schemas.push({
-        kind: 'update',
-        schema: name,
-        rules: (step.migration ?? []).map((rule) => ({ rule })),
-        ...(step.params !== undefined && step.params.length > 0 ? { params: step.params } : {}),
-        version: step.version,
-        ...(step.note !== undefined ? { note: step.note } : {}),
-        stepHash: step.hash,
-        parentStepHashes: [...step.parents],
-        ...(at !== undefined && at.length > 0 ? { at } : {}),
-    });
-}
+// Plans an imported schema: its entries are installed in the released replica
+// as their author signed them, and the release pins them, or writes the
+// fork's entry on them (see fork.ts). `pinned` is the parents' pin.
+async function placeImport(plan: ReleaseDraft, released: Released, wanted: SchemaModel, pinned: B64Hash[], breaking: Map<string, string[]>): Promise<void> {
+    if (wanted.origin?.kind !== 'imported') return;
+    const name = wanted.name;
+    await released.import(wanted.origin.packs);
+    const object = (await released.ctx.getObject(wanted.origin.packs[0]!.manifest.schema)) as unknown as RSchemaImpl;
 
-function headStepHashes(schema: SchemaModel): B64Hash[] {
-    if (schema.origin?.kind !== 'imported') return [];
-    const byVersion = new Map(schema.origin.steps.map((s) => [s.version, s.hash]));
-    return schema.origin.versions.map((v) => byVersion.get(v)!);
-}
+    const placed = await planImport(object, wanted, pinned);
+    plan.refusals.push(...placed.refusals);
+    plan.warnings.push(...placed.warnings);
+    if (placed.report !== undefined) plan.forks.push(placed.report);
+    if (placed.refusals.length > 0) return;
+    if (placed.lost.length > 0) breaking.set(name, placed.lost);
 
-async function loadSchemaEntries(schema: BaseSchema): Promise<Entry[]> {
-    const entries: Entry[] = [];
-    for await (const entry of (await schema.object.getScopedDag()).loadAllEntries()) entries.push(entry);
-    return entries;
-}
-
-function isPatchEntry(entry: Entry): boolean {
-    const version = (entry.payload as json.LiteralMap)['version'];
-    return typeof version === 'string' && isPatchVersion(version);
-}
-
-function entryPrevs(entry: Entry): B64Hash[] {
-    return [...json.fromSet(entry.header.prevEntryHashes)];
-}
-
-// Matches each non-patch catalog entry to a pack step by version, parent map
-// and payload. A normal entry's parents are catalog hashes; the step's parents
-// are pack step hashes.
-function causalPast(entries: Entry[], roots: B64Hash[]): Set<B64Hash> {
-    const byHash = new Map(entries.map((e) => [e.hash, e]));
-    const out = new Set<B64Hash>();
-    const queue = [...roots];
-    while (queue.length > 0) {
-        const hash = queue.pop()!;
-        if (out.has(hash) || !byHash.has(hash)) continue;
-        out.add(hash);
-        for (const parent of entryPrevs(byHash.get(hash)!)) queue.push(parent);
-    }
-    return out;
-}
-
-function entryMatchesStep(entry: Entry, step: SchemaReleaseStep, entryToStep: Map<B64Hash, B64Hash>): boolean {
-    const parents = entryPrevs(entry);
-    if (!parents.every((p) => entryToStep.has(p))) return false;
-    const mapped = parents.map((p) => entryToStep.get(p)!).sort();
-    if (mapped.join(',') !== [...step.parents].sort().join(',')) return false;
-    return sameStepPayload(entry.payload as json.LiteralMap, step);
-}
-
-// Matches normal entries to pack steps. Entries at or below `at` (the parents'
-// pin) must match. Entries from other installed releases are mapped when they
-// match and skipped otherwise, and so is anything whose parent was skipped.
-function mapUpstreamEntries(
-    name: string,
-    entries: Entry[],
-    steps: SchemaReleaseStep[],
-    at: B64Hash[],
-    versions: string[],
-): { stepToEntry: Map<B64Hash, B64Hash> } | { error: string } {
-    const byVersion = new Map(steps.map((s) => [s.version, s]));
-    const ordered = canonicalEntryOrder(entries.map((e) => ({ hash: e.hash, prevs: entryPrevs(e), payload: e.payload })));
-    const byHash = new Map(entries.map((e) => [e.hash, e]));
-    const past = causalPast(entries, at);
-    const entryToStep = new Map<B64Hash, B64Hash>();
-    const stepToEntry = new Map<B64Hash, B64Hash>();
-    const skipped = new Set<B64Hash>();
-    for (const item of ordered) {
-        const entry = byHash.get(item.hash)!;
-        if (isPatchEntry(entry)) continue;
-        const parents = entryPrevs(entry);
-        const inPast = past.has(entry.hash);
-        if (!inPast && parents.some((p) => skipped.has(p))) {
-            skipped.add(entry.hash);
-            continue;
-        }
-        const payload = entry.payload as json.LiteralMap;
-        const version = payload['version'];
-        if (typeof version !== 'string') {
-            if (!inPast) { skipped.add(entry.hash); continue; }
-            return { error: `schema ${name} has an entry without a version` };
-        }
-        const step = byVersion.get(version);
-        if (!inPast) {
-            if (step !== undefined && entryMatchesStep(entry, step, entryToStep)) {
-                entryToStep.set(entry.hash, step.hash);
-                stepToEntry.set(step.hash, entry.hash);
-            } else {
-                skipped.add(entry.hash);
-            }
-            continue;
-        }
-        for (const parent of parents) {
-            if (!entryToStep.has(parent)) {
-                return { error: `schema ${name} has an upstream entry whose parent is not an upstream entry` };
-            }
-        }
-        if (step === undefined) {
-            if (parents.length === 0) {
-                return { error: `schema ${name} was defined inline or has a version '${version}' not in the imported package history` };
-            }
-            const listed = versions.map((v) => `'${v}'`).join(', ');
-            return { error: `schema ${name}: imported version(s) ${listed} do not have version '${version}' in their history, and a parent release imported it` };
-        }
-        const mappedParents = parents.map((p) => entryToStep.get(p)!).sort();
-        if (mappedParents.join(',') !== [...step.parents].sort().join(',')) {
-            return { error: `schema ${name} version '${version}' does not have the imported step's parents` };
-        }
-        if (!sameStepPayload(payload, step)) {
-            return { error: `schema ${name} version '${version}' does not match the imported step` };
-        }
-        entryToStep.set(entry.hash, step.hash);
-        stepToEntry.set(step.hash, entry.hash);
-    }
-    return { stepToEntry };
-}
-
-function sameStepPayload(payload: json.LiteralMap, step: SchemaReleaseStep): boolean {
-    const params = json.toStringNormalized((payload['params'] ?? []) as json.Literal);
-    const stepParams = json.toStringNormalized((step.params ?? []) as unknown as json.Literal);
-    if (params !== stepParams) return false;
-    if (payload['action'] === 'create') {
-        return json.toStringNormalized(payload['tables'] as json.Literal) === json.toStringNormalized((step.tables ?? []) as unknown as json.Literal);
-    }
-    const migration = json.toStringNormalized((payload['migration'] ?? []) as json.Literal);
-    const stepMigration = json.toStringNormalized((step.migration ?? []) as unknown as json.Literal);
-    return migration === stepMigration && (payload['note'] ?? undefined) === (step.note ?? undefined);
-}
-
-async function planImportedUpdate(
-    plan: ReleaseDraft,
-    name: string,
-    wanted: SchemaModel,
-    baseSchema: BaseSchema,
-    handRules: { rule: MigrationRule; where?: Where }[],
-    catalogVersion: string,
-    signerKeyId: string,
-    signerLabel: string,
-    imports: RpackImportsLock | undefined,
-    where: { where?: Where },
-    refuse: (message: string, extra?: { where?: Where }) => void,
-    breaking: Map<string, string[]>,
-    source: ReadSource,
-): Promise<void> {
-    const origin = wanted.origin;
-    if (origin?.kind !== 'imported') return;
-    if (imports?.[name] === undefined) {
-        refuse(`schema ${name} is imported in ${SOURCE_FILE} but is not locked in rpack.json`, where);
+    if (placed.entry === undefined) {
+        plan.pins.set(name, { kind: 'entries', entries: placed.position });
         return;
     }
-    const entries = await loadSchemaEntries(baseSchema);
-    const mapped = mapUpstreamEntries(name, entries, origin.steps, baseSchema.at, origin.versions);
-    if ('error' in mapped) { refuse(mapped.error, where); return; }
-    const { stepToEntry } = mapped;
-
-    const queued = origin.steps.filter((step) => step.parents.length > 0 && !stepToEntry.has(step.hash));
-
-    const heads = origin.versions.map((v) => {
-        const step = origin.steps.find((s) => s.version === v)!;
-        return stepToEntry.get(step.hash) ?? step.hash;
-    });
-    const synthetic = queued.map((step) => syntheticUpdate(step, step.parents.map((p) => stepToEntry.get(p) ?? p)));
-    const all = [...entries, ...synthetic];
-    const frontier = minimalCover(all, [...baseSchema.at, ...heads]);
-    const state = resolveSchemaState(all, versionOf(...frontier));
-    const candidateTables = state.tables;
-    const candidateParams = state.params;
-
-    if (paramDifferences(name, candidateParams, wanted.params).length > 0) {
-        refuse(`schema ${name}: its parameters differ from the imported schema, and a local patch cannot change parameters`, where);
-        return;
-    }
-    const paramTypes = new Map<string, ColumnType>();
-    for (const [pName, decl] of candidateParams) paramTypes.set(pName, decl.type);
-    const resolveParam = (pName: string) => paramTypes.get(pName);
-    const working = copyTables(candidateTables);
-    const applied = applyMigrationRules(working, handRules.map((h) => h.rule), resolveParam);
-    if (!applied.ok) {
-        refuse(`ALTER SCHEMA ${name}: ${applied.reason}`, { where: handRules[applied.index]?.where });
-        return;
-    }
-    const diff = diffTables(name, working, wanted.tables, {
-        table: (t) => source.locate(unitKey.table(name, t)),
-        column: (t, c) => source.locate(unitKey.column(name, t, c)),
-    });
-    if (diff.refusals.length > 0) { plan.refusals.push(...diff.refusals); return; }
-    const patchRules = [...handRules.map((h) => h.rule), ...diff.rules];
-    warnOverriddenSlots(plan, name, queued, candidateTables, origin.upstream.tables, wanted.tables);
-
-    const queuedSomething = queued.length > 0 || patchRules.length > 0;
-    if (queuedSomething && !baseSchema.view.isCreator(signerKeyId)) {
-        refuse(`schema ${name}: the release key '${signerLabel}' isn't one of its creators, so it can't update it`, where);
-        return;
-    }
-    for (const step of queued) {
-        const existing = step.parents.filter((p) => stepToEntry.has(p)).map((p) => stepToEntry.get(p)!);
-        const fresh = step.parents.filter((p) => !stepToEntry.has(p));
-        plan.schemas.push({
-            kind: 'update',
-            schema: name,
-            rules: (step.migration ?? []).map((rule) => ({ rule })),
-            ...(step.params !== undefined && step.params.length > 0 ? { params: step.params } : {}),
-            version: step.version,
-            ...(step.note !== undefined ? { note: step.note } : {}),
-            stepHash: step.hash,
-            ...(fresh.length > 0 ? { parentStepHashes: fresh } : {}),
-            ...(existing.length > 0 ? { at: existing } : {}),
-        });
-    }
-    const mappedHeads = heads.filter((h) => entries.some((e) => e.hash === h));
-    const freshHeads = origin.versions.map((v) => origin.steps.find((s) => s.version === v)!.hash).filter((h) => !stepToEntry.has(h));
-    if (patchRules.length > 0) {
-        const simulated = copyTables(candidateTables);
-        const check = applyMigrationRules(simulated, patchRules, resolveParam);
-        const left = check.ok ? tableDifferences(name, simulated, wanted.tables) : [];
-        if (!check.ok || left.length > 0) {
-            throw new DraftError(`the generated rules for ${name} don't reach ${SOURCE_FILE} (a bug in rpack): `
-                + (check.ok ? left.join('; ') : `rule ${check.index + 1} is refused: ${check.reason}`));
-        }
-        plan.schemas.push({
-            kind: 'update',
-            schema: name,
-            rules: patchRules.map((rule) => ({ rule })),
-            version: patchVersion(catalogVersion),
-            at: [...baseSchema.at, ...mappedHeads],
-            ...(freshHeads.length > 0 ? { parentStepHashes: freshHeads } : {}),
-        });
-    }
-    if (!queuedSomething) {
-        plan.pins.set(name, { kind: 'entries', entries: frontier });
-    } else if (patchRules.length === 0) {
-        plan.pins.set(name, { kind: 'update', from: minimalCover(entries, [...baseSchema.at, ...mappedHeads]) });
-    } else {
-        plan.pins.set(name, { kind: 'update' });
-    }
-    const lost = [...queued.flatMap((s) => s.migration ?? []), ...patchRules]
-        .filter((r) => isBreaking(r) && r.rule !== 'add-table' && baseSchema.tables.has(r.table));
-    if (lost.length > 0) breaking.set(name, lost.map((r) => describeBreaking(r)));
-}
-
-function syntheticUpdate(step: SchemaReleaseStep, prevs: B64Hash[]): Entry {
-    const payload: json.LiteralMap = {
-        action: 'schema-update',
-        version: step.version,
-        migration: (step.migration ?? []) as unknown as json.Literal,
-        author: 'planner',
-        signature: 'planner',
-    };
-    if (step.params !== undefined && step.params.length > 0) payload['params'] = step.params as unknown as json.Literal;
-    if (step.note !== undefined) payload['note'] = step.note;
-    return {
-        hash: step.hash,
-        header: { payloadHash: step.hash, prevEntryHashes: json.toSet(prevs) },
-        payload,
-        meta: {},
-    };
-}
-
-function minimalCover(entries: Entry[], hashes: B64Hash[]): B64Hash[] {
-    const byHash = new Map(entries.map((e) => [e.hash, e]));
-    const ancestors = new Map<B64Hash, Set<B64Hash>>();
-    const of = (hash: B64Hash): Set<B64Hash> => {
-        const cached = ancestors.get(hash);
-        if (cached !== undefined) return cached;
-        const out = new Set<B64Hash>();
-        ancestors.set(hash, out);
-        const entry = byHash.get(hash);
-        if (entry === undefined) return out;
-        for (const parent of entryPrevs(entry)) {
-            out.add(parent);
-            for (const older of of(parent)) out.add(older);
-        }
-        return out;
-    };
-    const unique = [...new Set(hashes)];
-    return unique.filter((hash) => !unique.some((other) => other !== hash && of(other).has(hash))).sort();
-}
-
-function warnOverriddenSlots(
-    plan: ReleaseDraft,
-    name: string,
-    queued: SchemaReleaseStep[],
-    candidate: Map<string, TableDef>,
-    upstream: Map<string, TableDef>,
-    wanted: Map<string, TableDef>,
-): void {
-    const touched = new Map<string, string[]>();
-    const note = (slot: string, version: string) => {
-        const versions = touched.get(slot) ?? [];
-        if (!versions.includes(version)) versions.push(version);
-        touched.set(slot, versions);
-    };
-    for (const step of queued) {
-        for (const rule of step.migration ?? []) {
-            for (const slot of slotsOfQueuedRule(rule, candidate, upstream, wanted)) note(slot, step.version);
-        }
-    }
-    for (const [slot, versions] of touched) {
-        if (slotSnapshot(wanted, slot) === slotSnapshot(upstream, slot)) continue;
-        plan.warnings.push(`schema ${name}: imported ${versions.join(', ')} changes ${describeSlot(slot)}, which is overridden by the local ALTER SCHEMA patch`);
-    }
-}
-
-function slotsOfQueuedRule(
-    rule: MigrationRule,
-    candidate: Map<string, TableDef>,
-    upstream: Map<string, TableDef>,
-    wanted: Map<string, TableDef>,
-): string[] {
-    if (rule.rule !== 'drop-table' && rule.rule !== 'add-table') return slotsTouchedByRule(rule);
-    const table = rule.rule === 'drop-table' ? rule.table : rule.def.name;
-    const columns = new Set<string>([
-        ...Object.keys(candidate.get(table)?.columns ?? {}),
-        ...Object.keys(upstream.get(table)?.columns ?? {}),
-        ...Object.keys(wanted.get(table)?.columns ?? {}),
-    ]);
-    return [`t:${table}`, `m:${table}`, `f:${table}`, `r:${table}`, ...[...columns].map((column) => `c:${table}:${column}`)];
-}
-
-function slotSnapshot(tables: Map<string, TableDef>, slot: string): string {
-    const [kind, table, column] = slot.split(':');
-    const def = table === undefined ? undefined : tables.get(table);
-    if (kind === 't') return def === undefined ? 'absent' : 'present';
-    if (def === undefined) return 'absent';
-    if (kind === 'm') return String(effectiveConcurrentDeletes(def));
-    if (kind === 'f') return json.toStringNormalized(effectiveFks(def) as unknown as json.Literal);
-    if (kind === 'r') return json.toStringNormalized((def.restrictions ?? []) as unknown as json.Literal);
-        if (kind === 'c' && column !== undefined) {
-        const col = def.columns[column];
-        return col === undefined ? 'absent' : json.toStringNormalized(col as unknown as json.Literal);
-    }
-    return '';
-}
-
-function describeSlot(slot: string): string {
-    const [kind, table, column] = slot.split(':');
-    if (kind === 'r') return `restrictions of table ${table}`;
-    if (kind === 'f') return `foreign keys of table ${table}`;
-    if (kind === 'm') return `concurrent deletes of table ${table}`;
-    if (kind === 't') return `table ${table}`;
-    return `column ${table}.${column}`;
+    const { rules, version, ...imported } = placed.entry;
+    plan.schemas.push({ kind: 'update', schema: name, rules, version, imported });
+    plan.pins.set(name, { kind: 'update' });
 }
 
 export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
@@ -494,6 +136,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         params: [],
         warnings: [],
         refusals: [],
+        forks: [],
         desired,
         standIns: source.standIns,
     };
@@ -501,7 +144,6 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     const schemaVersion = (name: string) => source.schemaVersions.get(name) ?? version;
 
     if (!isValidSemver(version)) refuse(`'${version}' is not a version (major.minor.patch)`);
-    else if (isPatchVersion(version)) refuse(`'${version}': ${PATCH_VERSION_RESERVED}`);
     for (const parent of parents) {
         if (isValidSemver(version) && compareSemver(version, parent.version) <= 0) {
             refuse(`${version} is not above its parent ${describeRelease(parent)}`);
@@ -517,6 +159,8 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     }
     if (plan.refusals.length > 0) return plan;
 
+    const breaking = new Map<string, string[]>();
+
     if (plan.first) {
         if (!isBlankSql(inputs.nextText)) refuse(`${UPGRADE_MANUAL_FILE} alters the parents, and the first release has none: leave it empty`);
         const used = new Set([...desired.groups.values()].map((g) => g.schema));
@@ -525,7 +169,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
                 refuse(`schema ${schema.name} is used by no group, so no release can ship it`, { ...at(source.locate(unitKey.schema(schema.name))) });
                 continue;
             }
-            appendNewSchemaSteps(plan, schema, schemaVersion(schema.name));
+            await addNewSchema(plan, released, schema, schemaVersion(schema.name), breaking);
         }
         plan.add = [...desired.groups.values()];
         plan.addFiles = [...desired.files.values()];
@@ -536,11 +180,18 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     const base = await released.base(parents.map((p) => p.hash));
     plan.base = base;
 
+    // What a RESTORE in upgrade-manual.sql would bring back, by schema.
+    const restorable = new Map<string, Awaited<ReturnType<RSchemaImpl['getRestorable']>>>();
+    for (const [name, schema] of base.schemas) restorable.set(name, await schema.object.getRestorable(versionOf(...schema.at)));
+
     let hand;
     try {
         hand = readNext(
             inputs.nextText ?? '',
-            (name) => base.schemas.get(name)?.view,
+            (name) => {
+                const schema = base.schemas.get(name);
+                return schema === undefined ? undefined : { view: schema.view, restorable: restorable.get(name)! };
+            },
             UPGRADE_MANUAL_FILE,
             (name) => {
                 const p = desired.schemas.get(name)?.params;
@@ -553,7 +204,6 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         return plan;
     }
 
-    const breaking = new Map<string, string[]>();
     for (const [name, baseSchema] of [...base.schemas].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
         if (!desired.schemas.has(name)) {
             const users = [...base.groups.values()].filter((g) => g.model.schema === name).map((g) => g.model.name);
@@ -562,24 +212,31 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         }
         const wanted = desired.schemas.get(name)!;
         const where = at(source.locate(unitKey.schema(name)));
-        if (creatorsKey(wanted.creators) !== creatorsKey(baseSchema.creators)) {
-            refuse(`schema ${name}: its CREATORS differ from its parents', and a schema's creators can't change`, where);
+        const handRules = hand.rules.get(name) ?? [];
+
+        if (wanted.origin?.kind === 'imported') {
+            if (inputs.imports?.[name] === undefined) {
+                refuse(`schema ${name} is imported in ${SOURCE_FILE} but is not locked in rpack.json`, where);
+            } else if (wanted.origin.packs[0]!.manifest.schema !== baseSchema.id) {
+                refuse(`schema ${name}: the import is another schema (#${wanted.origin.packs[0]!.manifest.schema.slice(0, 8)}) than the one the parents have under that name `
+                    + `(#${baseSchema.id.slice(0, 8)}), and a schema can't be replaced`, where);
+            } else if (handRules.length > 0) {
+                refuse(`schema ${name} is imported: what the catalog changes in it is stated in ${SOURCE_FILE}, in ALTER SCHEMA ${name} FORK TO <name>`, { ...at(handRules[0]!.where) });
+            } else {
+                await placeImport(plan, released, wanted, baseSchema.at, breaking);
+            }
+            continue;
+        }
+        if (inputs.imports?.[name] !== undefined) {
+            refuse(`schema ${name} was imported; keep IMPORT SCHEMA, and state what the catalog changes in it with ALTER SCHEMA ${name} FORK TO <name> in ${SOURCE_FILE}`, where);
+            continue;
+        }
+        if (wanted.author !== undefined && wanted.author !== baseSchema.author) {
+            refuse(`schema ${name}: its author (BY) differs from its parents', and a schema's author can't change`, where);
             continue;
         }
         if (wanted.hashAlgorithm !== baseSchema.hashAlgorithm) {
             refuse(`schema ${name}: its HASH ALGORITHM differs from its parents'`, where);
-            continue;
-        }
-
-        const handRules = hand.rules.get(name) ?? [];
-
-        if (wanted.origin?.kind === 'imported') {
-            await planImportedUpdate(plan, name, wanted, baseSchema, handRules, version, signer.keyId, signer.label, inputs.imports, where, refuse, breaking, source);
-            continue;
-        }
-        const entries = await loadSchemaEntries(baseSchema);
-        if (inputs.imports?.[name] !== undefined || entries.some((e) => isPatchEntry(e))) {
-            refuse(`schema ${name} was imported; keep IMPORT SCHEMA and use ALTER SCHEMA ${name} in ${SOURCE_FILE} for local modifications`, where);
             continue;
         }
 
@@ -591,8 +248,8 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         for (const decl of paramDiff.added) paramTypes.set(decl.name, decl.type);
         const resolveParam = (pName: string) => paramTypes.get(pName);
 
-        const working = copyTables(baseSchema.tables);
-        const applied = applyMigrationRules(working, handRules.map((h) => h.rule), resolveParam);
+        const working = new Map(baseSchema.tables);
+        const applied = applyMigrationRules(working, handRules.map((h) => h.rule), resolveParam, restorable.get(name));
         if (!applied.ok) {
             refuse(`ALTER SCHEMA ${name}: ${applied.reason}`, { ...at(handRules[applied.index]?.where) });
             continue;
@@ -616,17 +273,6 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
             continue;
         }
 
-        const simulated = copyTables(baseSchema.tables);
-        const check = applyMigrationRules(simulated, rules.map((r) => r.rule), resolveParam);
-        const left = check.ok ? tableDifferences(name, simulated, wanted.tables) : [];
-        if (!check.ok || left.length > 0) {
-            throw new DraftError(`the generated rules for ${name} don't reach ${SOURCE_FILE} (a bug in rpack): `
-                + (check.ok ? left.join('; ') : `rule ${check.index + 1} is refused: ${check.reason}`));
-        }
-        if (!baseSchema.view.isCreator(signer.keyId)) {
-            refuse(`schema ${name}: the release key '${signer.label}' isn't one of its creators, so it can't update it`, where);
-            continue;
-        }
         const stepVersion = stated ?? version;
         const below = current.filter((v) => compareSemver(stepVersion, v) <= 0);
         if (below.length > 0) {
@@ -636,6 +282,20 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
                 for (const v of below) refuse(`schema ${name} is already at version ${v}, which ${version} isn't above`, where);
             }
             continue;
+        }
+        // The update as the schema would take it: what it refuses is refused here.
+        const preview = await baseSchema.object.previewUpdate(rules.map((r) => r.rule), {
+            version: stepVersion, at: versionOf(...baseSchema.at), ...(paramDiff.added.length > 0 ? { params: paramDiff.added } : {}),
+        });
+        if (preview.refused !== undefined) {
+            refuse(`ALTER SCHEMA ${name}: ${preview.refused}`, where);
+            continue;
+        }
+        const left = tableDifferences(name, tablesOf(preview.view), wanted.tables);
+        if (left.length > 0) throw new DraftError(`the generated rules for ${name} don't reach ${SOURCE_FILE} (a bug in rpack): ${left.join('; ')}`);
+        // Any key may sign an update. One that is not the author's makes a fork.
+        if (baseSchema.view.getAuthor() !== signer.keyId) {
+            plan.warnings.push(`schema ${name}: the release key '${signer.label}' is not its author, so its update is a fork that keeps the name`);
         }
         plan.schemas.push({
             kind: 'update',
@@ -651,7 +311,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
 
     for (const schema of desired.schemas.values()) {
         if (base.schemas.has(schema.name)) continue;
-        appendNewSchemaSteps(plan, schema, schemaVersion(schema.name));
+        await addNewSchema(plan, released, schema, schemaVersion(schema.name), breaking);
     }
 
     const catalogDiff = diffCatalog(base, desired, plan.pins, source.locate, version);

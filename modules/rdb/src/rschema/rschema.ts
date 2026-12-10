@@ -5,12 +5,12 @@
 //
 //   create
 //     Genesis of a schema. Carries: name, the schema's first version (strict
-//     semver), `creators` (keyId + publicKey pairs; spec authority — they may
-//     sign schema-updates), the initial TableDef[] (columns with types /
-//     nullable / default / pub, concurrentDeletes, fks: column -> table with
-//     at-use semantics, restrictions: at-use predicates tagged
-//     insert / update / delete / all), hash algorithm. No object-op gates:
-//     deploy authority is per-instance policy (RTableGroup's canDeploy).
+//     semver), the initial TableDef[] (columns with types / nullable /
+//     default / pub, concurrentDeletes, fks: column -> table with at-use
+//     semantics, restrictions: at-use predicates tagged insert / update /
+//     delete / all), hash algorithm, and the signature of its AUTHOR. A schema
+//     grants no authority: what a group runs is that group's own policy
+//     (RTableGroup's canDeploy).
 //
 //   schema-update
 //     Evolves the spec. Carries the update's version (above every version at
@@ -18,12 +18,13 @@
 //     the migration rules — the slot writes: add/drop-table, add/drop-column,
 //     set-concurrent-deletes, set-fks, set-restrictions. No resulting defs
 //     and no result hash: the effective schema is derived by the per-slot
-//     LWW resolution and never serialized. Plus an optional note, and a
-//     REQUIRED author + signature from one of the creators. Deploying an
-//     update is a separate act: each observing RTableGroup barrier-ref-
-//     advances to the new RSchema version at its own pace; concurrent deploys
-//     resolve by union (the effective schema is the resolution at the merged
-//     version, where a slot both lines wrote goes to the higher version).
+//     LWW resolution and never serialized. Plus an optional note, and the
+//     signature of whoever wrote it: anyone may. An update may carry the name
+//     of a fork, and a base (see payload.ts). Deploying an update is a
+//     separate act: each observing RTableGroup barrier-ref-advances to the
+//     new RSchema version at its own pace; concurrent deploys resolve by
+//     union (the effective schema is the resolution at the merged version,
+//     where a slot both lines wrote goes to the higher version).
 //
 // The DAG has no barriers, so the effective schema is a pure function of the
 // position `at` (see resolve.ts); resolved states are cached per normalized
@@ -35,27 +36,37 @@
 
 import { json } from "@hhs3/json";
 import { B64Hash, HASH_SHA256 } from "@hhs3/crypto";
-import type { KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import type { OwnIdentity } from "@hhs3/crypto";
 import { dag, Entry, position } from "@hhs3/dag";
 
 import {
     Payload, RObjectFactory, RContext, LoadObjectOptions,
-    Version, ForeignDep, Delta, DeltaAccumulator,
+    Version, version as emptyVersion, ForeignDep, Delta, DeltaAccumulator,
     formatValidationFailure, ValidationRejectedError, ValidationResult,
 } from "@hhs3/mvt";
 import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
 import { signPayload as signPayloadHelper, serializePublicKeyToBase64 } from "@hhs3/mvt";
 
-import type { RSchema as RSchemaContract, RSchemaView as RSchemaViewContract, SchemaUpdateOptions } from "./interfaces.js";
+import type { RSchema as RSchemaContract, RSchemaView as RSchemaViewContract, Restorable, SchemaUpdateOptions, UpdatePreview } from "./interfaces.js";
 import { CreateRSchemaPayload, SchemaUpdatePayload, RSCHEMA_TYPE_ID, DEFAULT_SCHEMA_VERSION } from "./payload.js";
 import { TableDef, MigrationRule, SchemaParamDecl } from "./payload.js";
 import { compareSemver, nextPatch } from "../semver.js";
-import { validateRSchemaPayload } from "./validate_ops.js";
-import { resolveSchemaState, positionKey, SchemaState } from "./resolve.js";
+import { restorableAt, returningWith, updateProblem, validateRSchemaPayload, type UpdateContent } from "./validate_ops.js";
+import { resolveSchemaState, resolveWithUpdate, positionKey, SchemaState } from "./resolve.js";
 import { RSchemaViewImpl } from "./view.js";
 import { RSchemaDelta, RSchemaDeltaAccumulator, computeRSchemaDelta } from "./delta.js";
 
 export { RSCHEMA_TYPE_ID } from "./payload.js";
+
+// Signs a schema update for the position `at`, as `author`: it adds the
+// author's key and the signature. The one place that knows what a signed
+// update looks like.
+export async function signSchemaUpdate(
+    update: Omit<SchemaUpdatePayload, 'author' | 'authorKey' | 'signature'>, author: OwnIdentity, at: Version,
+): Promise<SchemaUpdatePayload> {
+    const withKey = { ...update, authorKey: serializePublicKeyToBase64(author.publicKey) };
+    return signPayloadHelper(withKey as unknown as json.LiteralMap, author, at) as unknown as SchemaUpdatePayload;
+}
 
 export const rSchemaFactory: RObjectFactory = {
 
@@ -89,31 +100,31 @@ export const rSchemaFactory: RObjectFactory = {
 export class RSchemaImpl implements RSchemaContract {
 
     // `version` is the schema's first version; defaults to DEFAULT_SCHEMA_VERSION.
+    // `author` signs the create, and is the schema's author from then on.
     static create = async (options: {
         name: string;
         version?: string;
-        creators: { keyId: KeyId; publicKey: PublicKey }[];
+        author: OwnIdentity;
         params?: SchemaParamDecl[];
         tables: TableDef[];
         hashAlgorithm?: string;
+        note?: string;
     }): Promise<CreateRSchemaPayload> => {
 
-        const createPayload: CreateRSchemaPayload = {
+        const unsigned: Omit<CreateRSchemaPayload, 'author' | 'signature'> = {
             action: 'create',
             type: RSCHEMA_TYPE_ID,
             name: options.name,
             version: options.version ?? DEFAULT_SCHEMA_VERSION,
-            creators: options.creators.map((c) => ({
-                keyId: c.keyId,
-                publicKey: serializePublicKeyToBase64(c.publicKey),
-            })),
             tables: options.tables,
+            authorKey: serializePublicKeyToBase64(options.author.publicKey),
         };
 
-        if (options.params !== undefined && options.params.length > 0) createPayload.params = options.params;
-        if (options.hashAlgorithm !== undefined) createPayload.hashAlgorithm = options.hashAlgorithm;
+        if (options.params !== undefined && options.params.length > 0) unsigned.params = options.params;
+        if (options.hashAlgorithm !== undefined) unsigned.hashAlgorithm = options.hashAlgorithm;
+        if (options.note !== undefined) unsigned.note = options.note;
 
-        return createPayload;
+        return signPayloadHelper(unsigned as unknown as json.LiteralMap, options.author, emptyVersion()) as unknown as CreateRSchemaPayload;
     };
 
     static typeId = RSCHEMA_TYPE_ID;
@@ -152,6 +163,8 @@ export class RSchemaImpl implements RSchemaContract {
     // The only writer beyond creation: build a rules-only schema-update,
     // sign it and append it at `at` (defaults to the current frontier). The
     // version defaults to the next patch above the highest version at `at`.
+    // Any identity may sign. `name` puts the entry on a fork, and `base` makes
+    // the schema, from this entry on, the state at that version plus `migration`.
     async updateSchema(migration: MigrationRule[], author: OwnIdentity, options?: SchemaUpdateOptions): Promise<B64Hash>;
     async updateSchema(migration: MigrationRule[], author: OwnIdentity, note?: string, at?: Version): Promise<B64Hash>;
     async updateSchema(
@@ -162,19 +175,14 @@ export class RSchemaImpl implements RSchemaContract {
             ? { note: optionsOrNote, at: positionalAt }
             : optionsOrNote;
 
-        const scopedDag = await this.getScopedDag();
-        const at = options.at ?? await scopedDag.getFrontier();
-        const version = options.version ?? nextPatch(highestVersion((await this.getView(at, at)).getVersions()));
+        const { at, content } = await this.updateContent(migration, options);
 
-        const base: Omit<SchemaUpdatePayload, 'author' | 'signature'> = {
-            action: 'schema-update',
-            version,
-            migration,
-        };
-        if (options.params !== undefined && options.params.length > 0) base.params = options.params;
-        if (options.note !== undefined) base.note = options.note;
+        const unsigned: Omit<SchemaUpdatePayload, 'author' | 'authorKey' | 'signature'> = { action: 'schema-update', ...content };
+        if (options.note !== undefined) unsigned.note = options.note;
+        // a fork that keeps the schema's name names none
+        if (options.name !== undefined && options.name !== this.getName()) unsigned.name = options.name;
 
-        const signed = await signPayloadHelper(base as unknown as json.LiteralMap, author, at);
+        const signed = await signSchemaUpdate(unsigned, author, at);
 
         if (this.selfValidate()) {
             const result = await this.validatePayload(signed, at);
@@ -217,14 +225,46 @@ export class RSchemaImpl implements RSchemaContract {
         const cached = this.resolveCache.get(key);
         if (cached !== undefined) return cached;
 
+        const state = resolveSchemaState(await this.loadEntries(), normalized);
+        this.resolveCache.set(key, state);
+        return state;
+    }
+
+    // Where an update goes and what it says, with the defaults filled in:
+    // the frontier, and the next patch above the highest version there.
+    private async updateContent(migration: MigrationRule[], options: SchemaUpdateOptions): Promise<{ at: Version; content: UpdateContent }> {
+        const at = options.at ?? await (await this.getScopedDag()).getFrontier();
+        const content: UpdateContent = {
+            version: options.version ?? nextPatch(highestVersion((await this.getView(at, at)).getVersions())),
+            migration,
+        };
+        if (options.params !== undefined && options.params.length > 0) content.params = options.params;
+        if (options.base !== undefined) content.base = json.toSet(options.base);
+        return { at, content };
+    }
+
+    async previewUpdate(migration: MigrationRule[], options: SchemaUpdateOptions = {}): Promise<UpdatePreview> {
+        const { at, content } = await this.updateContent(migration, options);
+        const refused = await updateProblem(content, this, at);
+        return {
+            view: new RSchemaViewImpl(this, resolveWithUpdate(await this.loadEntries(), at, content), at, at),
+            ...(refused !== undefined ? { refused } : {}),
+            returning: await returningWith(content, this, at),
+        };
+    }
+
+    async getRestorable(at: Version, base?: Version): Promise<Restorable> {
+        return restorableAt(await this.loadEntries(), at, base === undefined ? undefined : json.toSet(base));
+    }
+
+    // Every entry of the schema's DAG, in topological order.
+    async loadEntries(): Promise<Entry[]> {
+        const scopedDag = await this.getScopedDag();
         const entries: Entry[] = [];
         for await (const entry of scopedDag.loadAllEntries()) {
             entries.push(entry);
         }
-
-        const state = resolveSchemaState(entries, normalized);
-        this.resolveCache.set(key, state);
-        return state;
+        return entries;
     }
 
     extractForeignDeps(_payload: Payload, _at: Version): ForeignDep[] | undefined {

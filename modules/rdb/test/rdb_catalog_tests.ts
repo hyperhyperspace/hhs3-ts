@@ -9,7 +9,7 @@ import {
     registerCatalogTypes, makeIdentity, openTable, catalogDatabase, buildCatalog, buildDatabase,
     materializeCatalog, FixtureSpec,
 } from "./catalog_fixture.js";
-import type { RSchemaImpl } from "../src/rschema/rschema.js";
+import { RSchemaImpl } from "../src/rschema/rschema.js";
 import type { TableDef } from "../src/rschema/payload.js";
 import type { RTableGroupImpl } from "../src/rtable_group/group.js";
 import { RCatalogImpl } from "../src/rcatalog/rcatalog.js";
@@ -553,12 +553,10 @@ export const rdbCatalogTests = {
                 const admin = await makeIdentity();
                 const creators = [{ keyId: dev.keyId, publicKey: dev.publicKey }];
 
-                const commentsSchema = (await ctx.createObject({
-                    action: 'create',
-                    type: 'hhs/rschema_v1',
+                const commentsSchema = (await ctx.createObject(await RSchemaImpl.create({
                     name: 'hhs:comments',
                     version: '1.0.0',
-                    creators: creators.map((c) => ({ keyId: c.keyId, publicKey: serializePublicKeyToBase64(c.publicKey) })),
+                    author: dev,
                     params: [{ name: 'max_len', type: 'integer' }],
                     tables: [{
                         name: 'comments',
@@ -568,7 +566,7 @@ export const rdbCatalogTests = {
                             rule: { p: 'cmp', cmp: 'le', left: { fn: 'len', args: [{ col: 'body' }] }, right: { param: 'max_len' } },
                         }],
                     }],
-                })) as RSchemaImpl;
+                }))) as RSchemaImpl;
                 const v100 = await frontierOf(commentsSchema);
 
                 const groupDef: CatalogGroupDef = {

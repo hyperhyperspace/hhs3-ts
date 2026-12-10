@@ -579,6 +579,49 @@ export function createProjectionSuite(label: string, factory: TargetFactory): { 
                     }
                 },
             },
+            {
+                name: `[${label}15] a restored column is filled from the rows: the values it held, and its backfill where a row has none`,
+                invoke: async () => {
+                    const { schema, group, admin } = await createFlipGroup();
+                    const comments = await group.getTable('comments');
+                    await comments.insert('c1', { body: 'first' }, admin);
+                    const c1 = deriveRowId('c1', admin.keyId);
+                    const deploy = async () => group.deploy(await (await schema.getScopedDag()).getFrontier());
+
+                    const { target, read, cleanup } = await factory();
+                    const fresh = await factory();
+                    try {
+                        await projectGroup(group, target);
+                        assertEquals((await read.getRow('comments', c1))!.values.body, 'first', 'sanity: the column is projected');
+
+                        // the column every row must have is dropped, and a row is written without it
+                        await schema.updateSchema([{ rule: 'drop-column', table: 'comments', column: 'body' }], admin, 'drop body');
+                        await deploy();
+                        await comments.insert('c2', { post: 'p' }, admin);
+                        const c2 = deriveRowId('c2', admin.keyId);
+                        await projectGroup(group, target);
+                        assertEquals(await read.columnType('comments', 'body'), undefined, 'the dropped column leaves the target');
+
+                        // it is restored, with a backfill for the row that has no value
+                        await schema.updateSchema([{ rule: 'restore-column', table: 'comments', column: 'body', backfill: 'n/a' }], admin, 'restore body');
+                        await deploy();
+                        await projectGroup(group, target);   // incremental: the restore triggers a re-scan of the table
+
+                        assertEquals((await read.getRow('comments', c1))!.values.body, 'first', 'the row from before the drop has the value it held');
+                        assertEquals((await read.getRow('comments', c2))!.values.body, 'n/a', 'the row written meanwhile has the backfill');
+
+                        // a target that projects the group for the first time reads the same
+                        await projectGroup(group, fresh.target);
+                        for (const rowId of [c1, c2]) {
+                            assertEquals((await fresh.read.getRow('comments', rowId))!.values.body, (await read.getRow('comments', rowId))!.values.body,
+                                'a first projection and an incremental one agree');
+                        }
+                    } finally {
+                        await cleanup?.();
+                        await fresh.cleanup?.();
+                    }
+                },
+            },
         ],
     };
 }

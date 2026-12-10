@@ -11,6 +11,7 @@ import type { json } from "@hhs3/json";
 import type { B64Hash } from "@hhs3/crypto";
 import {
     deriveTableId, RSchemaView, RTableChanges, RTableGroupDelta,
+    missingValue,
 } from "@hhs3/rdb";
 
 import { AdapterConfig, RowAction } from "./types.js";
@@ -74,7 +75,7 @@ export function tableRowActions(
                 continue;   // not projected
             }
             const colDef = columnDefs?.[change.column];
-            const after: json.Literal | null = change.after !== undefined ? change.after : colDef?.default ?? null;
+            const after: json.Literal | null = change.after !== undefined ? change.after : missingValue(colDef) ?? null;
             if (role.role === 'keyId') {
                 if (typeof after === 'string') keyHash = after;
             }

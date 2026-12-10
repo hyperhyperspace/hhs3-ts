@@ -55,7 +55,7 @@ async function createGroup() {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'finance',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [...baseTables(), usersSchemaTables().find((t) => t.name === IDENTITIES_TABLE)!],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;

@@ -60,8 +60,10 @@ async function testRSchemaCreate() {
         type: RSCHEMA_TYPE_ID,
         name: 'shop',
         version: '1.0.0',
-        creators: [{ keyId: 'alice', publicKey: 'pem...' }],
         tables: [ordersTable(), linesTable()],
+        author: 'alice',
+        authorKey: 'pem...',
+        signature: 'sig...',
     };
     assertTrue(validateRSchemaPayloadFormat(create), 'well-formed schema create should validate');
 
@@ -73,14 +75,17 @@ async function testRSchemaCreate() {
 
     assertFalse(validateRSchemaPayloadFormat({ ...create, type: 'wrong/type' }),
         'schema create with wrong type should not validate');
-    assertFalse(validateRSchemaPayloadFormat({ action: 'create', name: 'shop', creators: [{ keyId: 'alice', publicKey: 'pem...' }], tables: [ordersTable()] } as json.Literal),
+    assertFalse(validateRSchemaPayloadFormat({ action: 'create', name: 'shop', author: 'alice', authorKey: 'pem...', signature: 'sig...', tables: [ordersTable()] } as json.Literal),
         'schema create without type should not validate');
-    assertFalse(validateRSchemaPayloadFormat({ action: 'create', type: RSCHEMA_TYPE_ID, creators: [{ keyId: 'alice', publicKey: 'pem...' }], tables: [ordersTable()] } as json.Literal),
+    assertFalse(validateRSchemaPayloadFormat({ action: 'create', type: RSCHEMA_TYPE_ID, author: 'alice', authorKey: 'pem...', signature: 'sig...', tables: [ordersTable()] } as json.Literal),
         'schema create without name should not validate');
     assertFalse(validateRSchemaPayloadFormat({ ...create, action: 'nope' }), 'unknown action should not validate');
     assertFalse(validateRSchemaPayloadFormat({ ...create, extra: 1 } as json.Literal), 'extra keys should not validate (strict format)');
-    assertFalse(validateRSchemaPayloadFormat({ ...create, creators: [] }),
-        'schema create without creators should not validate');
+    const { signature: _createSignature, ...unsignedCreate } = create;
+    assertFalse(validateRSchemaPayloadFormat(unsignedCreate as json.Literal),
+        'schema create without a signature should not validate');
+    assertFalse(validateRSchemaPayloadFormat({ ...create, creators: [{ keyId: 'alice', publicKey: 'pem...' }] } as json.Literal),
+        'schema create with creators should not validate (a schema has an author, and grants no authority)');
     assertFalse(validateRSchemaPayloadFormat({
         ...create,
         gates: { deploy: { p: 'exists', table: 'users.caps', where: { label: 'deploy', grantee: '$author' } } },
@@ -106,6 +111,7 @@ async function testRSchemaUpdate() {
         migration: [{ rule: 'add-column', table: 'orders', column: 'status', def: { type: 'string', default: 'new' } }],
         note: 'add order status',
         author: 'alice',
+        authorKey: 'pem...',
         signature: 'sig...',
     };
     assertTrue(validateRSchemaPayloadFormat(update), 'well-formed rules-only schema update should validate');

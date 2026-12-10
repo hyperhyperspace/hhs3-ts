@@ -67,7 +67,7 @@ function assertSignatureRejected(result: ValidationResult, why: string): void {
 async function makeSchema(ctx: RContext, name: string, creator: OwnIdentity, tables: TableDef[]): Promise<RSchemaImpl> {
     const init = await RSchemaImpl.create({
         name,
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables,
     });
     return (await ctx.createObject(init)) as RSchemaImpl;

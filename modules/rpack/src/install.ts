@@ -9,18 +9,20 @@
 // same file twice, or an older release's file, changes nothing.
 //
 // A release file holds only schemas and one catalog, so any other object type
-// is refused before anything is written.
+// is refused before anything is written. A schema release file holds one
+// schema, and installs the same way: that is how a catalog imports a schema,
+// with its entries as its author signed them.
 
 import type { B64Hash } from "@hhs3/crypto";
 import { dag, position } from "@hhs3/dag";
-import type { json } from "@hhs3/json";
+import { json } from "@hhs3/json";
 import {
     extractCreatePayloadType, formatValidationFailure, ValidationRejectedError,
     type RContext, type RObject, type ValidationResult,
 } from "@hhs3/mvt";
-import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl } from "@hhs3/rdb";
+import { RCATALOG_TYPE_ID, RSCHEMA_TYPE_ID, type RCatalogImpl, type RSchemaImpl } from "@hhs3/rdb";
 
-import type { ReleaseFile, ReleaseObject } from "./format.js";
+import type { ReleaseFile, ReleaseObject, SchemaReleaseFile } from "./format.js";
 
 export class InstallError extends Error {
     constructor(message: string) {
@@ -146,6 +148,51 @@ async function checkManifest(ctx: RContext, file: ReleaseFile): Promise<void> {
     if (state.note !== manifest.note) {
         throw new InstallError('manifest: the note does not match the release note');
     }
+}
+
+export type SchemaInstallReport = {
+    schema: B64Hash;
+    release: B64Hash;
+    // Who signed the released entry.
+    signer: string;
+    createdRoots: B64Hash[];
+    appliedEntries: number;
+    skippedEntries: number;
+};
+
+// What a schema's entry says of itself, whichever kind it is.
+type SchemaEntryFacts = { version: string; note?: string; name?: string; author: string };
+
+// Installs a schema release file: its one object, the schema. The replica
+// checks every entry's signature as it takes it. Then the manifest's claims
+// are checked against the released entry.
+export async function installSchemaRelease(ctx: RContext, file: SchemaReleaseFile, options: InstallOptions = {}): Promise<SchemaInstallReport> {
+    const { objects, manifest } = file;
+    if (objects.length !== 1) throw new InstallError('a schema release file holds one object, the schema');
+    const object = objects[0]!;
+    if (extractCreatePayloadType(object.create) !== RSCHEMA_TYPE_ID) throw new InstallError(`${describe(object)} is not a schema`);
+    if (object.id !== manifest.schema) throw new InstallError(`the schema object #${object.id} is not the manifest's schema #${manifest.schema}`);
+
+    const counts: InstallReport = { catalog: manifest.schema, release: manifest.release, createdRoots: [], appliedEntries: 0, skippedEntries: 0 };
+    await installObject(ctx, object, options.backendLabel, counts);
+
+    const schema = (await ctx.getObject(manifest.schema)) as unknown as RSchemaImpl;
+    const released = await (await schema.getScopedDag()).loadEntry(manifest.release);
+    if (released === undefined) throw new InstallError(`manifest: release #${manifest.release} is not an entry of the schema`);
+    const facts = released.payload as unknown as SchemaEntryFacts;
+    const name = facts.name ?? schema.getName();
+    if (name !== manifest.name) throw new InstallError(`manifest: name '${manifest.name}' does not match the released entry's name '${name}'`);
+    if (facts.version !== manifest.version) {
+        throw new InstallError(`manifest: version '${manifest.version}' does not match the released entry's version '${facts.version}'`);
+    }
+    const prevs = [...json.fromSet(released.header.prevEntryHashes)].sort();
+    if (prevs.join(',') !== [...manifest.parents].sort().join(',')) throw new InstallError('manifest: the parents do not match the released entry\'s predecessors');
+    if (facts.note !== manifest.note) throw new InstallError('manifest: the note does not match the released entry\'s note');
+
+    return {
+        schema: manifest.schema, release: manifest.release, signer: facts.author,
+        createdRoots: counts.createdRoots, appliedEntries: counts.appliedEntries, skippedEntries: counts.skippedEntries,
+    };
 }
 
 export async function installRelease(ctx: RContext, file: ReleaseFile, options: InstallOptions = {}): Promise<InstallReport> {

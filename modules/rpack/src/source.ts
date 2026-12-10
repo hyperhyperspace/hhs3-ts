@@ -1,37 +1,51 @@
 // Reading a catalog repository's sources.
 //
-// target-catalog.sql is the desired state: CREATE SCHEMA statements and one
-// CREATE CATALOG. AT LATEST may be written on a group; a hash or a version set
-// may not. A catalog VERSION, NOTE, or BY may be written when it
-// agrees with the release. A schema may state its own VERSION, which the
-// release honors; otherwise, while the file is evaluated, it is created at the
-// catalog's version. rpack
-// checks those forms, then evaluates the text in a scratch runtime where each
-// developer key is a stand-in that can sign, and reads the model back from the
-// created payloads, with every stand-in replaced by the real key. The signed
-// release still supplies its own version and signature.
+// target-catalog.sql is the desired state: CREATE SCHEMA and IMPORT SCHEMA
+// statements, and one CREATE CATALOG. AT LATEST may be written on a group; a
+// hash or a version set may not. A catalog VERSION, NOTE, or BY may be written
+// when it agrees with the release. A schema may state its own VERSION, which
+// the release honors; otherwise, while the file is evaluated, it is created at
+// the catalog's version. rpack checks those forms, then evaluates the text in
+// a scratch runtime where each developer key is a stand-in that can sign, and
+// reads the model back from the created payloads, with every stand-in replaced
+// by the real key. The signed release still supplies its own version and
+// signature.
+//
+// An imported schema is not created: the release files in imports/ are
+// installed as they are, with the entries their author signed. An ALTER SCHEMA
+// on an import states how the catalog's fork of it differs from the imported
+// versions, and names the fork with FORK TO. Its rules are applied on top of
+// them here, to know the tables the catalog's groups get. A RESTORE among them
+// changes nothing here: it says that what an earlier release of the fork had
+// dropped is to come back, and the release decides whether anything does.
 //
 // upgrade-manual.sql holds the explicit first steps of the next release: ALTER
 // SCHEMA statements on schemas of its parents, compiled against the parents'
 // views the way the binder compiles an ALTER SCHEMA.
 
-import type { B64Hash } from "@hhs3/crypto";
-import { version as versionOf } from "@hhs3/mvt";
+import type { OwnIdentity } from "@hhs3/crypto";
+import { version as versionOf, type Version } from "@hhs3/mvt";
 import {
-    catalogGroupHash,
-    type CreateRCatalogPayload, type CreateRSchemaPayload, type MigrationRule, type RSchema, type RSchemaView, type SchemaParamDecl, type TableDef,
+    applyMigrationRules, catalogGroupHash,
+    type CreateRCatalogPayload, type CreateRSchemaPayload, type MigrationRule, type Restorable, type RSchema, type RSchemaImpl, type RSchemaView,
+    type SchemaParamDecl, type TableDef,
 } from "@hhs3/rdb";
 import {
     buildAlterColumnsOf, compileMigrationRules, compileSchemaParamDecls, parseScript,
-    type AstScript, type AstStatement, type AuthorExpr, type LangDiagnostic, type MigrationRuleExpr, type SchemaParamDeclExpr, type TextSpan, type VersionExpr,
+    type AlterSchemaStatement, type AstScript, type AstStatement, type AuthorExpr, type ImportSchemaStatement, type LangDiagnostic, type MigrationRuleExpr,
+    type SchemaParamDeclExpr, type TextSpan, type VersionExpr,
 } from "@hhs3/rdb_lang";
 import { LanguageError, RdbRuntime } from "@hhs3/rdb_runtime";
+import type { Replica } from "@hhs3/replica";
 
-import { canonicalEntryOrder, type ReleaseEntry, type SchemaReleaseFile, type SchemaReleaseStep } from "./format.js";
+import { holdsEntry, type SchemaReleaseFile } from "./format.js";
+import { installSchemaRelease } from "./install.js";
 import { createStandIns, replaceKeys, type KeyDirectory } from "./keys.js";
-import { filesModelOf, groupModelOf, isPatchVersion, PATCH_VERSION_RESERVED, type CatalogModel, type FilesModel, type GroupModel, type SchemaModel } from "./model.js";
+import {
+    filesModelOf, groupModelOf, paramsOf, tablesOf,
+    type CatalogModel, type FilesModel, type GroupModel, type SchemaModel, type SourceRule,
+} from "./model.js";
 import { SOURCE_FILE, UPGRADE_MANUAL_FILE } from "./project.js";
-import { replaySchemaSteps } from "./verify.js";
 
 export type Where = { file: string; line: number; column: number };
 
@@ -108,47 +122,24 @@ export async function readSource(
     const standIns = await createStandIns(keys);
     const runtime = await RdbRuntime.openMemory({ keyVault: standIns.vault });
     try {
+        // Every stand-in is unlocked, not the release key's alone: a schema may
+        // name its author with BY, and reading the source signs in that key's stead.
+        for (const key of keys.keys()) {
+            if (key.label !== signer) await runtime.session.unlockKey(key.label, standIns.passphrase);
+        }
         const standInIdentity = await runtime.session.unlockKey(signer, standIns.passphrase);
         runtime.session.selectAuthor(signer);
 
         const schemas = new Map<string, SchemaModel>();
-        const replayedImports = new Map<string, { schemaId: string; schema: RSchema; at: ReturnType<typeof versionOf> }>();
+        const imported = new Map<string, { schemaId: string; schema: RSchema; at: Version }>();
 
         for (const statement of script.statements) {
             if (statement.kind !== 'import-schema') continue;
-            const where = whereOf(file, statement.span);
-            const steps = unionImportedSteps(statement.name, statement.versions, expect.imports, where);
-            const replayed = await replaySchemaSteps(
-                runtime.workspace.replica,
-                statement.name,
-                steps,
-                standInIdentity,
-                [{ keyId: standInIdentity.keyId, publicKey: standInIdentity.publicKey }],
-            );
-            const heads = statement.versions.map((v) => {
-                const hash = replayed.versionToEntry.get(v);
-                if (hash === undefined) {
-                    throw new SourceError([{ message: `imported schema '${statement.name}' has no step for version '${v}'`, where }]);
-                }
-                return hash;
-            });
-            const at = versionOf(...heads);
-            replayedImports.set(statement.name, { schemaId: replayed.schema.getId(), schema: replayed.schema, at });
-            const view = await replayed.schema.getView(at, at);
-            const upstreamTables = new Map<string, TableDef>(view.getTableNames().map((t) => [t, view.getTable(t)!]));
-            const upstreamParams = new Map<string, SchemaParamDecl>(view.getParams().map((p) => [p.name, p]));
-            schemas.set(statement.name, {
-                name: statement.name,
-                creators: view.getCreators(),
-                params: new Map(upstreamParams),
-                tables: new Map(upstreamTables),
-                origin: {
-                    kind: 'imported',
-                    versions: [...statement.versions],
-                    steps,
-                    upstream: { tables: upstreamTables, params: upstreamParams },
-                },
-            });
+            const alters = script.statements.filter((s): s is AlterSchemaStatement =>
+                s.kind === 'alter-schema' && s.schema.kind === 'name' && s.schema.text === statement.name);
+            const read = await readImport(runtime.workspace.replica, statement, alters, expect.imports, standInIdentity, file);
+            schemas.set(statement.name, read.model);
+            imported.set(statement.name, read.pin);
         }
 
         const catalogVersion = expect.version ?? SOURCE_CATALOG_VERSION;
@@ -158,12 +149,12 @@ export async function readSource(
                 source: {
                     catalogVersion,
                     schemaVersion: schemaStampOf(script, catalogVersion),
-                    imports: (name) => replayedImports.get(name),
+                    imports: (name) => imported.get(name),
                 },
             });
         } catch (err) {
             const issues = err instanceof LanguageError
-                ? issuesOf(file, err.diagnostics).map(explainLabel).map((issue) => columnResetHint(issue, schemas))
+                ? issuesOf(file, err.diagnostics).map(explainLabel)
                 : [{ message: messageOf(err) }];
             throw new SourceError(issues);
         }
@@ -180,16 +171,6 @@ export async function readSource(
             }
         }
         if (catalog === undefined) throw new SourceError([{ message: `${file} has no CREATE CATALOG` }]);
-
-        for (const [name, model] of schemas) {
-            if (model.origin?.kind !== 'imported') continue;
-            const replayed = replayedImports.get(name)!;
-            const frontier = await (await replayed.schema.getScopedDag()).getFrontier();
-            const at = versionOf(...frontier);
-            const view = await replayed.schema.getView(at, at);
-            model.params = new Map(view.getParams().map((p) => [p.name, p]));
-            model.tables = new Map(view.getTableNames().map((t) => [t, view.getTable(t)!]));
-        }
 
         const defNames = new Map((catalog.add ?? []).map((def) => [catalogGroupHash(def), def.name]));
         const groups = new Map<string, GroupModel>();
@@ -223,10 +204,116 @@ export async function readSource(
     }
 }
 
+// What an IMPORT SCHEMA and the ALTER SCHEMA statements on it come to: the
+// schema's model, and where the catalog's groups pin it while the source is
+// evaluated.
+type ReadImport = { model: SchemaModel; pin: { schemaId: string; schema: RSchema; at: Version } };
+
+// Installs the release file of each listed version, as it is, and applies the
+// fork's rules on top of them, signed by a stand-in.
+async function readImport(
+    replica: Replica,
+    statement: ImportSchemaStatement,
+    alters: AlterSchemaStatement[],
+    imports: Map<string, SchemaReleaseFile> | undefined,
+    standIn: OwnIdentity,
+    file: string,
+): Promise<ReadImport> {
+    const name = statement.name;
+    const where = whereOf(file, statement.span);
+    const refuse = (message: string, at = where): never => { throw new SourceError([{ message, where: at }]); };
+
+    const packs = statement.versions.map((version) => {
+        const pack = imports?.get(`${name}@${version}`);
+        return pack ?? refuse(`imported schema '${name}' version '${version}' is not in imports/ (run rpack import ${name} ${version})`);
+    });
+    const schemaId = packs[0]!.manifest.schema;
+    if (packs.some((pack) => pack.manifest.schema !== schemaId)) refuse(`imported versions of '${name}' are not releases of one schema`);
+    for (const pack of packs) await installSchemaRelease(replica, pack);
+    const schema = (await replica.getObject(schemaId)) as unknown as RSchemaImpl;
+
+    // A release file holds everything below its release.
+    for (const pack of packs) {
+        const later = packs.find((other) => other !== pack && holdsEntry(other, pack.manifest.release));
+        if (later !== undefined) {
+            refuse(`imported versions of '${name}' are not concurrent: '${pack.manifest.version}' is in the past of '${later.manifest.version}' (keep only '${later.manifest.version}')`);
+        }
+    }
+
+    const heads = versionOf(...packs.map((pack) => pack.manifest.release));
+    const upstream = await schema.getView(heads, heads);
+    const origin = { tables: tablesOf(upstream), params: paramsOf(upstream) };
+
+    const rules = forkRules(name, alters, upstream, file);
+    const applied = applyMigrationRules(new Map(origin.tables), rules.map((r) => r.rule), undefined, restoredFrom(upstream));
+    if (!applied.ok) refuse(columnResetHint(`ALTER SCHEMA ${name}: ${applied.reason}`, origin.tables), rules[applied.index]?.where);
+
+    let at = heads;
+    const changes = rules.filter((r) => !isRestore(r.rule));
+    if (changes.length > 0) {
+        const preview = await schema.previewUpdate(changes.map((r) => r.rule), { at });
+        if (preview.refused !== undefined) refuse(`ALTER SCHEMA ${name}: ${preview.refused}`, changes[0]!.where);
+        at = versionOf(await schema.updateSchema(changes.map((r) => r.rule), standIn, { at }));
+    }
+    const view = await schema.getView(at, at);
+
+    const model: SchemaModel = {
+        name,
+        author: upstream.getAuthor(),
+        ...(alters.length > 0 ? { fork: alters[0]!.fork! } : {}),
+        params: paramsOf(view),
+        tables: tablesOf(view),
+        origin: { kind: 'imported', versions: [...statement.versions], packs, upstream: origin, rules },
+    };
+    return { model, pin: { schemaId, schema, at } };
+}
+
+export function isRestore(rule: MigrationRule): boolean {
+    return rule.rule === 'restore-table' || rule.rule === 'restore-column';
+}
+
+// The listed versions without those in the past of another one listed.
+export function maximalImportedVersions(packs: SchemaReleaseFile[], versions: string[]): string[] {
+    const byVersion = new Map(packs.map((pack) => [pack.manifest.version, pack]));
+    return versions.filter((version) => {
+        const pack = byVersion.get(version);
+        if (pack === undefined) return true;
+        return !versions.some((other) => {
+            const later = byVersion.get(other);
+            return other !== version && later !== undefined && later.manifest.release !== pack.manifest.release && holdsEntry(later, pack.manifest.release);
+        });
+    });
+}
+
+// What a RESTORE in a fork's source brings back: the imported versions' own
+// table or column.
+function restoredFrom(upstream: RSchemaView): Restorable {
+    return {
+        table: (name) => upstream.getTable(name),
+        column: (table, column) => upstream.getTable(table)?.columns[column],
+    };
+}
+
+// The rules of the ALTER SCHEMA statements on an import, in file order,
+// compiled against the imported versions.
+function forkRules(name: string, alters: AlterSchemaStatement[], upstream: RSchemaView, file: string): SourceRule[] {
+    const exprs = alters.flatMap((alter) => alter.rules);
+    if (exprs.length === 0) return [];
+    const paramNames = new Set(upstream.getParams().map((p) => p.name));
+    const restorable = restoredFrom(upstream);
+    let compiled: MigrationRule[];
+    try {
+        compiled = compileMigrationRules(exprs, buildAlterColumnsOf(upstream, exprs, restorable), paramNames.size > 0 ? paramNames : undefined, restorable);
+    } catch (err) {
+        throw new SourceError([{ message: `ALTER SCHEMA ${name}: ${messageOf(err)}`, where: whereOf(file, alters[0]!.span) }]);
+    }
+    return compiled.map((rule, i) => ({ rule, where: whereOf(file, exprs[i]!.span)! }));
+}
+
 function schemaModelOf(payload: CreateRSchemaPayload): SchemaModel {
     return {
         name: payload.name,
-        creators: payload.creators,
+        author: payload.author,
         ...(payload.hashAlgorithm !== undefined ? { hashAlgorithm: payload.hashAlgorithm } : {}),
         params: new Map<string, SchemaParamDecl>((payload.params ?? []).map((p) => [p.name, p])),
         tables: new Map<string, TableDef>(payload.tables.map((t) => [t.name, t])),
@@ -236,104 +323,19 @@ function schemaModelOf(payload: CreateRSchemaPayload): SchemaModel {
 
 const COLUMN_EXISTS = /column '([^']+)\.([^']+)' already exists/;
 
-function columnResetHint(issue: SourceIssue, schemas: Map<string, SchemaModel>): SourceIssue {
-    const match = COLUMN_EXISTS.exec(issue.message);
-    if (match === null) return issue;
+// An ADD COLUMN over a column the imported versions have: say how to reset it.
+function columnResetHint(message: string, upstream: Map<string, TableDef>): string {
+    const match = COLUMN_EXISTS.exec(message);
+    if (match === null) return message;
     const table = match[1]!;
     const column = match[2]!;
-    for (const model of schemas.values()) {
-        if (model.origin?.kind !== 'imported') continue;
-        if (model.origin.upstream.tables.get(table)?.columns[column] === undefined) continue;
-        return {
-            ...issue,
-            message: `${issue.message} (precede ADD COLUMN ${table}.${column} with DROP COLUMN ${table}.${column}, or remove the ADD COLUMN if upstream newly adopted a column the local patch already had)`,
-        };
-    }
-    return issue;
-}
-
-function unionImportedSteps(
-    name: string,
-    versions: string[],
-    imports: Map<string, SchemaReleaseFile> | undefined,
-    where: Where | undefined,
-): SchemaReleaseStep[] {
-    const refuse = (message: string): never => { throw new SourceError([{ message, where }]); };
-    const byHash = new Map<B64Hash, SchemaReleaseStep>();
-    const hashOfVersion = new Map<string, B64Hash>();
-    for (const version of versions) {
-        const pack = imports?.get(`${name}@${version}`);
-        if (pack === undefined || !pack.steps.some((s) => s.version === version)) {
-            refuse(`imported schema '${name}' version '${version}' is not in imports/ (run rpack import ${name} ${version})`);
-        }
-        for (const step of pack!.steps) {
-            const prior = hashOfVersion.get(step.version);
-            if (prior !== undefined && prior !== step.hash) {
-                refuse(`imported versions of '${name}' disagree on step version '${step.version}'`);
-            }
-            hashOfVersion.set(step.version, step.hash);
-            byHash.set(step.hash, step);
-        }
-    }
-    const steps = [...byHash.values()];
-    if (steps.filter((s) => s.parents.length === 0).length !== 1) {
-        refuse(`imported versions of '${name}' do not share a common genesis step`);
-    }
-    const ordered = (() => {
-        try {
-            const entries: ReleaseEntry[] = steps.map((s) => ({ hash: s.hash, prevs: [...s.parents], payload: {} }));
-            return canonicalEntryOrder(entries).map((e) => byHash.get(e.hash)!);
-        } catch (err) {
-            return refuse(messageOf(err));
-        }
-    })();
-    const listed = versions.map((v) => byHash.get(hashOfVersion.get(v)!)!);
-    for (const step of listed) {
-        const ancestors = ancestorSteps(ordered, step.hash);
-        for (const other of listed) {
-            if (other.hash !== step.hash && ancestors.has(other.hash)) {
-                refuse(`imported versions of '${name}' are not concurrent: '${other.version}' is in the past of '${step.version}' (keep only '${step.version}')`);
-            }
-        }
-    }
-    const keep = new Set<B64Hash>();
-    for (const step of listed) {
-        keep.add(step.hash);
-        for (const ancestor of ancestorSteps(ordered, step.hash)) keep.add(ancestor);
-    }
-    return ordered.filter((step) => keep.has(step.hash));
-}
-
-// The listed versions with any version in another's causal past removed.
-export function maximalImportedVersions(steps: SchemaReleaseStep[], versions: string[]): string[] {
-    const byVersion = new Map<string, SchemaReleaseStep>();
-    for (const step of steps) byVersion.set(step.version, step);
-    return versions.filter((version) => {
-        const step = byVersion.get(version);
-        if (step === undefined) return true;
-        return !versions.some((other) => {
-            if (other === version) return false;
-            const later = byVersion.get(other);
-            return later !== undefined && ancestorSteps(steps, later.hash).has(step.hash);
-        });
-    });
-}
-
-function ancestorSteps(steps: SchemaReleaseStep[], hash: B64Hash): Set<B64Hash> {
-    const byHash = new Map(steps.map((s) => [s.hash, s]));
-    const out = new Set<B64Hash>();
-    const queue = [...(byHash.get(hash)?.parents ?? [])];
-    while (queue.length > 0) {
-        const next = queue.pop()!;
-        if (out.has(next)) continue;
-        out.add(next);
-        for (const parent of byHash.get(next)?.parents ?? []) queue.push(parent);
-    }
-    return out;
+    if (upstream.get(table)?.columns[column] === undefined) return message;
+    return `${message} (precede ADD COLUMN ${table}.${column} with DROP COLUMN ${table}.${column}, or remove the ADD COLUMN if upstream newly adopted a column the fork already had)`;
 }
 
 function explainLabel(issue: SourceIssue): SourceIssue {
-    const match = /Unknown variable '\$([^']+)'/.exec(issue.message);
+    // a label in a value (`CREATORS ($x)`), or after BY
+    const match = /Unknown variable '\$([^']+)'/.exec(issue.message) ?? /Unknown key '([^']+)'/.exec(issue.message);
     if (match === null) return issue;
     return { ...issue, message: `$${match[1]} is not a key in your keystore (${SOURCE_FILE} names keys by their keystore labels)` };
 }
@@ -342,21 +344,31 @@ function messageOf(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }
 
-// A BY that matches the signer is dropped before evaluation. The scratch
-// runtime signs with a stand-in under the signer's label, and a #prefix of
-// the real key id does not resolve there. The selected author is that stand-in.
+// The text the scratch runtime evaluates. Both edits keep every other
+// character where it was, so its diagnostics point into the file.
+//   - A catalog BY that matches the signer is dropped. The scratch runtime
+//     signs with a stand-in under the signer's label, and a #prefix of the
+//     real key id does not resolve there. The selected author is that stand-in.
+//   - The ALTER SCHEMA statements are blanked: they are on imports, and
+//     readImport has applied them.
 function textForEval(text: string, script: AstScript): string {
+    let out = text;
+    const blank = (start: number, end: number) => {
+        out = out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, ' ') + out.slice(end);
+    };
     for (const statement of script.statements) {
+        if (statement.kind === 'alter-schema') {
+            const semicolon = /^\s*;/.exec(text.slice(statement.span.end));
+            blank(statement.span.start, statement.span.end + (semicolon?.[0].length ?? 0));
+        }
         if (statement.kind !== 'create-catalog' || statement.author === undefined) continue;
         const author = statement.author;
         let start = author.span.start;
         while (start > 0 && /\s/.test(text[start - 1] ?? '')) start -= 1;
-        if (text.slice(start - 2, start).toUpperCase() !== 'BY') return text;
-        start -= 2;
-        while (start > 0 && /\s/.test(text[start - 1] ?? '')) start -= 1;
-        return text.slice(0, start) + text.slice(author.span.end);
+        if (text.slice(start - 2, start).toUpperCase() !== 'BY') continue;
+        blank(start - 2, author.span.end);
     }
-    return text;
+    return out;
 }
 
 // The version CREATE CATALOG is bound with: its VERSION, or the default. A
@@ -384,6 +396,8 @@ function checkSourceForms(script: AstScript, file: string, signer: string, keys:
     const names = new Set<string>();
     const inlineNames = new Set<string>();
     const importedNames = new Set<string>();
+    // Imported schema -> the name its ALTER SCHEMA statements fork it to.
+    const forkNames = new Map<string, string>();
     let catalogs = 0;
     for (const statement of script.statements) {
         if (statement.kind === 'create-schema' || statement.kind === 'import-schema') {
@@ -392,16 +406,9 @@ function checkSourceForms(script: AstScript, file: string, signer: string, keys:
             names.add(statement.name);
             if (statement.kind === 'create-schema') inlineNames.add(statement.name);
             else importedNames.add(statement.name);
-            const stated = statement.kind === 'create-schema' ? (statement.version !== undefined ? [statement.version] : []) : statement.versions;
-            for (const version of stated) {
-                if (isPatchVersion(version)) issues.push({ message: `VERSION '${version}': ${PATCH_VERSION_RESERVED}`, where: at(statement.span) });
-            }
         } else if (statement.kind === 'create-catalog') {
             catalogs += 1;
             if (catalogs > 1) issues.push({ message: `${file} holds one CREATE CATALOG`, where: at(statement.span) });
-            if (statement.version !== undefined && isPatchVersion(statement.version)) {
-                issues.push({ message: `VERSION '${statement.version}': ${PATCH_VERSION_RESERVED}`, where: at(statement.span) });
-            }
             if (expect.version !== undefined && statement.version !== undefined && statement.version !== expect.version) {
                 issues.push({
                     message: `CREATE CATALOG: VERSION '${statement.version}' does not match the release version '${expect.version}'`,
@@ -443,11 +450,23 @@ function checkSourceForms(script: AstScript, file: string, signer: string, keys:
                     where: at(statement.span),
                 });
             } else {
-                if (statement.version !== undefined) issues.push({ message: 'remove VERSION; a local patch is versioned by the catalog release', where: at(statement.span) });
-                if (statement.params !== undefined && statement.params.length > 0) issues.push({ message: 'remove PARAMS; a local patch cannot declare schema parameters', where: at(statement.span) });
+                // A catalog never extends an imported schema's own line: what it
+                // changes is a fork, whatever key signs the release.
+                const name = statement.schema.text;
+                const fork = forkNames.get(name);
+                if (statement.fork === undefined) {
+                    issues.push({ message: `ALTER SCHEMA ${name} changes an imported schema, which makes a fork of it: add FORK TO <name>, the name the fork goes by`, where: at(statement.span) });
+                } else if (fork !== undefined && fork !== statement.fork) {
+                    issues.push({ message: `ALTER SCHEMA ${name}: FORK TO ${statement.fork} and FORK TO ${fork} name two forks, and the catalog has ${name} on one`, where: at(statement.span) });
+                } else {
+                    forkNames.set(name, statement.fork);
+                }
+                if (statement.version !== undefined) issues.push({ message: 'remove VERSION; the release gives the fork the next version above the imported ones', where: at(statement.span) });
+                if (statement.params !== undefined && statement.params.length > 0) issues.push({ message: 'remove PARAMS; a fork written from here cannot declare schema parameters', where: at(statement.span) });
                 if (statement.note !== undefined) issues.push({ message: 'remove NOTE; the catalog release supplies it', where: at(statement.span) });
                 if (statement.author !== undefined) issues.push({ message: "remove BY; the release is signed with rpack.json's key", where: at(statement.span) });
-                if (statement.at !== undefined) issues.push({ message: 'remove AT; a local patch applies on the imported schema', where: at(statement.span) });
+                if (statement.at !== undefined) issues.push({ message: 'remove AT; the fork is written on the imported versions', where: at(statement.span) });
+                if (statement.base !== undefined) issues.push({ message: 'remove BASE; the fork is written on the imported versions', where: at(statement.span) });
             }
         } else {
             issues.push({
@@ -534,10 +553,14 @@ export type ReadNext = {
     rules: Map<string, HandRule[]>;
 };
 
-// `views` gives the parents' view of each schema by name.
+// A schema as the release's parents have it: its view there, and what a
+// RESTORE would bring back.
+export type NextParent = { view: RSchemaView; restorable?: Restorable };
+
+// `parents` gives each schema of the release's parents by name.
 export function readNext(
     text: string,
-    views: (schema: string) => RSchemaView | undefined,
+    parents: (schema: string) => NextParent | undefined,
     file = UPGRADE_MANUAL_FILE,
     extraParams?: (schema: string) => Set<string> | undefined,
 ): ReadNext {
@@ -559,7 +582,10 @@ export function readNext(
         if (statement.author !== undefined) issues.push({ message: "remove BY; the release is signed with rpack.json's key", where });
         if (statement.at !== undefined) issues.push({ message: "remove AT; the rules apply at the release's parents", where });
         if (statement.note !== undefined) issues.push({ message: "remove NOTE; the note in version.json sets it", where });
-        if (views(name) === undefined) {
+        if (statement.fork !== undefined || statement.base !== undefined) {
+            issues.push({ message: `remove FORK TO and BASE; a fork of an imported schema is stated in ${SOURCE_FILE}`, where });
+        }
+        if (parents(name) === undefined) {
             issues.push({ message: `schema ${name} is not in the release's parents; a new schema is created from ${SOURCE_FILE} alone`, where });
             continue;
         }
@@ -572,13 +598,13 @@ export function readNext(
 
     const rules = new Map<string, HandRule[]>();
     for (const [name, list] of exprs) {
-        const view = views(name)!;
+        const { view, restorable } = parents(name)!;
         const paramSet = new Set<string>(view.getParams().map((p) => p.name));
         for (const p of extraParams?.(name) ?? []) paramSet.add(p);
         for (const p of compileSchemaParamDecls(declaredParams.get(name), true)) paramSet.add(p.name);
         let compiled: MigrationRule[];
         try {
-            compiled = compileMigrationRules(list, buildAlterColumnsOf(view, list), paramSet.size > 0 ? paramSet : undefined);
+            compiled = compileMigrationRules(list, buildAlterColumnsOf(view, list, restorable), paramSet.size > 0 ? paramSet : undefined, restorable);
         } catch (err) {
             throw new SourceError([{ message: `ALTER SCHEMA ${name}: ${messageOf(err)}`, where: whereOf(file, list[0]?.span) }]);
         }

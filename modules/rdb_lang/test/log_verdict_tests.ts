@@ -18,7 +18,7 @@ async function voidedInsertEnv(): Promise<LangEnv> {
     const admin = await newIdentity();
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA shop CREATORS ($admin) AS (
+        CREATE SCHEMA shop BY $admin AS (
           TABLE caps (
             label string PUB
           ) ALLOW all IF true,
@@ -147,10 +147,10 @@ export const logVerdictTests = {
                 const carol = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, carol, me: admin } });
                 await env.run(`
-                    CREATE SCHEMA ids CREATORS ($admin) AS (
+                    CREATE SCHEMA ids BY $admin AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
                     );
-                    CREATE SCHEMA docs CREATORS ($admin) AS (
+                    CREATE SCHEMA docs BY $admin AS (
                       TABLE admins (key string PUB) CONCURRENT DELETES ALLOW all IF true
                     );
                     CREATE CATALOG cat VERSION '1.0.0' AS (
@@ -183,7 +183,7 @@ export const logVerdictTests = {
                 const admin = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, me: admin } });
                 await env.run(`
-                    CREATE SCHEMA users_schema CREATORS ($admin) AS (
+                    CREATE SCHEMA users_schema BY $admin AS (
                       TABLE identities (
                         keyId string PUB READONLY,
                         publicKey string PUB READONLY,
@@ -253,8 +253,8 @@ export const logVerdictTests = {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA shop CREATORS ($dev) AS (TABLE products (sku string) ALLOW all IF true);
-                    CREATE SCHEMA notes CREATORS ($dev) AS (TABLE notes (text string) ALLOW all IF true);
+                    CREATE SCHEMA shop BY $dev AS (TABLE products (sku string) ALLOW all IF true);
+                    CREATE SCHEMA notes BY $dev AS (TABLE notes (text string) ALLOW all IF true);
                     CREATE CATALOG shop_catalog VERSION '1.0.0' AS (TABLEGROUP shop_prod USING SCHEMA shop);
                     CREATE DATABASE shop_db USING CATALOG shop_catalog;
                     ALTER SCHEMA shop AS (ADD COLUMN products.price integer DEFAULT 0);

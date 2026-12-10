@@ -945,6 +945,13 @@ export class RTableGroupImpl implements RTableGroupContract {
     // row pointing at a deleted row through one goes too (chains and
     // self-references). Rows pointing at a deleted row through an FK that
     // already held stay, as after any delete.
+    //
+    // A table the deploy BRINGS BACK (a restore, or a discarded drop) is not
+    // new: it holds the rows it had. As a target it is read as the deployed
+    // schema will read it, so the rows that point at its rows stay. Its own
+    // rows, and the values of a column that comes back, are not checked: their
+    // foreign keys held when they were written, and a target that went since
+    // is a delete like any other.
     private async fkAdoptionKills(payload: RefAdvancePayload, at: Version): Promise<DeployKills> {
         const before = await this.resolveSchemaView(at);
         const deployed = await this.schemaVersionWith(extractRefVersion(payload));
@@ -953,6 +960,13 @@ export class RTableGroupImpl implements RTableGroupContract {
         const kept = (table: string): boolean => {
             const incarnation = before.getTableIncarnation(table);
             return incarnation !== undefined && incarnation === after.getTableIncarnation(table);
+        };
+        const broughtBack = (table: string): boolean => !kept(table) && after.hasReturned(table);
+        // A target row is live when its table is kept and has the row at `at`,
+        // or when its table comes back with it.
+        const targetLive = async (table: string, rowId: B64Hash): Promise<boolean> => {
+            if (kept(table)) return (await this.makeTable(table).getView(at, at)).hasRow(rowId);
+            return broughtBack(table) && await this.tableViewUnder(table, at, after).hasRow(rowId);
         };
 
         const adopted: { table: string; incarnation: IncarnationId; fks: [string, string][] }[] = [];
@@ -986,7 +1000,7 @@ export class RTableGroupImpl implements RTableGroupContract {
                 for (const [column, target] of fks) {
                     const value = row.values[column];
                     if (value === undefined) continue;   // nullable / absent: unconstrained
-                    if (typeof value !== 'string' || !await this.adoptedTargetLive(target, value, at, kept)) {
+                    if (typeof value !== 'string' || !await this.adoptedTargetLive(target, value, at, targetLive)) {
                         kill(table, rowId);
                         break;
                     }
@@ -1016,13 +1030,26 @@ export class RTableGroupImpl implements RTableGroupContract {
         return kills;
     }
 
-    private async adoptedTargetLive(targetRef: string, rowId: B64Hash, at: Version, kept: (table: string) => boolean): Promise<boolean> {
+    private async adoptedTargetLive(
+        targetRef: string, rowId: B64Hash, at: Version, localTargetLive: (table: string, rowId: B64Hash) => Promise<boolean>,
+    ): Promise<boolean> {
         const [groupName, table] = splitTableRef(targetRef);
         if (groupName !== undefined) {
             const view = await this.resolveSchemaForeignTableView(groupName, table, at, at);
             return view !== undefined && await view.hasRow(rowId);
         }
-        return kept(table) && await (await this.makeTable(table).getView(at, at)).hasRow(rowId);
+        return localTargetLive(table, rowId);
+    }
+
+    // The view of a member table at `at` as `schema` reads it, in place of the
+    // schema the group has there. For a table that a deploy brings back: it is
+    // not live under the schema before the deploy, and the deploy has to see
+    // the rows it will show.
+    private tableViewUnder(table: string, at: Version, schema: RSchemaView): RTableViewImpl {
+        const underSchema = Object.create(this.makeTable(table), {
+            resolveSchemaView: { value: async () => schema },
+        });
+        return new RTableViewImpl(underSchema, at, at, freshVerdictEvaluation());
     }
 
     // Observe a bound foreign group at `refVersion`: a BARRIER ref-advance of

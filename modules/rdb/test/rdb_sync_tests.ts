@@ -121,7 +121,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 // A schema of its own for a group added by a later release.
 async function extraSchema(ctx: RContext, dev: OwnIdentity, name: string): Promise<RSchemaImpl> {
     return (await ctx.createObject(await RSchemaImpl.create({
-        name, creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], tables: [openTable('x', { v: { type: 'string' } })],
+        name, author: dev, tables: [openTable('x', { v: { type: 'string' } })],
     }))) as RSchemaImpl;
 }
 
@@ -390,7 +390,7 @@ export const rdbSyncTests = {
                 const mesh = createStubMesh();
                 const dev = await makeIdentity();
                 const absentInit = await RSchemaImpl.create({
-                    name: 'rdb13:absent', creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }],
+                    name: 'rdb13:absent', author: dev,
                     tables: [openTable('t', { name: { type: 'string' } })],
                 });
                 const absentId = rootIdOf(absentInit);

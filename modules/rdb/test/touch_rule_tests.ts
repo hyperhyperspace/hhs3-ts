@@ -119,7 +119,7 @@ async function createFixture(): Promise<Fixture> {
     const admin = fixedAdmin();
     const schemaInit = await RSchemaImpl.create({
         name: 'touchrule:schema',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [capsTable],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -728,7 +728,7 @@ const touchRuleTests = {
                     restrictions: [{ on: 'all', rule: { p: 'true' } }],
                 };
                 const schema = (await ctx.createObject(await RSchemaImpl.create({
-                    name: 'touchrule:xy', creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }], tables: [xy],
+                    name: 'touchrule:xy', author: admin, tables: [xy],
                 }))) as RSchemaImpl;
                 const pinned = await (await schema.getScopedDag()).getFrontier();
                 const group = (await ctx.createObject(await RTableGroupImpl.create({

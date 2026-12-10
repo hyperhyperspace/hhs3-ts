@@ -140,7 +140,7 @@ export async function buildCatalog(spec: FixtureSpec): Promise<BuiltCatalog> {
             if (reused === undefined) throw new Error(`fixture group '${group.name}' reuses the schema of unknown '${group.schemaOf}'`);
             schemaId = reused;
         } else {
-            const payload = await RSchemaImpl.create({ name: `${name}:${group.name}`, creators, tables: group.tables ?? [] });
+            const payload = await RSchemaImpl.create({ name: `${name}:${group.name}`, author: spec.dev, tables: group.tables ?? [] });
             schemaPayloads.set(group.name, payload);
             schemaId = rootIdOf(payload);
         }

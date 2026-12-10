@@ -185,7 +185,7 @@ async function buildGroup(name: string, tables: TableDef[], opts: { anonymous?: 
     const admin = await makeIdentity(opts.hashSuite ?? hashSuite);
     const schemaInit = await RSchemaImpl.create({
         name,
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [...tables, usersSchemaTables().find((t) => t.name === IDENTITIES_TABLE)!],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;

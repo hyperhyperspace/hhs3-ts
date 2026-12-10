@@ -101,7 +101,7 @@ async function schemaVersionOn(replica: Replica, groupId: B64Hash): Promise<stri
 async function laterGroup(dev: OwnIdentity, catalogName: string, name: string) {
     const schemaPayload = await RSchemaImpl.create({
         name: `${catalogName}:${name}`,
-        creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }],
+        author: dev,
         tables: [openTable('t', { name: { type: 'string' } })],
     });
     const schemaId = rootIdOf(schemaPayload);
@@ -442,7 +442,7 @@ async function testPostGenesisSchemaPinMaterializes() {
     const dev = await makeIdentity();
     const schemaPayload = await RSchemaImpl.create({
         name: 'full11:main',
-        creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }],
+        author: dev,
         tables: [openTable('t', { name: { type: 'string' } })],
     });
     const schemaId = rootIdOf(schemaPayload);

@@ -34,7 +34,7 @@ async function createEnv(tables: TableDef[]) {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'opdelta:test_schema',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables,
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -199,7 +199,7 @@ export const opDeltaTests = {
                 const p = await makeIdentity();
                 const usersSchemaInit = await RSchemaImpl.create({
                     name: USERS_SCHEMA_NAME,
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables: usersSchemaTables(),
                 });
                 const usersSchema = (await ctx.createObject(usersSchemaInit)) as RSchemaImpl;
@@ -223,7 +223,7 @@ export const opDeltaTests = {
 
                 const appSchemaInit = await RSchemaImpl.create({
                     name: 'opdelta:app',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables: [open('notes', { body: { type: 'string' } })],
                 });
                 const appSchema = (await ctx.createObject(appSchemaInit)) as RSchemaImpl;

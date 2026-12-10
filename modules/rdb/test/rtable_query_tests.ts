@@ -75,7 +75,7 @@ async function createLedgerGroup() {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'finance',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [ledgerTable()],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -96,7 +96,7 @@ async function createTicketsGroup() {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'tracker',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [ticketsTable()],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -136,7 +136,7 @@ async function createNotesGroup(authors: OwnIdentity[]) {
     const admin = await makeIdentity();
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: 'notebook',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [notesTable(), identitiesTableDef()],
     }))) as RSchemaImpl;
     const group = (await ctx.createObject(await RTableGroupImpl.create({
@@ -156,7 +156,7 @@ async function createItemsGroup(authors?: OwnIdentity[]) {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'inventory',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: authors === undefined ? [itemsTable()] : [itemsTable(), identitiesTableDef()],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;

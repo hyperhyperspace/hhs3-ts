@@ -781,6 +781,17 @@ export function validateMigrationRule(rule: MigrationRule): ValidateReason {
             if (!isValidName(rule.column)) return invalidNameReason(rule.column, 'column');
             return undefined;
         }
+        case 'restore-table': {
+            if (!isValidName(rule.table)) return invalidNameReason(rule.table, 'table');
+            return undefined;
+        }
+        case 'restore-column': {
+            // whether the column takes a backfill depends on its definition,
+            // which the rule does not carry: see validate_ops.ts
+            if (!isValidName(rule.table)) return invalidNameReason(rule.table, 'table');
+            if (!isValidName(rule.column)) return invalidNameReason(rule.column, 'column');
+            return undefined;
+        }
         case 'set-concurrent-deletes': {
             if (!isValidName(rule.table)) return invalidNameReason(rule.table, 'table');
             return undefined;
@@ -809,7 +820,6 @@ export function validateRSchemaPayloadFormat(payload: json.Literal): ValidationR
         if (!json.checkFormat(createRSchemaFormat, payload)) return validationFailure("RSchema create payload format is invalid");
         const create = payload as CreateRSchemaPayload;
         if (!isValidSemver(create.version)) return validationFailure(`RSchema create version '${create.version}' is not a semver`);
-        if (create.creators.length === 0) return validationFailure("RSchema create payload must have at least one creator");
         if (create.params !== undefined) {
             if (create.params.length === 0) return validationFailure("RSchema create params must be omitted when empty");
             const paramsReason = validateSchemaParams(create.params, false);
@@ -831,7 +841,15 @@ export function validateRSchemaPayloadFormat(payload: json.Literal): ValidationR
             const paramsReason = validateSchemaParams(update.params, true);
             if (paramsReason !== undefined) return validationFailure(`schema-update params are invalid: ${paramsReason}`);
         }
-        if (update.migration.length === 0 && (update.params === undefined || update.params.length === 0)) {
+        if (update.name !== undefined && !isValidSchemaName(update.name)) {
+            return validationFailure(`schema-update fork name '${update.name}' is invalid`);
+        }
+        if (update.base !== undefined && json.isEmptySet(update.base)) {
+            return validationFailure("schema-update base must be omitted when empty");
+        }
+        // An update changes something: it has rules, new parameters or a base.
+        // With a base and no rules it is a merge back.
+        if (update.migration.length === 0 && update.params === undefined && update.base === undefined) {
             return validationFailure("schema-update migration is empty");
         }
         for (const [index, rule] of update.migration.entries()) {

@@ -32,7 +32,7 @@ async function frontierOf(obj: { getScopedDag(): Promise<{ getFrontier(): Promis
 async function branchySchema(ctx: RContext, dev: OwnIdentity) {
     const init = await RSchemaImpl.create({
         name: 'gate:schema',
-        creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }],
+        author: dev,
         tables: [{ name: 'items', columns: { name: { type: 'string' } } }],
     });
     const schema = (await ctx.createObject(init)) as RSchemaImpl;

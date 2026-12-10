@@ -14,7 +14,7 @@ import { dumpCatalog, dumpDatabase } from "../src/reverse/dump.js";
 import { createLangEnv, LangEnv, newIdentity } from "./lang_env.js";
 
 const USERS_SCHEMA = `
-CREATE SCHEMA users_schema CREATORS ($dev) AS (
+CREATE SCHEMA users_schema BY $dev AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -27,7 +27,7 @@ CREATE SCHEMA users_schema CREATORS ($dev) AS (
   ) CONCURRENT DELETES
     ALLOW insert IF EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );
-CREATE SCHEMA docs_schema CREATORS ($dev) AS (
+CREATE SCHEMA docs_schema BY $dev AS (
   TABLE docs (
     body string
   ) ALLOW insert IF EXISTS (users.caps WHERE label = 'writer' AND grantee = $author)
@@ -170,7 +170,7 @@ export const catalogLangTests = {
                 const catalog = await env.catalog('app');
                 const genesis = catalog.getId();
                 await env.run(`
-                    CREATE SCHEMA notes_schema CREATORS ($dev) AS (TABLE notes (text string) ALLOW all IF true);
+                    CREATE SCHEMA notes_schema BY $dev AS (TABLE notes (text string) ALLOW all IF true);
                     ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA notes_schema);
                 `);
                 const [other] = await env.run(`ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP more USING SCHEMA notes_schema) AT {#${genesis}};`);
@@ -197,7 +197,7 @@ export const catalogLangTests = {
                 const env = await appEnv(a);
                 const catalog = await env.catalog('app');
                 await env.run(`
-                    CREATE SCHEMA notes_schema CREATORS ($dev) AS (TABLE notes (text string) ALLOW all IF true);
+                    CREATE SCHEMA notes_schema BY $dev AS (TABLE notes (text string) ALLOW all IF true);
                     ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA notes_schema);
                     ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP more USING SCHEMA notes_schema) AT {#${catalog.getId()}};
                     ALTER CATALOG app VERSION '1.2.0' AT LATEST;
@@ -277,7 +277,7 @@ export const catalogLangTests = {
                 const env = await appEnv(a);
                 env.vars['me'] = a.dev;
                 await env.run(`
-                    CREATE SCHEMA misc CREATORS ($dev) AS (TABLE notes (text string) ALLOW all IF true);
+                    CREATE SCHEMA misc BY $dev AS (TABLE notes (text string) ALLOW all IF true);
                     CREATE CATALOG other VERSION '1.0.0' AS (TABLEGROUP users USING SCHEMA misc);
                 `);
                 env.vars['me'] = a.admin;
@@ -303,8 +303,8 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await createLangEnv({ vars: { ...a, me: a.dev } });
                 await env.run(`
-                    CREATE SCHEMA plain CREATORS ($dev) AS (TABLE t (x string) ALLOW all IF true);
-                    CREATE SCHEMA pinned CREATORS ($dev) VERSION '1.0.0' AS (TABLE t (x string) ALLOW all IF true);
+                    CREATE SCHEMA plain BY $dev AS (TABLE t (x string) ALLOW all IF true);
+                    CREATE SCHEMA pinned BY $dev VERSION '1.0.0' AS (TABLE t (x string) ALLOW all IF true);
                 `);
                 const plain = await env.schema('plain');
                 const pinned = await env.schema('pinned');
@@ -370,7 +370,7 @@ export const catalogLangTests = {
                 const schemaSource = async (name: string) => {
                     const view = await (await env.schema(name)).getView();
                     return renderSourceSchema({
-                        name, creators: view.getCreators(), tables: view.getTableNames().map((t) => view.getTable(t)!),
+                        name, author: view.getAuthor(), tables: view.getTableNames().map((t) => view.getTable(t)!),
                     }, labels);
                 };
                 const catalogView = await (await env.catalog('app')).getView();
@@ -390,8 +390,10 @@ export const catalogLangTests = {
                     name: 'app', creators: catalogView.getCreators(), params: [...genesis.params.values()], groups,
                 }, labels);
                 const source = `${await schemaSource('users_schema')}\n\n${await schemaSource('docs_schema')}\n\n${catalogSource}\n`;
-                assertTrue(!source.includes('VERSION') && !source.includes(' AT ') && !source.includes(' BY '), 'no VERSION, AT or BY');
-                assertTrue(source.includes('CREATORS ($dev)'), 'creators render as labels');
+                assertTrue(!source.includes('VERSION') && !source.includes(' AT '), 'no VERSION or AT');
+                assertTrue(!catalogSource.includes(' BY '), 'the catalog names no signer: whoever releases it signs');
+                assertTrue(source.includes('CREATE SCHEMA users_schema BY $dev AS ('), 'a schema names its author, as a label');
+                assertTrue(catalogSource.includes('CREATORS ($dev)'), 'the catalog\'s creators render as labels');
 
                 const parsed = parseScript(source, { catalogVersionOptional: true });
                 assertTrue(parsed.ok, 'the source parses in source mode');
@@ -465,7 +467,7 @@ export const catalogLangTests = {
             invoke: async () => {
                 const a = await actors();
                 const env = await appEnv(a);
-                await env.run('CREATE SCHEMA notes_schema CREATORS ($dev) AS (TABLE notes (body string));');
+                await env.run('CREATE SCHEMA notes_schema BY $dev AS (TABLE notes (body string));');
 
                 const restriction = await env.fail(`ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP loose USING SCHEMA users_schema);`);
                 assertTrue(restriction.includes('ALLOW insert IF on caps reads $author, which needs USING IDENTITIES'), restriction);
@@ -666,7 +668,7 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await appEnv(a);
                 await env.run(`
-                    CREATE SCHEMA notes_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA notes_schema BY $dev AS (
                       TABLE notes (body string) ALLOW all IF true,
                       TABLE admins (key string PUB) ALLOW all IF true
                     );
@@ -745,11 +747,11 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await appEnv(a);
                 await env.run(`
-                    CREATE SCHEMA blog_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA blog_schema BY $dev AS (
                       TABLE posts (title string PUB),
                       TABLE photos (url string PUB)
                     );
-                    CREATE SCHEMA comments_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA comments_schema BY $dev AS (
                       TABLE comments (
                         item string READONLY REFERENCES target.subject,
                         body string
@@ -958,7 +960,7 @@ export const catalogLangTests = {
                 const env = await createLangEnv({ vars: { ...a, bob, carol, me: a.dev } });
                 // a doc may be written by a writer or a manager of its resource, or of every resource
                 await env.run(`
-                    CREATE SCHEMA grants_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA grants_schema BY $dev AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE grants (grantee string PUB READONLY, label string PUB READONLY, resource string PUB READONLY)
                         ALLOW all IF true,

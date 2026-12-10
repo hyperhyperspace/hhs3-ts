@@ -68,7 +68,7 @@ export async function runIngestPlannerSweep(options: ResolvedFuzzSweepOptions): 
         const writer = await makeIdentity();
         const schemaInit = await RSchemaImpl.create({
             name: `planner:ingest_${seed}`,
-            creators: [{ keyId: writer.keyId, publicKey: writer.publicKey }],
+            author: writer,
             tables: [
                 open('posts', { title: { type: 'string' }, note: { type: 'string', nullable: true } }),
                 open('comments', {

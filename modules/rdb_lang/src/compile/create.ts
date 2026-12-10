@@ -104,7 +104,7 @@ async function compileCreateSchema(bound: BoundCreateSchema): Promise<CreatePlan
     const payload = await RSchemaImpl.create({
         name: bound.ast.name,
         version: bound.version,
-        creators: bound.creators,
+        author: bound.author,
         ...(params.length > 0 ? { params } : {}),
         tables: bound.ast.tables.map((table) => compileTable(table, {
             gated: { name: table.name, columns: columnSetFromTableDecl(table) },

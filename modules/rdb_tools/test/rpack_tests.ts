@@ -12,7 +12,7 @@ const hashSuite = createBasicCrypto().hash(HASH_SHA256);
 
 const SOURCE = `-- The editor app.
 
-CREATE SCHEMA hhs:user CREATORS ($dev) AS (
+CREATE SCHEMA hhs:user BY $dev AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -26,7 +26,7 @@ CREATE SCHEMA hhs:user CREATORS ($dev) AS (
     ALLOW insert IF EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );
 
-CREATE SCHEMA hhs:doc CREATORS ($dev) AS (
+CREATE SCHEMA hhs:doc BY $dev AS (
   -- the pages of a document
   TABLE pages (
     title string,
@@ -232,11 +232,11 @@ export const rpackTests = [
                 await fs.mkdir(schemaRepo);
                 await fs.mkdir(catRepo);
 
-                const rpackSchema = (args: string[], at = schemaRepo) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args]);
+                const rpackSchema = (args: string[], at = schemaRepo, input?: string) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
                 const rpackCat = (args: string[], input?: string, at = catRepo) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
 
                 // 1. Schema repo: init --schema, new 1.0.0, stage refusal, release, publish
-                ok(await rpackSchema(['init', '--schema', 'hhs:comments']), 'rpack init --schema');
+                ok(await rpackSchema(['init', '--schema', 'hhs:comments', '--key', 'dev']), 'rpack init --schema');
                 ok(await rpackSchema(['new', '1.0.0']), 'rpack new 1.0.0 in schema repo');
                 const stageRefusal = await rpackSchema(['stage'], join(schemaRepo, 'work', '1.0.0'));
                 assertEquals(stageRefusal.code, 1, 'rpack stage in schema repo fails');
@@ -251,7 +251,7 @@ export const rpackTests = [
 );
 `;
                 await fs.writeFile(join(schemaRepo, 'work', '1.0.0', 'target-schema.sql'), comments100);
-                ok(await rpackSchema(['release'], join(schemaRepo, 'work', '1.0.0')), 'keyless release of schema 1.0.0');
+                ok(await rpackSchema(['release', '--passphrase-stdin'], join(schemaRepo, 'work', '1.0.0'), 'pw\n'), 'release of schema 1.0.0, signed by its key');
                 ok(await rpackSchema(['publish', '--registry', registry]), 'publish schema 1.0.0');
 
                 // 2. Catalog repo: init, new 1.0.0, import hhs:comments, release, publish
@@ -262,7 +262,7 @@ export const rpackTests = [
 
                 const blog100 = `IMPORT SCHEMA hhs:comments VERSION '1.0.0';
 
-CREATE SCHEMA blog:user CREATORS ($dev) AS (
+CREATE SCHEMA blog:user BY $dev AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -270,7 +270,7 @@ CREATE SCHEMA blog:user CREATORS ($dev) AS (
   ) IDENTITY PROVIDER
 );
 
-CREATE SCHEMA blog:posts CREATORS ($dev) AS (
+CREATE SCHEMA blog:posts BY $dev AS (
   TABLE articles (
     title string PUB
   )
@@ -312,7 +312,7 @@ CREATE CATALOG blog CREATORS ($dev) PARAMS (:admin identity) AS (
                     ok(await rpackSchema(['new', '1.1.0']), 'new schema 1.1.0');
                     await fs.writeFile(join(schemaRepo, 'work', '1.1.0', 'target-schema.sql'),
                         comments100.replace('len integer READONLY\n', 'len integer READONLY,\n    pinned boolean NULL\n'));
-                    ok(await rpackSchema(['release'], join(schemaRepo, 'work', '1.1.0')), 'release schema 1.1.0');
+                    ok(await rpackSchema(['release', '--passphrase-stdin'], join(schemaRepo, 'work', '1.1.0'), 'pw\n'), 'release schema 1.1.0');
                     ok(await rpackSchema(['publish', '--registry', registry]), 'publish schema 1.1.0');
 
                     ok(await rpackCat(['new', '1.1.0']), 'new blog 1.1.0');
@@ -349,17 +349,18 @@ CREATE CATALOG blog CREATORS ($dev) PARAMS (:admin identity) AS (
                 await fs.mkdir(catRepo);
                 const schemaFolder = join(schemaRepo, 'work', '1.0.0');
                 const catFolder = join(catRepo, 'work', '1.0.0');
-                const rpackSchema = (args: string[], at = schemaRepo) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args]);
+                const rpackSchema = (args: string[], at = schemaRepo, input?: string) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
                 const rpackCat = (args: string[], input?: string, at = catRepo) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
 
                 // A schema and a catalog that imports it, both released and published
                 const notes = 'CREATE SCHEMA hhs:notes AS (\n  TABLE notes (\n    body string PUB\n  )\n);\n';
-                ok(await rpackSchema(['init', '--schema', 'hhs:notes']), 'rpack init --schema');
+                ok(await rpackSchema(['init', '--schema', 'hhs:notes', '--key', 'dev']), 'rpack init --schema');
                 ok(await rpackSchema(['new', '1.0.0']), 'rpack new 1.0.0 in the schema repo');
                 await fs.writeFile(join(schemaFolder, 'target-schema.sql'), notes);
-                ok(await rpackSchema(['release'], schemaFolder), 'release the schema');
+                ok(await rpackSchema(['release', '--passphrase-stdin'], schemaFolder, 'pw\n'), 'release the schema');
                 ok(await rpackSchema(['publish', '--registry', registry]), 'publish the schema');
-                const [old] = await fs.readdir(join(registry, 'hhs', 'notes'));
+                const packs = async (dir: string) => (await fs.readdir(dir)).filter((name) => name.endsWith('.rpack'));
+                const [old] = await packs(join(registry, 'hhs', 'notes'));
 
                 ok(await rpackCat(['init', 'blog', '--key', 'dev']), 'rpack init blog');
                 ok(await rpackCat(['new', '1.0.0']), 'rpack new 1.0.0 in blog');
@@ -372,24 +373,27 @@ CREATE CATALOG blog CREATORS ($dev) PARAMS (:admin identity) AS (
 
                 // The schema is re-released with a column
                 await fs.writeFile(join(schemaFolder, 'target-schema.sql'), notes.replace('body string PUB', 'body string PUB,\n    pinned boolean NULL'));
-                const redone = await rpackSchema(['release', '--force'], schemaFolder);
+                // The first release is the schema's create, so the re-release makes another schema under the name
+                const redone = await rpackSchema(['release', '--force', '--passphrase-stdin'], schemaFolder, 'pw\n');
                 ok(redone, 'rpack release --force in the schema repo');
                 assertTrue(redone.stdout.includes('rpack publish --force replaces it there'), `the re-release names the next command (${redone.stdout})`);
 
                 // publish: refused, then --force
                 const refused = await rpackSchema(['publish', '--registry', registry]);
                 assertEquals(refused.code, 1, 'publishing over the old release fails');
-                assertTrue(refused.stderr.includes(`(hhs/notes/${old}): rpack publish --force replaces it`), `and names the file and the flag (${refused.stderr})`);
+                assertTrue(refused.stderr.includes("'hhs:notes' in the registry is another schema") && refused.stderr.includes(`in hhs/notes/${old}: rpack publish --force replaces it`),
+                    `and names the file and the flag (${refused.stderr})`);
                 const forced = await rpackSchema(['publish', '--registry', registry, '--force']);
                 ok(forced, 'rpack publish --force');
                 assertTrue(forced.stdout.includes(`removed hhs/notes/${old} from the registry`), `it says what it removed (${forced.stdout})`);
-                const now = await fs.readdir(join(registry, 'hhs', 'notes'));
+                const now = await packs(join(registry, 'hhs', 'notes'));
                 assertTrue(now.length === 1 && now[0] !== old, `the registry holds the new file alone (${now.join(', ')})`);
 
                 // import: refused, then --force
                 const locked = await rpackCat(['import', 'hhs:notes', '--registry', registry], undefined, catFolder);
                 assertEquals(locked.code, 1, 'importing over the lock fails');
-                assertTrue(locked.stderr.includes(`rpack import --force replaces the lock and imports/${old}`), `and names the flag and the copy (${locked.stderr})`);
+                assertTrue(locked.stderr.includes('in the registry is another schema') && locked.stderr.includes('rpack import --force takes it'),
+                    `and names the flag (${locked.stderr})`);
                 const relocked = await rpackCat(['import', 'hhs:notes', '--registry', registry, '--force'], undefined, catFolder);
                 ok(relocked, 'rpack import --force');
                 assertTrue(relocked.stdout.includes(`removed imports/${old}`), `it says what it replaced (${relocked.stdout})`);

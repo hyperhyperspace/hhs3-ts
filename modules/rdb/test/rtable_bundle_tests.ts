@@ -67,7 +67,7 @@ async function createTestEnv(opts?: { ordersConcurrentDeletes?: boolean; selfVal
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'bundle:test_schema',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [ordersTable(opts?.ordersConcurrentDeletes), linesTable()],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;

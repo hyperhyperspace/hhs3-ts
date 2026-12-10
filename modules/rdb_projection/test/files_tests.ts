@@ -122,7 +122,7 @@ async function filesEnv(seed: string, opts: {
     const bob = await makeIdentity();
     const creators = [{ keyId: dev.keyId, publicKey: dev.publicKey }];
 
-    const schema = (await ctx.createObject(await RSchemaImpl.create({ name: 'hhs:users', creators, tables: usersSchemaTables() }))) as RSchemaImpl;
+    const schema = (await ctx.createObject(await RSchemaImpl.create({ name: 'hhs:users', author: dev, tables: usersSchemaTables() }))) as RSchemaImpl;
     const userDef: CatalogGroupDef = {
         name: 'user', seedSource: 'rdb', schemaRef: schema.getId(), schemaVersion: json.toSet([...await (await schema.getScopedDag()).getFrontier()]),
         idProvider: 'identities',

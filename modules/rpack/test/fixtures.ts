@@ -10,7 +10,7 @@ import { produceRelease, type ProducedRelease } from "../src/produce.js";
 import type { Released, ReleaseInfo } from "../src/released.js";
 import { readSource } from "../src/source.js";
 
-export const USER_SCHEMA = `CREATE SCHEMA hhs:user CREATORS ($dev) AS (
+export const USER_SCHEMA = `CREATE SCHEMA hhs:user BY $dev AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -25,7 +25,7 @@ export const USER_SCHEMA = `CREATE SCHEMA hhs:user CREATORS ($dev) AS (
     ALLOW delete IF caps.grantee = $author OR EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );`;
 
-export const DOC_SCHEMA = `CREATE SCHEMA hhs:doc CREATORS ($dev) AS (
+export const DOC_SCHEMA = `CREATE SCHEMA hhs:doc BY $dev AS (
   -- the pages of a document
   TABLE pages (
     title string,

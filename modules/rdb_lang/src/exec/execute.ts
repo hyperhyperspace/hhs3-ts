@@ -66,6 +66,8 @@ async function executeRuntime(bound: BoundExecutableStatement): Promise<LangExec
                 ...(bound.version !== undefined ? { version: bound.version } : {}),
                 ...(bound.params !== undefined ? { params: bound.params } : {}),
                 ...(bound.note !== undefined ? { note: bound.note } : {}),
+                ...(bound.fork !== undefined ? { name: bound.fork } : {}),
+                ...(bound.base !== undefined ? { base: bound.base } : {}),
                 at: bound.at,
             });
             return { kind: 'alter-schema', entryHash, schema: bound.schema.id, rules: bound.rules.length };

@@ -55,7 +55,7 @@ const MUST_BE_MANAGER: Predicate = {
 async function makeUsers(ctx: RContext, seed: string, members: OwnIdentity[]): Promise<RTableGroupImpl> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: USERS_SCHEMA_NAME,
-        creators: [{ keyId: members[0].keyId, publicKey: members[0].publicKey }],
+        author: members[0],
         tables: usersSchemaTables(),
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({
@@ -74,7 +74,7 @@ async function makeGatedApp(ctx: RContext, seed: string, usersId: B64Hash, gated
     const creator = await makeIdentity();
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: schemaName(seed),
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables: [{ name: 'notes', columns: { body: { type: 'string' } }, restrictions: [{ on: 'all', rule: { p: 'true' } }] }],
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({
@@ -173,7 +173,7 @@ async function makeGroup(ctx: RContext, seed: string, tables: TableDef[], bindin
     const creator = await makeIdentity();
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: schemaName(seed),
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables,
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({

@@ -4,30 +4,67 @@ import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
 import type { RObject, Version, View } from "@hhs3/mvt";
 
 import type {
-    TableDef, FKs, IdProvider, Predicate, MigrationRule, SchemaCreator, SchemaParamDecl,
+    TableDef, ColumnDef, FKs, IdProvider, Predicate, MigrationRule, SchemaParamDecl,
 } from "./payload.js";
 import type { IncarnationId } from "./incarnation.js";
+import type { SchemaContribution } from "./resolve.js";
 
 // Options of a schema update. `version` is the update's schema version; it
 // must be above every version at `at`, and defaults to the next patch above
-// the highest of them. `at` defaults to the current frontier.
+// the highest of them. `at` defaults to the current frontier. `name` is the
+// fork the entry belongs to. `base` is a version at or below `at`: from the
+// entry on, the schema is the state at the base plus the entry's rules.
 export type SchemaUpdateOptions = {
     version?: string;
     params?: SchemaParamDecl[];
     note?: string;
+    name?: string;
+    base?: Version;
     at?: Version;
+};
+
+// What a restore rule would bring back: the table or column as it would be
+// right after an update that does nothing but restore it. Undefined when
+// there is nothing to restore.
+export type Restorable = {
+    table(name: string): TableDef | undefined;
+    column(table: string, column: string): ColumnDef | undefined;
+};
+
+// A table, or one of its columns.
+export type Returning = { table: string; column?: string };
+
+// What an update would do if it were written, found without writing it.
+export type UpdatePreview = {
+    // The schema it results in.
+    view: RSchemaView;
+    // Why the schema would refuse it, when it would.
+    refused?: string;
+    // The tables and columns it would bring back: dropped or reset by the
+    // entries it discards, and live again in its result. An update is valid
+    // only with a restore rule for each.
+    returning: Returning[];
 };
 
 export interface RSchema extends RObject {
 
     // The only writer beyond creation. Builds a rules-only schema-update,
-    // signs it (updates must be authored by one of the schema's creators)
-    // and appends it at `at` (defaults to the current frontier). The
-    // positional form `(migration, author, note?, at?)` is still accepted.
+    // signs it (any identity may) and appends it at `at` (defaults to the
+    // current frontier). The positional form `(migration, author, note?, at?)`
+    // is still accepted.
     updateSchema(migration: MigrationRule[], author: OwnIdentity, options?: SchemaUpdateOptions): Promise<B64Hash>;
     updateSchema(migration: MigrationRule[], author: OwnIdentity, note?: string, at?: Version): Promise<B64Hash>;
 
     getView(at?: Version, from?: Version): Promise<RSchemaView>;
+
+    // What a restore rule would bring back in an update written at `at`, on
+    // `base` when it has one. For whoever writes such an update: the
+    // definition of a column says whether it takes a backfill, and of what type.
+    getRestorable(at: Version, base?: Version): Promise<Restorable>;
+
+    // What `updateSchema` would do with the same rules and options, without
+    // writing or signing anything. For tools that plan an update.
+    previewUpdate(migration: MigrationRule[], options?: SchemaUpdateOptions): Promise<UpdatePreview>;
 
     getName(): string;
     hashAlgorithm(): string | undefined;
@@ -46,10 +83,17 @@ export interface RSchema extends RObject {
 export interface RSchemaView extends View {
     getObject(): RSchema;
 
-    // Immutable create-time facts
+    // Immutable create-time facts: the schema's name, and its author (the
+    // signer of the create).
     getName(): string;
-    getCreators(): SchemaCreator[];
-    isCreator(keyId: KeyId): boolean;
+    getAuthor(): KeyId;
+
+    // Provenance: the live entries that write something at this view's
+    // version, lowest first, each with its line (name and signer) and its
+    // schema version. The version is on the schema's own line when every one
+    // of them carries the schema's name and its author's signature.
+    getContributions(): SchemaContribution[];
+    isOwnLine(): boolean;
 
     // The schema versions of the entries at this view's version (its maxima),
     // highest first. One entry for a single-headed version.
@@ -91,4 +135,10 @@ export interface RSchemaView extends View {
     // winning column def, seeded by the table incarnation, + drop generation),
     // or undefined when the column is not live.
     getColumnIncarnation(table: string, column: string): IncarnationId | undefined;
+
+    // Whether a live table, or one of its live columns, was dropped after it
+    // was added and is back: restored, or dropped by an entry that was since
+    // discarded. Unlike a new table or column, it may hold rows and values
+    // already.
+    hasReturned(table: string, column?: string): boolean;
 }

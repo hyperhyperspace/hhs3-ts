@@ -382,8 +382,9 @@ export async function suggestAuthorsForFailure(
     return formatAuthorHint(candidates);
 }
 
-// The check for the statements a creator signs. A creator's key always
-// verifies: schema, catalog and database creators carry their public keys.
+// The check for the statements only some keys sign: a catalog's or a
+// database's creators, and a schema's author on the schema's own line. Such a
+// key always verifies: the object carries it.
 function creatorCheck(isCreator: boolean): Promise<AuthorCheck> {
     return Promise.resolve(isCreator ? 'accepted' : 'not-permitted');
 }
@@ -397,9 +398,13 @@ export async function resolveAuthorsForAlterSchema(
     if (schema.schema === undefined) return { candidates: [] };
     const at = await context.resolveVersion(stmt.at, { kind: 'schema', id: schema.id, schema: schema.schema });
     const view = await schema.schema.getView(at, at);
+    // Any identity may sign an ALTER SCHEMA that says FORK TO, or one that
+    // writes nothing (a merge back). Otherwise the statement continues the
+    // schema's own line, which only its author signs.
+    const anyone = stmt.fork !== undefined || (stmt.rules.length === 0 && stmt.params === undefined);
     return resolveAuthorForGate(
         session,
-        (keyId) => creatorCheck(view.isCreator(keyId)),
+        (keyId) => creatorCheck(anyone || keyId === view.getAuthor()),
         [await session.currentAuthor()],
     );
 }

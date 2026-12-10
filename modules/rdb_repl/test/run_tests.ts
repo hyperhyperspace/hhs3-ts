@@ -169,7 +169,7 @@ async function runProjectionNoticeTests(): Promise<void> {
 
         // --- Scenario A: a reactive sync throw reaches onProjectionError ---
         const setupA = await runCommand(session, `
-CREATE SCHEMA flaky_a CREATORS ($me) AS ( TABLE items (label string) ALLOW all IF true );
+CREATE SCHEMA flaky_a BY $me AS ( TABLE items (label string) ALLOW all IF true );
 CREATE CATALOG flaky_a_catalog VERSION '1.0.0' AS ( TABLEGROUP flaky_a_g USING SCHEMA flaky_a );
 CREATE DATABASE flaky_a_db USING CATALOG flaky_a_catalog;
 `);
@@ -193,7 +193,7 @@ CREATE DATABASE flaky_a_db USING CATALOG flaky_a_catalog;
 
         // --- Scenario B: a throw during the initial materialization fails start ---
         const setupB = await runCommand(session, `
-CREATE SCHEMA flaky_b CREATORS ($me) AS ( TABLE items (label string) ALLOW all IF true );
+CREATE SCHEMA flaky_b BY $me AS ( TABLE items (label string) ALLOW all IF true );
 CREATE CATALOG flaky_b_catalog VERSION '1.0.0' AS ( TABLEGROUP flaky_b_g USING SCHEMA flaky_b );
 CREATE DATABASE flaky_b_db USING CATALOG flaky_b_catalog;
 `);
@@ -209,7 +209,7 @@ CREATE DATABASE flaky_b_db USING CATALOG flaky_b_catalog;
 
         // --- Scenario C: an ingest rejection surfaces as a projection warning ---
         const setupC = await runCommand(session, `
-CREATE SCHEMA blog CREATORS ($me) AS (
+CREATE SCHEMA blog BY $me AS (
   TABLE posts (title string) ALLOW all IF true,
   TABLE comments (body string, post string REFERENCES posts) ALLOW all IF true
 );
@@ -289,7 +289,7 @@ async function main(): Promise<void> {
         assertEqual(author.output, 'author alice', 'author selection');
 
         const setup = await runCommand(session, `
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE products (
     sku string PUB READONLY,
     name string
@@ -325,10 +325,10 @@ SELECT sku, name FROM shop_prod.products;
         assert(!unstreamedOnly.includes('already streamed notice'), 'streamed notices are not rendered twice');
 
         const observerSetup = await runCommand(session, `
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (name string) ALLOW all IF true
 );
-CREATE SCHEMA observer_schema CREATORS ($me) AS (
+CREATE SCHEMA observer_schema BY $me AS (
   TABLE orders (
     customer string REFERENCES users.identities,
     label string
@@ -473,7 +473,7 @@ async function runProjectFilesTests(): Promise<void> {
         await runCommand(session, '\\key create alice', undefined, { requestPassphrase: async () => 'correct horse' });
         await runCommand(session, '\\author alice');
         const setup = await runCommand(session, `
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
 );
 CREATE CATALOG app VERSION '1.0.0' PARAMS (:admin identity) AS (
@@ -739,7 +739,7 @@ async function runSyncFetchNonDefaultBackendTest(): Promise<void> {
         await runCommand(alice, '\\author alice');
 
         const setup = await runCommand(alice, `
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE products (sku string PUB READONLY, name string)
 );
 CREATE CATALOG shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA shop );

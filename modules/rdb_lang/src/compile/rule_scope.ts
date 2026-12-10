@@ -1,4 +1,4 @@
-import type { RSchemaView } from "@hhs3/rdb";
+import type { Restorable, RSchemaView } from "@hhs3/rdb";
 import type { TableDef } from "@hhs3/rdb";
 
 import type { MigrationRuleExpr, TableDecl } from "../syntax/ast.js";
@@ -75,7 +75,7 @@ export function columnsOfFromSchemaView(view: RSchemaView): ColumnsOf {
     };
 }
 
-export function buildAlterColumnsOf(view: RSchemaView, rules: MigrationRuleExpr[]): ColumnsOf {
+export function buildAlterColumnsOf(view: RSchemaView, rules: MigrationRuleExpr[], restorable?: Restorable): ColumnsOf {
     const map = new Map<string, Set<string>>();
     for (const name of view.getTableNames()) {
         const def = view.getTable(name);
@@ -98,6 +98,17 @@ export function buildAlterColumnsOf(view: RSchemaView, rules: MigrationRuleExpr[
             case 'drop-column': {
                 const cols = map.get(rule.table);
                 if (cols !== undefined) cols.delete(rule.column);
+                break;
+            }
+            // a restore brings back what `restorable` says, unless it is there already
+            case 'restore-table': {
+                const def = restorable?.table(rule.table);
+                if (!map.has(rule.table) && def !== undefined) map.set(rule.table, columnSetFromTableDef(def));
+                break;
+            }
+            case 'restore-column': {
+                const cols = map.get(rule.table);
+                if (cols !== undefined) cols.add(rule.column);
                 break;
             }
             default:

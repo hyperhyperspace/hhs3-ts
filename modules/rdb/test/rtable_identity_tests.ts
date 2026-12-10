@@ -44,7 +44,7 @@ const capsTable: TableDef = {
 async function createSchema(ctx: RContext, suffix: string, tables: TableDef[], admin: OwnIdentity): Promise<RSchemaImpl> {
     return (await ctx.createObject(await RSchemaImpl.create({
         name: 'ident:schema_' + suffix,
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables,
     }))) as RSchemaImpl;
 }

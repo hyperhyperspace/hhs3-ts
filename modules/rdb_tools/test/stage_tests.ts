@@ -11,7 +11,7 @@ import { runBin, type Run } from "./run_bin.js";
 
 const hashSuite = createBasicCrypto().hash(HASH_SHA256);
 
-const SOURCE = `CREATE SCHEMA hhs:user CREATORS ($dev) AS (
+const SOURCE = `CREATE SCHEMA hhs:user BY $dev AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -23,7 +23,7 @@ const SOURCE = `CREATE SCHEMA hhs:user CREATORS ($dev) AS (
   ) CONCURRENT DELETES ALLOW all IF true
 );
 
-CREATE SCHEMA hhs:doc CREATORS ($dev) AS (
+CREATE SCHEMA hhs:doc BY $dev AS (
   TABLE pages (
     title string,
     deleted boolean
@@ -198,7 +198,7 @@ export const stageTests = [
                 ok(first, 'stage before any release');
                 assertTrue(first.stdout.startsWith('staged 1.0.0 as it would be released'), `no passphrase was needed (${first.stdout}${first.stderr})`);
 
-                await fs.writeFile(join(folder('1.0.0', fresh), 'test-data.sql'), '-- not a row\nCREATE SCHEMA nope CREATORS ($dev) AS (TABLE t (v string));\n');
+                await fs.writeFile(join(folder('1.0.0', fresh), 'test-data.sql'), '-- not a row\nCREATE SCHEMA nope BY $dev AS (TABLE t (v string));\n');
                 ok(await freshPack(['release', '--passphrase-stdin'], 'pw\n', folder('1.0.0', fresh)), 'release with a bad sample');
                 const refused = await freshPack(['stage'], undefined, folder('1.0.0', fresh));
                 assertEquals(refused.code, 1, `a bad sample fails (${refused.stdout}${refused.stderr})`);
@@ -206,6 +206,96 @@ export const stageTests = [
                 const left = await fs.readdir(folder('1.0.0', fresh));
                 assertTrue(left.includes('stage') && !left.some((n) => n.startsWith('.stage.')),
                     `the failed stage kept the previous one and left nothing of its own (${left.join(', ')})`);
+            } finally {
+                await fs.rm(dir, { recursive: true, force: true });
+            }
+        },
+    },
+    {
+        name: '[RDB_TOOLS72] an imported schema, staged with its rows over four releases: adopted as it is, forked with a required column dropped, restored with a backfill, and merged back',
+        invoke: async () => {
+            const dir = await fs.mkdtemp(join(tmpdir(), 'rpack-fork-'));
+            try {
+                const keystore = join(dir, 'user-keys.json');
+                const keys = await KeyStore.open(keystore, hashSuite);
+                await keys.create('dev', 'pw');
+                await keys.create('lib', 'pw');
+                const registry = join(dir, 'registry');
+                const chat = join(dir, 'chat');
+                const server = join(dir, 'server');
+                await fs.mkdir(chat);
+                await fs.mkdir(server);
+                const ok = (run: Run, what: string) => assertEquals(run.code, 0, `${what} (${run.stdout}${run.stderr})`);
+                const rpack = (at: string, args: string[], input?: string) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
+                const folder = (version: string) => join(server, 'work', version);
+
+                // mb:chat, signed by its author, with a column every message must have
+                ok(await rpack(chat, ['init', '--schema', 'mb:chat', '--key', 'lib']), 'init the schema repository');
+                ok(await rpack(chat, ['new', '1.2.2']), 'new mb:chat 1.2.2');
+                await fs.writeFile(join(chat, 'work', '1.2.2', 'target-schema.sql'),
+                    'CREATE SCHEMA mb:chat AS (\n  TABLE messages (\n    body string,\n    kind string\n  ) ALLOW all IF true\n);\n');
+                ok(await rpack(join(chat, 'work', '1.2.2'), ['release', '--passphrase-stdin'], 'pw\n'), 'release mb:chat 1.2.2');
+                ok(await rpack(chat, ['publish', '--registry', registry]), 'publish mb:chat');
+
+                // The catalog: one release per step, each with a row written under it
+                const source = (rules?: string) => `IMPORT SCHEMA mb:chat VERSION '1.2.2';\n\n`
+                    + (rules === undefined ? '' : `ALTER SCHEMA mb:chat FORK TO sb:chat AS (\n  ${rules}\n);\n\n`)
+                    + 'CREATE CATALOG chat_server CREATORS ($dev) AS (\n  TABLEGROUP chat USING SCHEMA mb:chat\n);\n';
+                const FLAGGED = 'ADD COLUMN messages.flagged boolean DEFAULT false';
+                const release = async (version: string, text: string, samples: string) => {
+                    ok(await rpack(server, ['new', version]), `new ${version}`);
+                    if (version === '1.0.0') ok(await rpack(folder(version), ['import', 'mb:chat', '--registry', registry]), 'import mb:chat');
+                    await fs.writeFile(join(folder(version), 'target-catalog.sql'), text);
+                    await fs.writeFile(join(folder(version), 'test-data.sql'), samples);
+                    const released = await rpack(folder(version), ['release', '--passphrase-stdin'], 'pw\n');
+                    ok(released, `release ${version}`);
+                };
+                ok(await rpack(server, ['init', 'chat_server', '--key', 'dev']), 'init the catalog');
+                await release('1.0.0', source(), "INSERT INTO chat.messages (body, kind) VALUES ('first', 'text');\n");
+                await release('1.1.0', source(`DROP COLUMN messages.kind,\n  ${FLAGGED}`), "INSERT INTO chat.messages (body) VALUES ('second');\n");
+                await release('1.2.0', source(`RESTORE COLUMN messages.kind BACKFILL 'note',\n  ${FLAGGED}`), "INSERT INTO chat.messages (body, kind) VALUES ('third', 'text');\n");
+                await release('1.3.0', source(), "INSERT INTO chat.messages (body, kind) VALUES ('fourth', 'text');\n");
+
+                // Stages a released version, and reads the messages a host has after deploying up to it
+                const staged = async (version: string) => {
+                    const run = await rpack(folder(version), ['stage']);
+                    ok(run, `stage ${version}`);
+                    const data = join(folder(version), 'stage', 'hosts', 'default', 'db', 'data.sqlite');
+                    const db = new Database(data, { readonly: true, fileMustExist: true });
+                    try {
+                        const rows = db.prepare('SELECT * FROM chat_messages ORDER BY body').all() as Record<string, unknown>[];
+                        return { columns: columns(data, 'chat_messages'), rows: Object.fromEntries(rows.map((r) => [r['body'] as string, r])) };
+                    } finally {
+                        db.close();
+                    }
+                };
+
+                // On the fork, the column is gone, and a message is written without it
+                const forked = await staged('1.1.0');
+                assertTrue(forked.columns.includes('flagged') && !forked.columns.includes('kind'), `the fork's shape: its own column, and no kind (${forked.columns.join(', ')})`);
+                assertEquals(Object.keys(forked.rows).sort().join(','), 'first,second', 'both messages are there');
+
+                // The fork restores it: the value it held is back, and the message written meanwhile reads the backfill
+                const restored = await staged('1.2.0');
+                assertTrue(restored.columns.includes('kind') && restored.columns.includes('flagged'), `kind is back beside the fork's column (${restored.columns.join(', ')})`);
+                assertEquals(restored.rows['first']!['kind'], 'text', 'the message from before the drop has the value it held');
+                assertEquals(restored.rows['second']!['kind'], 'note', 'the message written while the column was gone reads the backfill');
+                assertEquals(restored.rows['third']!['kind'], 'text', 'and a new message has its own');
+
+                // Merged back: the schema is mb:chat's again, and the backfill is still read
+                const merged = await staged('1.3.0');
+                assertTrue(merged.columns.includes('kind') && !merged.columns.includes('flagged'), `upstream's shape: the fork's column is gone (${merged.columns.join(', ')})`);
+                assertEquals(['first', 'second', 'third', 'fourth'].map((body) => merged.rows[body]?.['kind']).join(','), 'text,note,text,text',
+                    'every message keeps its kind, and the one the fork left without a value still reads the backfill');
+                const status = await runBin('rhost', ['--app', join(folder('1.3.0'), 'stage'), 'status']);
+                assertTrue(status.stdout.includes('deployed  1.3.0'), `the host deployed all four releases (${status.stdout})`);
+
+                // The release files say which line the schema is on
+                const fileOf = async (version: string) => join(server, 'releases', (await fs.readdir(join(server, 'releases'))).filter((n) => n.includes(`-${version}-`))[0]!);
+                const onFork = await rpack(server, ['verify', await fileOf('1.2.0')]);
+                assertTrue(onFork.stdout.includes('schema   sb:chat 1.2.4, on mb:chat 1.2.2 '), `verify shows the fork by its name and what it is on (${onFork.stdout}${onFork.stderr})`);
+                const back = await rpack(server, ['verify', await fileOf('1.3.0')]);
+                assertTrue(back.stdout.includes('schema   mb:chat 1.2.2 '), `and the schema on its own line again after the merge (${back.stdout}${back.stderr})`);
             } finally {
                 await fs.rm(dir, { recursive: true, force: true });
             }

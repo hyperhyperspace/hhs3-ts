@@ -111,7 +111,6 @@ export async function executeText(
     const baseContext = createBindContext(session);
     const importedSchemas = new Map<string, { schemaId: B64Hash; schema: RSchema; at: Version }>();
     const importedPins = new Map<B64Hash, Version>();
-    const importedPatchCount = new Map<string, number>();
     const declaredSchemas = new Set<string>();
 
     const context: LangBindContext = source !== undefined
@@ -119,15 +118,6 @@ export async function executeText(
             ...baseContext,
             defaultCatalogVersion: async () => source.catalogVersion,
             ...(source.schemaVersion !== undefined ? { defaultSchemaVersion: async () => source.schemaVersion } : {}),
-            defaultAlterSchemaVersion: async (schemaId) => {
-                for (const [name, imp] of importedSchemas) {
-                    if (imp.schemaId !== schemaId) continue;
-                    const n = (importedPatchCount.get(name) ?? 0) + 1;
-                    importedPatchCount.set(name, n);
-                    return `1000.0.${n}`;
-                }
-                return undefined;
-            },
             resolveImport: async (name, versions) => {
                 if (declaredSchemas.has(name)) {
                     throw new Error(`schema ${name} is defined twice`);
@@ -192,14 +182,6 @@ export async function executeText(
         }
 
         const item: StatementRunResult = { result };
-        if (result.kind === 'alter-schema') {
-            for (const [name, imp] of importedSchemas) {
-                if (imp.schemaId !== result.schema) continue;
-                const at = version(result.entryHash);
-                importedSchemas.set(name, { ...imp, at });
-                importedPins.set(imp.schemaId, at);
-            }
-        }
         if (result.kind === 'create-plan') {
             const plan = result.plan;
             const object = await rejectedAt(statement.span, () => session.workspace.createRoot(plan));

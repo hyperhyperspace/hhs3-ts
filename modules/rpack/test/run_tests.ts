@@ -91,7 +91,7 @@ const tests = [
             const source = await editorSource();
             try {
                 const file = await exportVersion(source, '1.0.0');
-                assertEquals(file.format, 1, 'format 1');
+                assertEquals(file.format, 2, 'format 2');
                 assertEquals(file.manifest.name, 'editor', 'catalog name');
                 assertEquals(file.manifest.version, '1.0.0', 'release version');
                 assertEquals(file.manifest.release, source.catalogId, 'the genesis is the first release');
@@ -227,8 +227,9 @@ const tests = [
                 assertTrue((await problemOf(wrongVersion)).includes("does not match the release version"), 'the manifest version is checked');
 
                 assertTrue((await problemOf('not json')).includes('not valid JSON'), 'text that is not JSON');
-                assertTrue((await problemOf('{"format": 1, "objects": []}')).includes('manifest is malformed'), 'a file without a manifest');
-                assertTrue((await problemOf('{"format": 2}')).includes('unsupported release file format'), 'an unknown format');
+                assertTrue((await problemOf('{"format": 2, "objects": []}')).includes('manifest is malformed'), 'a file without a manifest');
+                assertTrue((await problemOf('{"format": 1}')).includes('unsupported release file format'), 'a file of the earlier format');
+                assertTrue((await problemOf('{"format": 3}')).includes('unsupported release file format'), 'an unknown format');
             } finally {
                 await source.runtime.close();
             }

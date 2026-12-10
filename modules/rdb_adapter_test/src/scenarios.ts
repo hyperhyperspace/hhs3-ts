@@ -59,7 +59,7 @@ type GroupOptions = {
 
 async function makeGroup(ctx: RContext, name: string, creator: OwnIdentity, tables: TableDef[], opts: GroupOptions = {}): Promise<RTableGroupImpl> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: `${name.replace(/[^a-zA-Z0-9_]+/g, '_')}_schema`, creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }], tables,
+        name: `${name.replace(/[^a-zA-Z0-9_]+/g, '_')}_schema`, author: creator, tables,
     }))) as RSchemaImpl;
     return (await ctx.createObject(await RTableGroupImpl.create({
         name, seed: `${name}-seed`,
@@ -208,7 +208,7 @@ export async function createRevocationScenario(kind: 'concurrent' | 'after', gua
     const ctx = newContext();
     const [root, bob, alice] = [await newIdentity(), await newIdentity(), await newIdentity()];
     const kSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: `rev_k_${kind}_${guard}`, creators: [{ keyId: root.keyId, publicKey: root.publicKey }], tables: usersSchemaTables(),
+        name: `rev_k_${kind}_${guard}`, author: root, tables: usersSchemaTables(),
     }))) as RSchemaImpl;
     const K = (await ctx.createObject(await RTableGroupImpl.create({
         name: `rev-k-${kind}-${guard}`, seed: `rev-k-${kind}-${guard}`,
@@ -277,7 +277,7 @@ export async function createReinstateScenario(): Promise<ReinstateScenario> {
     const ctx = newContext();
     const [root, bob, carl, alice] = [await newIdentity(), await newIdentity(), await newIdentity(), await newIdentity()];
     const kSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'reinstate_k', creators: [{ keyId: root.keyId, publicKey: root.publicKey }], tables: usersSchemaTables(),
+        name: 'reinstate_k', author: root, tables: usersSchemaTables(),
     }))) as RSchemaImpl;
     const K = (await ctx.createObject(await RTableGroupImpl.create({
         name: 'reinstate-k', seed: 'reinstate-k',
@@ -336,7 +336,7 @@ export async function createGateGraph(): Promise<GateGraph> {
     const [root, bob, alice] = [await newIdentity(), await newIdentity(), await newIdentity()];
 
     const kSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'gate_k_users', creators: [{ keyId: root.keyId, publicKey: root.publicKey }], tables: usersSchemaTables(),
+        name: 'gate_k_users', author: root, tables: usersSchemaTables(),
     }))) as RSchemaImpl;
     const K = (await ctx.createObject(await RTableGroupImpl.create({
         name: 'gate-k', seed: 'gate-k-seed',

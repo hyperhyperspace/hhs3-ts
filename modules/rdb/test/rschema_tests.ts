@@ -5,7 +5,7 @@ import { json } from "@hhs3/json";
 import { signPayload } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
-import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
+import { RSchemaImpl, rSchemaFactory, signSchemaUpdate } from "../src/rschema/rschema.js";
 import { applyMigrationRules } from "../src/rschema/validate_ops.js";
 import type { TableDef } from "../src/rschema/payload.js";
 
@@ -42,7 +42,7 @@ async function createTestEnv(tables?: TableDef[]) {
 
     const init = await RSchemaImpl.create({
         name: 'test_schema',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: tables ?? [ordersTable(), capsTable()],
     });
 
@@ -61,8 +61,8 @@ export const rschemaTests = {
 
                 const view = await schema.getView();
                 assertEquals(view.getName(), 'test_schema', 'name should be set');
-                assertTrue(view.isCreator(admin.keyId), 'admin should be a creator');
-                assertFalse(view.isCreator('someone-else'), 'unknown keyId should not be a creator');
+                assertEquals(view.getAuthor(), admin.keyId, 'the signer of the create should be the author');
+                assertTrue(view.isOwnLine(), 'a schema with only its create is on its own line');
 
                 assertEquals(view.getTableNames().sort().toString(), 'caps,orders', 'both tables should exist');
                 assertTrue(view.hasTable('orders'), 'orders should exist');
@@ -78,7 +78,7 @@ export const rschemaTests = {
             }
         },
         {
-            name: '[RSCHEMA02] Creation rejected when creator keyId does not match public key',
+            name: '[RSCHEMA02] Creation rejected when the author does not match the key, or the signature is not the author\'s',
             invoke: async () => {
                 const ctx = createMockRContext({ selfValidate: true });
                 ctx.getRegistry().register(RSchemaImpl.typeId, rSchemaFactory);
@@ -86,22 +86,33 @@ export const rschemaTests = {
 
                 const init = await RSchemaImpl.create({
                     name: 'rschema:bad_creator',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables: [ordersTable()],
                 });
-                (init as { creators: { keyId: string }[] }).creators[0].keyId = 'bogus-key-id';
+                const rejected = async (payload: json.Literal): Promise<boolean> => {
+                    try {
+                        await ctx.createObject(payload);
+                        return false;
+                    } catch {
+                        return true;
+                    }
+                };
 
-                let failed = false;
-                try {
-                    await ctx.createObject(init);
-                } catch {
-                    failed = true;
-                }
-                assertTrue(failed, 'creation with mismatched creator keyId should fail');
+                assertTrue(await rejected({ ...init, author: 'bogus-key-id' }),
+                    'creation with an author that is not the id of the key should fail');
+
+                const other = await makeIdentity();
+                const byOther = await RSchemaImpl.create({ name: 'rschema:bad_creator', author: other, tables: [ordersTable()] });
+                assertTrue(await rejected({ ...init, signature: byOther.signature }),
+                    'creation with another key\'s signature should fail');
+                assertTrue(await rejected({ ...init, tables: [ordersTable(), capsTable()] }),
+                    'creation whose content changed after signing should fail');
+
+                assertFalse(await rejected(init), 'the create as its author signed it should be accepted');
             }
         },
         {
-            name: '[RSCHEMA03] Signed update by a creator is accepted',
+            name: '[RSCHEMA03] Signed update by the author is accepted, and stays on the schema\'s own line',
             invoke: async () => {
                 const { schema, admin } = await createTestEnv();
 
@@ -112,26 +123,35 @@ export const rschemaTests = {
                 const view = await schema.getView();
                 const def = view.getTable('orders')!;
                 assertEquals(def.columns['status']?.default, 'new', 'status column should exist with default');
+                assertTrue(view.isOwnLine(), 'the author\'s update is on the schema\'s own line');
             }
         },
         {
-            name: '[RSCHEMA04] Update by a non-creator is rejected',
+            name: '[RSCHEMA04] Update by another key is accepted, and is a fork',
             invoke: async () => {
-                const { schema } = await createTestEnv();
+                const { schema, admin } = await createTestEnv();
                 const alice = await makeIdentity();
 
-                let failed = false;
-                try {
-                    await schema.updateSchema(
-                        [{ rule: 'set-concurrent-deletes', table: 'orders', value: true }],
-                        alice);
-                } catch {
-                    failed = true;
-                }
-                assertTrue(failed, 'update signed by a non-creator should be rejected');
+                await schema.updateSchema(
+                    [{ rule: 'set-concurrent-deletes', table: 'orders', value: true }],
+                    alice, { name: 'alice:test_schema' });
 
                 const view = await schema.getView();
-                assertFalse(view.getConcurrentDeletes('orders'), 'concurrentDeletes should be unchanged');
+                assertTrue(view.getConcurrentDeletes('orders'), 'anyone may add an update');
+                assertEquals(view.getAuthor(), admin.keyId, 'the schema\'s author does not change');
+                assertFalse(view.isOwnLine(), 'an update by another key is not on the schema\'s own line');
+
+                const lines = view.getContributions().map((c) => `${c.name} by ${c.author === admin.keyId ? 'admin' : 'alice'}`);
+                assertEquals(lines.join(', '), 'test_schema by admin, alice:test_schema by alice',
+                    'provenance lists each live entry with its line, lowest first');
+
+                // a fork may keep the schema's name: its signer still sets it apart
+                await schema.updateSchema(
+                    [{ rule: 'set-concurrent-deletes', table: 'caps', value: false }],
+                    alice, { name: 'test_schema' });
+                const kept = (await schema.getView()).getContributions().at(-1)!;
+                assertEquals(kept.name, 'test_schema', 'a fork can keep the name');
+                assertFalse((await schema.getView()).isOwnLine(), 'a kept name does not make it the author\'s line');
             }
         },
         {
@@ -141,15 +161,30 @@ export const rschemaTests = {
                 const scopedDag = await schema.getScopedDag();
                 const at = await scopedDag.getFrontier();
 
-                const signed = await signPayload({
+                const signed = await signSchemaUpdate({
                     action: 'schema-update',
                     version: '0.0.2',
                     migration: [{ rule: 'set-concurrent-deletes', table: 'orders', value: true }],
-                } as unknown as json.LiteralMap, admin, at);
+                }, admin, at);
 
                 assertTrue((await schema.validatePayload(signed, at)).valid, 'intact signed update should validate');
                 assertFalse((await schema.validatePayload({ ...signed, note: 'tampered' }, at)).valid,
                     'tampered signed update should not validate');
+
+                // an entry carries the key it was signed with: another key's does not pass for it
+                const other = await makeIdentity();
+                const byOther = await signSchemaUpdate({
+                    action: 'schema-update', version: '0.0.2',
+                    migration: [{ rule: 'set-concurrent-deletes', table: 'orders', value: true }],
+                }, other, at);
+                assertFalse((await schema.validatePayload({ ...signed, authorKey: byOther.authorKey }, at)).valid,
+                    'an update whose key is not the one its author names should not validate');
+                assertFalse((await schema.validatePayload({ ...byOther, author: signed.author }, at)).valid,
+                    'an update that names another author than its key should not validate');
+                const unsigned = { ...signed } as json.LiteralMap;
+                delete unsigned['authorKey'];
+                assertFalse((await schema.validatePayload(await signPayload(unsigned, admin, at), at)).valid,
+                    'an update without its author\'s key should not validate');
             }
         },
         {
@@ -160,7 +195,7 @@ export const rschemaTests = {
                 const at = await scopedDag.getFrontier();
 
                 const signedUpdate = async (migration: json.Literal) =>
-                    signPayload({ action: 'schema-update', version: '0.0.2', migration } as unknown as json.LiteralMap, admin, at);
+                    signSchemaUpdate({ action: 'schema-update', version: '0.0.2', migration } as never, admin, at);
 
                 assertFalse((await schema.validatePayload(await signedUpdate(
                     [{ rule: 'add-table', def: ordersTable() }]), at)).valid,
@@ -265,15 +300,15 @@ export const rschemaTests = {
 
                 const scopedDag = await schema.getScopedDag();
                 const at = await scopedDag.getFrontier();
-                const badFormat = await signPayload({
+                const badFormat = await signSchemaUpdate({
                     action: 'schema-update', version: '1.1',
                     migration: [{ rule: 'set-concurrent-deletes', table: 'caps', value: true }],
-                } as unknown as json.LiteralMap, admin, at);
+                }, admin, at);
                 assertFalse((await schema.validatePayload(badFormat, at)).valid, 'a non-semver version does not validate');
 
                 const created = await RSchemaImpl.create({
                     name: 'versioned', version: '3.2.1',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }], tables: [ordersTable()],
+                    author: admin, tables: [ordersTable()],
                 });
                 assertEquals(created.version, '3.2.1', 'a create keeps an explicit version');
             }
@@ -572,7 +607,7 @@ export const rschemaTests = {
                 const init = await RSchemaImpl.create({
                     name: 's:params',
                     version: '1.0.0',
-                    creators,
+                    author: admin,
                     params: [
                         { name: 'write_cap', type: 'string' },
                         { name: 'min_qty', type: 'integer', default: 1 },

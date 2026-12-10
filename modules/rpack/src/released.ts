@@ -8,13 +8,14 @@ import { version, type Version } from "@hhs3/mvt";
 import {
     compareSemver, filesSchemaReason,
     type CatalogFilesDef, type CatalogGroupDef, type CatalogGroupState, type CreateRCatalogPayload, type ParentFold,
-    type RCatalogImpl, type RSchemaImpl, type RSchemaView, type SchemaCreator, type SchemaParamDecl, type TableDef,
+    type RCatalogImpl, type RSchemaImpl, type RSchemaView, type SchemaParamDecl, type TableDef,
 } from "@hhs3/rdb";
 import type { Replica } from "@hhs3/replica";
 
-import { releaseName, releaseTag, sanitizedReleasePrefix, type ReleaseFile } from "./format.js";
-import { installRelease } from "./install.js";
-import { filesModelOf, groupModelOf, type CatalogModel, type FilesModel, type GroupModel, type SchemaModel } from "./model.js";
+import { releaseName, releaseTag, sanitizedReleasePrefix, type ReleaseFile, type SchemaReleaseFile } from "./format.js";
+import { installRelease, installSchemaRelease } from "./install.js";
+import { filesModelOf, groupModelOf, paramsOf, tablesOf, type CatalogModel, type FilesModel, type GroupModel, type SchemaModel } from "./model.js";
+import { forkAt } from "./schema_line.js";
 import { memoryReplica } from "./verify.js";
 
 export type ReleaseInfo = {
@@ -43,7 +44,9 @@ export type BaseSchema = {
     view: RSchemaView;
     params: Map<string, SchemaParamDecl>;
     tables: Map<string, TableDef>;
-    creators: SchemaCreator[];
+    author: string;
+    // The fork the parents have it on, when it is not on the schema's own line.
+    fork?: string;
     hashAlgorithm?: string;
 };
 
@@ -128,6 +131,13 @@ export class Released {
 
     async close(): Promise<void> {
         await this.ctx.destroy();
+    }
+
+    // Takes imported schema releases into the replica, their entries as their
+    // authors signed them. No release changes: a release reads a schema at the
+    // versions it pins, and these are above or beside them.
+    async import(packs: SchemaReleaseFile[]): Promise<void> {
+        for (const pack of packs) await installSchemaRelease(this.ctx, pack);
     }
 
     async catalog(): Promise<RCatalogImpl> {
@@ -252,12 +262,11 @@ export class Released {
             const cover = await (await object.getScopedDag()).findMinimalCover(version(...pins.get(id)!));
             const at: Version = version(...cover);
             const view = await object.getView(at, at);
-            const tables = new Map<string, TableDef>();
-            for (const name of view.getTableNames()) tables.set(name, view.getTable(name)!);
-            const params = new Map<string, SchemaParamDecl>(view.getParams().map((p) => [p.name, p]));
             const schema: BaseSchema = {
-                id, name: object.getName(), at: [...cover].sort(), object, view, params, tables, creators: view.getCreators(),
+                id, name: object.getName(), at: [...cover].sort(), object, view, params: paramsOf(view), tables: tablesOf(view), author: view.getAuthor(),
             };
+            const fork = await forkAt(object, at);
+            if (fork !== undefined) schema.fork = fork.name;
             const hashAlgorithm = object.hashAlgorithm();
             if (hashAlgorithm !== undefined) schema.hashAlgorithm = hashAlgorithm;
             if (schemas.has(schema.name)) clashes.push(`two schemas are named ${schema.name}`);
@@ -310,7 +319,8 @@ export class Released {
 }
 
 function schemaModelOf(schema: BaseSchema): SchemaModel {
-    const model: SchemaModel = { name: schema.name, creators: schema.creators, params: new Map(schema.params), tables: schema.tables };
+    const model: SchemaModel = { name: schema.name, author: schema.author, params: new Map(schema.params), tables: schema.tables };
+    if (schema.fork !== undefined) model.fork = schema.fork;
     if (schema.hashAlgorithm !== undefined) model.hashAlgorithm = schema.hashAlgorithm;
     return model;
 }

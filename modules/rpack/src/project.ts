@@ -40,8 +40,18 @@ export const SCHEMA_GITIGNORE = `${WORK_DIR}/*/${BUILD_DIR}/\n`;
 
 export type RpackKind = 'catalog' | 'schema';
 
+// What a catalog repository holds an imported schema to: the schema's id, the
+// key that signs its releases, and for each imported version, the entry it is.
+// A later import under the same name with another id or another signer is
+// refused.
+export type RpackImportLock = {
+    schema: B64Hash;
+    signer: string;
+    versions: { [version: string]: B64Hash };
+};
+
 export type RpackImportsLock = {
-    [schemaName: string]: { [version: string]: B64Hash };
+    [schemaName: string]: RpackImportLock;
 };
 
 export type RpackConfig = {
@@ -104,16 +114,10 @@ export function parseRpackConfig(text: string): RpackConfig {
         throw new ConfigError(`${CONFIG_FILE}: 'kind' must be 'catalog' or 'schema'`);
     }
     const kind: RpackKind = (kindVal as RpackKind | undefined) ?? 'catalog';
-    const keyVal = value['key'];
-    if (kind === 'catalog' || keyVal !== undefined) {
-        if (typeof keyVal !== 'string' || keyVal.length === 0) {
-            throw new ConfigError(`${CONFIG_FILE}: 'key' must be a non-empty string`);
-        }
-    }
     const config: RpackConfig = {
         ...(kindVal !== undefined ? { kind } : {}),
         name: stringField('name'),
-        key: (keyVal as string | undefined) ?? '',
+        key: stringField('key'),
         released: new Map(),
     };
     if (value['registry'] !== undefined) {
@@ -123,17 +127,19 @@ export function parseRpackConfig(text: string): RpackConfig {
         const rawImports = value['imports'];
         if (!isObject(rawImports)) throw new ConfigError(`${CONFIG_FILE}: 'imports' must map schema names to version locks`);
         const imports: RpackImportsLock = {};
-        for (const [schema, versions] of Object.entries(rawImports)) {
-            if (!isObject(versions)) throw new ConfigError(`${CONFIG_FILE}: 'imports.${schema}' must map versions to step hashes`);
-            const vMap: { [version: string]: B64Hash } = {};
-            for (const [ver, hash] of Object.entries(versions)) {
-                if (!isValidSemver(ver)) throw new ConfigError(`${CONFIG_FILE}: 'imports.${schema}.${ver}' is not a valid semver`);
-                if (typeof hash !== 'string' || hash.length === 0) {
-                    throw new ConfigError(`${CONFIG_FILE}: 'imports.${schema}.${ver}' must be a step hash`);
-                }
-                vMap[ver] = hash;
+        for (const [schema, lock] of Object.entries(rawImports)) {
+            const what = `${CONFIG_FILE}: 'imports.${schema}'`;
+            if (!isObject(lock) || !isObject(lock['versions'])) throw new ConfigError(`${what} must hold the schema's id, its signer and its versions`);
+            for (const field of ['schema', 'signer']) {
+                if (typeof lock[field] !== 'string' || (lock[field] as string).length === 0) throw new ConfigError(`${what}.${field} must be a non-empty string`);
             }
-            imports[schema] = vMap;
+            const versions: { [version: string]: B64Hash } = {};
+            for (const [ver, hash] of Object.entries(lock['versions'])) {
+                if (!isValidSemver(ver)) throw new ConfigError(`${what}.versions.${ver} is not a valid semver`);
+                if (typeof hash !== 'string' || hash.length === 0) throw new ConfigError(`${what}.versions.${ver} must be an entry hash`);
+                versions[ver] = hash;
+            }
+            imports[schema] = { schema: lock['schema'] as B64Hash, signer: lock['signer'] as string, versions };
         }
         config.imports = imports;
     }
@@ -156,17 +162,16 @@ export function formatRpackConfig(config: RpackConfig): string {
     const fields: string[] = [];
     if (config.kind === 'schema') fields.push(`  "kind": "schema"`);
     fields.push(`  "name": ${JSON.stringify(config.name)}`);
-    if (config.kind !== 'schema' || config.key.length > 0) {
-        fields.push(`  "key": ${JSON.stringify(config.key)}`);
-    }
+    fields.push(`  "key": ${JSON.stringify(config.key)}`);
     if (config.registry !== undefined) {
         fields.push(`  "registry": ${JSON.stringify(config.registry)}`);
     }
     if (config.imports !== undefined && Object.keys(config.imports).length > 0) {
         const schemaEntries = Object.keys(config.imports).sort().map((schema) => {
-            const vMap = config.imports![schema];
-            const vers = Object.keys(vMap).sort(compareSemver).map((v) => `      ${JSON.stringify(v)}: ${JSON.stringify(vMap[v])}`);
-            return `    ${JSON.stringify(schema)}: {\n${vers.join(',\n')}\n    }`;
+            const lock = config.imports![schema];
+            const vers = Object.keys(lock.versions).sort(compareSemver).map((v) => `        ${JSON.stringify(v)}: ${JSON.stringify(lock.versions[v])}`);
+            return `    ${JSON.stringify(schema)}: {\n      "schema": ${JSON.stringify(lock.schema)},\n      "signer": ${JSON.stringify(lock.signer)},\n`
+                + `      "versions": {\n${vers.join(',\n')}\n      }\n    }`;
         });
         fields.push(`  "imports": {\n${schemaEntries.join(',\n')}\n  }`);
     }

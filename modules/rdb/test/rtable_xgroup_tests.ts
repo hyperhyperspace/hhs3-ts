@@ -41,7 +41,7 @@ async function makeSchemaGroup(ctx: RContext, seed: string, tables: TableDef[], 
     const creator = opts?.creator ?? await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:schema`,
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables,
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -285,7 +285,7 @@ export const rtableXGroupTests = {
                 const creator = await makeIdentity();
                 const schemaInit = await RSchemaImpl.create({
                     name: 'xg07:a_schema',
-                    creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+                    author: creator,
                     tables: [open('orders', { customer: { type: 'string' } }, { fks: { customer: 'users.identities' } })],
                 });
                 const schemaA = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -313,7 +313,7 @@ export const rtableXGroupTests = {
                 const creator = await makeIdentity();
                 const schemaInit = await RSchemaImpl.create({
                     name: 'xg08:a_schema',
-                    creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+                    author: creator,
                     tables: [open('orders', { customer: { type: 'string' } }, { fks: { customer: 'users.identities' } })],
                 });
                 const schemaA = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -490,7 +490,7 @@ export const rtableXGroupTests = {
 
                 const blogSchema = (await ctx.createObject(await RSchemaImpl.create({
                     name: 'xg13:blog',
-                    creators,
+                    author: dev,
                     tables: [
                         open('posts', { title: { type: 'string', pub: true } }),
                         open('photos', { url: { type: 'string', pub: true } }),
@@ -507,7 +507,7 @@ export const rtableXGroupTests = {
                 // One reusable comments schema referencing symbolic target.subject and target.gate
                 const commentsSchema = (await ctx.createObject(await RSchemaImpl.create({
                     name: 'xg13:comments',
-                    creators,
+                    author: dev,
                     tables: [{
                         name: 'comments',
                         columns: { item: { type: 'string' }, body: { type: 'string' } },

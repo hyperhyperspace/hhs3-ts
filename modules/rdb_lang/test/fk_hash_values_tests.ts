@@ -34,7 +34,7 @@ async function createLocalFkEnv() {
     const admin = await createIdentity(SIGNING_ED25519, crypto.hash(HASH_SHA256));
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA local_fk CREATORS ($admin) AS (
+        CREATE SCHEMA local_fk BY $admin AS (
           TABLE orders (id string PUB) ALLOW all IF true,
           TABLE lines (orderRef string REFERENCES orders, qty integer) ALLOW all IF true
         );
@@ -48,10 +48,10 @@ async function createCrossGroupFkEnv() {
     const admin = await createIdentity(SIGNING_ED25519, crypto.hash(HASH_SHA256));
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA users_schema CREATORS ($admin) AS (
+        CREATE SCHEMA users_schema BY $admin AS (
           TABLE identities (name string) ALLOW all IF true
         );
-        CREATE SCHEMA app_schema CREATORS ($admin) AS (
+        CREATE SCHEMA app_schema BY $admin AS (
           TABLE profiles (
             ownerId string REFERENCES users.identities,
             label string

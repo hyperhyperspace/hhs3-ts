@@ -37,7 +37,7 @@ import type { Truth, Undecided } from "@hhs3/mvt";
 
 import type { RSchemaView } from "../rschema/interfaces.js";
 import type { ColumnType, Predicate, PredicateContext, RuleOperand, TableDef, Where } from "../rschema/payload.js";
-import { splitTableRef, parseParamTerm, parseRowFieldTerm, whereGroup } from "../rschema/payload.js";
+import { splitTableRef, parseParamTerm, parseRowFieldTerm, whereGroup, missingValue } from "../rschema/payload.js";
 import { evalOperand, compareOperands, resolveCmpType, likeMatch } from "../rschema/expr.js";
 import type { RTableView, RowValues } from "../rtable/interfaces.js";
 import type { RowOpPayload } from "../rtable/payload.js";
@@ -539,7 +539,7 @@ export function fkObligation(
     const written = counts ? opWrite(op, column) : undefined;
     if (written === null) return undefined;
     if (written !== undefined) return written;
-    return op.action === 'insert' ? def?.columns[column]?.default : undefined;
+    return op.action === 'insert' ? missingValue(def?.columns[column]) : undefined;
 }
 
 // The subject row of a row op. Inserts: the op's values plus schema defaults
@@ -555,7 +555,7 @@ function opSubject(
     getTableView: (table: string) => Promise<TruthTableView>,
     counts: (column: string) => boolean,
 ): SubjectRow {
-    const fallback = (column: string) => def?.columns[column]?.default;
+    const fallback = (column: string) => missingValue(def?.columns[column]);
     const carried = (column: string) => counts(column) ? opWrite(op, column) : undefined;
 
     if (op.action === 'insert') {

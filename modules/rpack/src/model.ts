@@ -9,44 +9,39 @@
 
 import { json } from "@hhs3/json";
 import {
-    DEFAULT_CONCURRENT_DELETES, defaultRestrictionRule, parseSemver,
-    type CatalogFilesDef, type CatalogGroupDef, type CatalogParamDecl, type ColumnDef, type FKs, type Predicate, type SchemaCreator, type SchemaParamDecl, type TableDef,
+    DEFAULT_CONCURRENT_DELETES, defaultRestrictionRule,
+    type CatalogFilesDef, type CatalogGroupDef, type CatalogParamDecl, type ColumnDef, type FKs, type MigrationRule, type Predicate,
+    type RSchemaView, type SchemaCreator, type SchemaParamDecl, type TableDef,
 } from "@hhs3/rdb";
 import type { SourceFiles, SourceGroup } from "@hhs3/rdb_lang";
 
-import type { SchemaReleaseStep } from "./format.js";
+import type { SchemaReleaseFile } from "./format.js";
+import type { Where } from "./source.js";
 
-// Local patches on an imported schema use major >= 1000. A catalog release
-// C = catMajor.catMinor.catPatch (catMajor < 1000) writes its patch as
-// (1000 + catMajor).catMinor.catPatch.
-export const PATCH_MAJOR_BASE = 1000;
-export const PATCH_VERSION_RESERVED = 'major version 1000 and above is reserved for local schema patches';
-
-export function isPatchVersion(version: string): boolean {
-    const parsed = parseSemver(version);
-    return parsed !== undefined && parsed.major >= PATCH_MAJOR_BASE;
-}
-
-export function patchVersion(catalogVersion: string): string {
-    const parsed = parseSemver(catalogVersion);
-    if (parsed === undefined || parsed.major >= PATCH_MAJOR_BASE) {
-        throw new Error(`'${catalogVersion}' is not a catalog version (${PATCH_VERSION_RESERVED})`);
-    }
-    return `${PATCH_MAJOR_BASE + parsed.major}.${parsed.minor}.${parsed.patch}`;
-}
+// A migration rule, and where a source file has it.
+export type SourceRule = { rule: MigrationRule; where?: Where };
 
 export type SchemaOrigin =
     | { kind: 'inline' }
     | {
         kind: 'imported';
+        // The versions IMPORT SCHEMA lists, and the release file of each, from imports/.
         versions: string[];
-        steps: SchemaReleaseStep[];
+        packs: SchemaReleaseFile[];
+        // The imported versions alone, before any rule of the catalog's.
         upstream: { tables: Map<string, TableDef>; params: Map<string, SchemaParamDecl> };
+        // The rules of its ALTER SCHEMA ... FORK TO, as the source has them:
+        // what the fork changes in the imported versions.
+        rules: SourceRule[];
     };
 
 export type SchemaModel = {
     name: string;
-    creators: SchemaCreator[];
+    // The schema's author, by key id. A source may leave it out: the release
+    // key then signs the schema, and is its author.
+    author?: string;
+    // The fork it is on, when it is not on the schema's own line.
+    fork?: string;
     hashAlgorithm?: string;
     params?: Map<string, SchemaParamDecl>;
     tables: Map<string, TableDef>;
@@ -69,6 +64,23 @@ export type CatalogModel = {
 };
 
 export const RESTRICTION_OPS = ['insert', 'update', 'delete'] as const;
+
+// A schema version's tables, by name, as definitions: what a CREATE SCHEMA
+// would say. A resolved column also carries its backfill, which is about the
+// rows already written and no part of the definition.
+export function tablesOf(view: RSchemaView): Map<string, TableDef> {
+    const tables = new Map<string, TableDef>();
+    for (const name of view.getTableNames()) {
+        const def = view.getTable(name)!;
+        const columns = Object.fromEntries(Object.entries(def.columns).map(([column, { backfill: _backfill, ...col }]) => [column, col]));
+        tables.set(name, { ...def, columns });
+    }
+    return tables;
+}
+
+export function paramsOf(view: RSchemaView): Map<string, SchemaParamDecl> {
+    return new Map(view.getParams().map((p) => [p.name, p]));
+}
 
 export function literalKey(value: json.Literal): string {
     return json.toStringNormalized(value);
@@ -284,7 +296,7 @@ export function modelDifferences(a: CatalogModel, b: CatalogModel): string[] {
     for (const [name, schema] of a.schemas) {
         const other = b.schemas.get(name);
         if (other === undefined) { out.push(`schema ${name} is only on the first side`); continue; }
-        if (creatorsKey(schema.creators) !== creatorsKey(other.creators)) out.push(`the creators of schema ${name} differ`);
+        if (schema.author !== undefined && other.author !== undefined && schema.author !== other.author) out.push(`the author of schema ${name} differs`);
         if (schema.hashAlgorithm !== other.hashAlgorithm) out.push(`the hash algorithm of schema ${name} differs`);
         out.push(...paramDifferences(name, schema.params, other.params));
         out.push(...tableDifferences(name, schema.tables, other.tables));

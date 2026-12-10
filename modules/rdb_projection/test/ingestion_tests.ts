@@ -49,7 +49,7 @@ async function makeGroup(ctx: RContext, name: string, tables: TableDef[], opts?:
 }): Promise<MadeGroup> {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: `${name}:schema`, creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }], tables,
+        name: `${name}:schema`, author: admin, tables,
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
     const pinned = await (await schema.getScopedDag()).getFrontier();

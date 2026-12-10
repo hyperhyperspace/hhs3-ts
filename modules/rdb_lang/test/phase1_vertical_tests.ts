@@ -16,7 +16,7 @@ export const phase1VerticalTests = {
                 const env = await createLangEnv({ vars: { admin, me: admin } });
 
                 await env.run(`
-                    CREATE SCHEMA shop CREATORS ($admin) AS (
+                    CREATE SCHEMA shop BY $admin AS (
                       TABLE products (
                         sku string PUB READONLY,
                         name string,

@@ -77,7 +77,7 @@ async function makeAppGroup(ctx: RContext, seed: string, tables: TableDef[], use
     const creator = opts?.creator ?? await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:schema`,
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables,
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -125,7 +125,7 @@ async function createRingGroupWith(
 ): Promise<{ schema: RSchemaImpl; group: RTableGroupImpl }> {
     const schemaInit = await RSchemaImpl.create({
         name: USERS_SCHEMA_NAME,
-        creators: [{ keyId: admins[0].keyId, publicKey: admins[0].publicKey }],
+        author: admins[0],
         tables,
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -183,7 +183,7 @@ async function createTwoAdminUsersGroup(
 ): Promise<{ schema: RSchemaImpl; group: RTableGroupImpl }> {
     const schemaInit = await RSchemaImpl.create({
         name: USERS_SCHEMA_NAME,
-        creators: [{ keyId: a.keyId, publicKey: a.publicKey }],
+        author: a,
         tables: usersSchemaTables(USERS_MANAGER_LABEL),
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -246,7 +246,7 @@ async function createGrantedDocsGroup(
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: `${seed}:schema`,
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: grantedDocsTables(docsRules),
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -475,7 +475,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm06:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -588,7 +588,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm09:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -640,7 +640,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm09c:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -690,7 +690,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm09b:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -750,7 +750,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm09e:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -808,7 +808,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm09f:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -893,7 +893,7 @@ export const rtablePermTests = {
                 // provider table, but a bound group's can go away.
                 const directorySchema = (await ctx.createObject(await RSchemaImpl.create({
                     name: 'users02:directory',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables: [usersSchemaTables()[0]],
                 }))) as RSchemaImpl;
                 const directory = (await ctx.createObject(await RTableGroupImpl.create({
@@ -942,7 +942,7 @@ export const rtablePermTests = {
                 const creator = await makeIdentity();
                 const schemaInit = await RSchemaImpl.create({
                     name: 'users03:schema',
-                    creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+                    author: creator,
                     tables: [docsTable],
                 });
                 const schemaA = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -1117,7 +1117,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm10:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -1167,7 +1167,7 @@ export const rtablePermTests = {
                 ];
                 const schemaInit = await RSchemaImpl.create({
                     name: 'perm11:schema',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables,
                 });
                 const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;

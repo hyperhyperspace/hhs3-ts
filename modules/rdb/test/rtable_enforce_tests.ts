@@ -35,7 +35,7 @@ async function createEnv(tables: TableDef[], opts?: {
     const admin = opts?.admin ?? await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: 'enf:test_schema',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: opts?.authors === undefined ? tables : [...tables, identitiesTableDef()],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;

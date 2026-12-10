@@ -29,7 +29,7 @@ export const parserTests = {
             name: '[PARSE01] parses phase 1 CREATE SCHEMA',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA shop CREATORS ($admin) AS (
+                    CREATE SCHEMA shop BY $admin AS (
                       TABLE products (
                         sku string PUB READONLY,
                         name string,
@@ -1020,7 +1020,7 @@ export const parserTests = {
         {
             name: '[PARSE46] VERSION on CREATE SCHEMA and ALTER SCHEMA is optional and parses before AS',
             invoke: async () => {
-                const versioned = parseStatement("CREATE SCHEMA shop CREATORS ($dev) VERSION '1.2.0' AS (TABLE t (x string));");
+                const versioned = parseStatement("CREATE SCHEMA shop BY $dev VERSION '1.2.0' AS (TABLE t (x string));");
                 assertTrue(versioned.ok && versioned.value.kind === 'create-schema', 'CREATE SCHEMA with VERSION parses');
                 if (versioned.ok && versioned.value.kind === 'create-schema') assertEquals(versioned.value.version, '1.2.0', 'schema version');
 

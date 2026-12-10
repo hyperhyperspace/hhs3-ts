@@ -189,7 +189,8 @@ export type SchemaParamDeclExpr = {
 export type CreateSchemaStatement = {
     kind: 'create-schema';
     name: string;
-    creators: ValueExpr[];
+    // `BY`: who signs the create, and is the schema's author from then on.
+    author?: AuthorExpr;
     // The schema's first version; the binder defaults it.
     version?: string;
     params?: SchemaParamDeclExpr[];
@@ -387,6 +388,10 @@ export type MigrationRuleExpr =
     | { kind: 'drop-table'; table: string; span: TextSpan }
     | { kind: 'add-column'; table: string; column: ColumnDecl; span: TextSpan }
     | { kind: 'drop-column'; table: string; column: string; span: TextSpan }
+    // RESTORE: the opposite of DROP. What it names comes back as it was.
+    // BACKFILL is the value read by the rows written while the column was gone.
+    | { kind: 'restore-table'; table: string; span: TextSpan }
+    | { kind: 'restore-column'; table: string; column: string; backfill?: ValueExpr; span: TextSpan }
     | { kind: 'set-concurrent-deletes'; table: string; value: boolean; span: TextSpan }
     | { kind: 'set-fks'; table: string; fks: { [column: string]: string }; span: TextSpan }
     | { kind: 'set-allow-rules'; table: string; allowRules: AllowRuleExpr[]; span: TextSpan };
@@ -394,8 +399,13 @@ export type MigrationRuleExpr =
 export type AlterSchemaStatement = {
     kind: 'alter-schema';
     schema: NameOrHashRef;
+    // `FORK TO`: the name of the fork the entry belongs to.
+    fork?: string;
     // The update's schema version; absent, the runtime uses the next patch.
     version?: string;
+    // `BASE`: the version the entry builds on. From the entry on, the schema
+    // is the state at the base plus the entry's rules.
+    base?: VersionExpr;
     params?: SchemaParamDeclExpr[];
     rules: MigrationRuleExpr[];
     note?: string;

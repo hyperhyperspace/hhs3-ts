@@ -6,7 +6,7 @@ import type { TableDef } from "@hhs3/rdb";
 import { modelDifferences, type CatalogModel, type SchemaModel } from "../src/model.js";
 import { readSource } from "../src/source.js";
 import { renderSource, writeSource } from "../src/write_source.js";
-import { EDITOR_SOURCE, devKeys } from "./fixtures.js";
+import { EDITOR_SOURCE, devKeys, expectThrows } from "./fixtures.js";
 
 const COMMENTS = ['-- The editor app.', '-- the pages of a document', '-- :admin becomes the first manager.'];
 
@@ -22,7 +22,7 @@ async function rewrite(keys: KeyDirectory, from: string, target: string): Promis
     return written;
 }
 
-const TAGS = 'CREATE SCHEMA hhs:tags CREATORS ($dev) AS (\n  TABLE tags (label string PUB)\n);';
+const TAGS = 'CREATE SCHEMA hhs:tags BY $dev AS (\n  TABLE tags (label string PUB)\n);';
 
 export const writeSourceTests = [
     {
@@ -58,7 +58,7 @@ export const writeSourceTests = [
             assertTrue(schema.indexOf('CREATE SCHEMA hhs:tags') < schema.indexOf('-- :admin becomes the first manager.'), 'a new schema goes before the catalog and its comments');
             assertTrue(schema.includes('    USING IDENTITIES user.identities,\n  TABLEGROUP tags USING SCHEMA hhs:tags\n    BIND doc => doc\n);'), `a new group goes last:\n${schema}`);
 
-            const bare = 'CREATE SCHEMA s CREATORS ($dev) AS (\n  TABLE t (v string)\n);\n\nCREATE CATALOG editor CREATORS ($dev) AS (\n  TABLEGROUP g USING SCHEMA s\n);\n';
+            const bare = 'CREATE SCHEMA s BY $dev AS (\n  TABLE t (v string)\n);\n\nCREATE CATALOG editor CREATORS ($dev) AS (\n  TABLEGROUP g USING SCHEMA s\n);\n';
             const withParam = await rewrite(keys, bare, bare.replace('CREATORS ($dev) AS (\n  TABLEGROUP', 'CREATORS ($dev) PARAMS (:admin identity) AS (\n  TABLEGROUP'));
             assertTrue(withParam.includes('CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity) AS ('), `a new PARAMS clause:\n${withParam}`);
 
@@ -78,7 +78,7 @@ export const writeSourceTests = [
             for (const comment of COMMENTS) assertTrue(merged.includes(comment), `several edits at once keep '${comment}'`);
 
             const full = await writeSource('', await modelOf(keys, all), keys, 'dev');
-            assertTrue(full.includes('CREATE SCHEMA hhs:tags CREATORS ($dev) AS (') && full.includes('CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity, :moderator identity) AS ('),
+            assertTrue(full.includes('CREATE SCHEMA hhs:tags BY $dev AS (') && full.includes('CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity, :moderator identity) AS ('),
                 `from empty text, the whole target is rendered:\n${full}`);
         },
     },
@@ -104,18 +104,19 @@ export const writeSourceTests = [
         },
     },
     {
-        name: '[RPACK24] renderSource appends ALTER SCHEMA when an imported schema is patched',
+        name: '[RPACK24] renderSource appends ALTER SCHEMA ... FORK TO when the catalog has an imported schema on a fork',
         invoke: async () => {
             const upstreamNotes: TableDef = { name: 'notes', columns: { body: { type: 'string' } } };
             const patchedNotes: TableDef = { name: 'notes', columns: { body: { type: 'string' }, extra: { type: 'string', nullable: true } } };
             const notes: SchemaModel = {
                 name: 'hhs:notes',
-                creators: [],
+                fork: 'blog:notes',
                 tables: new Map<string, TableDef>([['notes', patchedNotes]]),
                 origin: {
                     kind: 'imported',
                     versions: ['1.0.0'],
-                    steps: [],
+                    packs: [],
+                    rules: [],
                     upstream: {
                         tables: new Map<string, TableDef>([['notes', upstreamNotes]]),
                         params: new Map(),
@@ -132,7 +133,9 @@ export const writeSourceTests = [
             };
             const text = renderSource(model);
             assertTrue(text.includes("IMPORT SCHEMA hhs:notes VERSION '1.0.0';"), `renders the import:\n${text}`);
-            assertTrue(text.includes('ADD COLUMN notes.extra'), `renders the local patch:\n${text}`);
+            assertTrue(text.includes('ALTER SCHEMA hhs:notes FORK TO blog:notes AS (') && text.includes('ADD COLUMN notes.extra'), `renders the fork, by its name:\n${text}`);
+            notes.fork = undefined;
+            await expectThrows(async () => renderSource(model), 'nothing names the fork', 'a schema that differs from its import with no fork name');
         },
     },
 ];

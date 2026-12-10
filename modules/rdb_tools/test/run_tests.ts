@@ -1713,7 +1713,7 @@ const tests = [
                 await writeFile(scriptPath, [
                     '\\key create alice correct',
                     '\\author alice',
-                    'CREATE SCHEMA shop CREATORS ($me) AS (',
+                    'CREATE SCHEMA shop BY $me AS (',
                     '  TABLE products (sku string, name string)',
                     ');',
                     '',
@@ -1742,7 +1742,7 @@ const tests = [
                 const setup = await runScript(session, `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
 );
 CREATE CATALOG app VERSION '1.0.0' PARAMS (:admin identity) AS (
@@ -1789,7 +1789,7 @@ CREATE DATABASE app_db USING CATALOG app WITH PARAMS (:admin = $me);
                     const setup = await runScript(session, `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
 );
 CREATE CATALOG app VERSION '1.0.0' PARAMS (:admin identity) AS (
@@ -1948,7 +1948,7 @@ function voidDeltaSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA voidtest CREATORS ($me) AS (
+CREATE SCHEMA voidtest BY $me AS (
   TABLE caps (
     label string PUB
   ) CONCURRENT DELETES,
@@ -1967,7 +1967,7 @@ function setupScript(productRules?: string): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE products (
     sku string PUB READONLY,
     name string
@@ -1987,7 +1987,7 @@ function signedShopSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2013,10 +2013,10 @@ function crossGroupSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (name string) ALLOW all IF true
 );
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE orders (
     customer string REFERENCES users.identities,
     label string
@@ -2036,7 +2036,7 @@ function gatedCapsSetupScript(): string {
 \\key create admin correct
 \\key create bob correct
 \\author admin
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2066,11 +2066,11 @@ function gatedCrossGroupSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (name string) ALLOW all IF true,
   TABLE caps (label string PUB, grantee string PUB) ALLOW all IF true
 );
-CREATE SCHEMA doc_schema CREATORS ($me) AS (
+CREATE SCHEMA doc_schema BY $me AS (
   TABLE members (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2101,11 +2101,11 @@ function gatedBobManagerSetupScript(): string {
 \\key create alice correct
 \\key create bob correct
 \\author alice
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (name string) ALLOW all IF true,
   TABLE caps (label string PUB, grantee string PUB) ALLOW all IF true
 );
-CREATE SCHEMA doc_schema CREATORS ($me) AS (
+CREATE SCHEMA doc_schema BY $me AS (
   TABLE members (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2135,7 +2135,7 @@ function capsSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA user CREATORS ($me) AS (
+CREATE SCHEMA user BY $me AS (
   TABLE caps (
     label string PUB,
     grantee identity PUB
@@ -2151,7 +2151,7 @@ function updateCatalogBindRetrySetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE products (
     sku string PUB READONLY,
     name string
@@ -2168,7 +2168,7 @@ function editorProjectionSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2178,7 +2178,7 @@ CREATE SCHEMA users_schema CREATORS ($me) AS (
     grantee string PUB
   ) ALLOW all IF true
 );
-CREATE SCHEMA doc_schema CREATORS ($me) AS (
+CREATE SCHEMA doc_schema BY $me AS (
   TABLE pages (
     title string
   ) ALLOW insert IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author)
@@ -2200,7 +2200,7 @@ function databaseSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE products (
     sku string PUB READONLY,
     name string

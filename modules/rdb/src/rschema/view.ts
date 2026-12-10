@@ -7,8 +7,8 @@ import { B64Hash, KeyId } from "@hhs3/crypto";
 import { Version } from "@hhs3/mvt";
 
 import type { RSchema, RSchemaView } from "./interfaces.js";
-import type { SchemaCreator, SchemaParamDecl } from "./payload.js";
-import { SchemaState } from "./resolve.js";
+import type { SchemaParamDecl } from "./payload.js";
+import { SchemaContribution, SchemaState } from "./resolve.js";
 import type { IncarnationId } from "./incarnation.js";
 import {
     TableDef, FKs, IdProvider, Predicate,
@@ -55,12 +55,16 @@ export class RSchemaViewImpl implements RSchemaView {
         return this.state.name;
     }
 
-    getCreators(): SchemaCreator[] {
-        return this.state.creators;
+    getAuthor(): KeyId {
+        return this.state.author;
     }
 
-    isCreator(keyId: KeyId): boolean {
-        return this.state.creators.some((c) => c.keyId === keyId);
+    getContributions(): SchemaContribution[] {
+        return [...this.state.contributions];
+    }
+
+    isOwnLine(): boolean {
+        return this.state.contributions.every((c) => c.name === this.state.name && c.author === this.state.author);
     }
 
     getVersions(): string[] {
@@ -128,5 +132,11 @@ export class RSchemaViewImpl implements RSchemaView {
 
     getColumnIncarnation(table: string, column: string): IncarnationId | undefined {
         return this.state.columnIncarnations.get(table)?.get(column);
+    }
+
+    hasReturned(table: string, column?: string): boolean {
+        return column === undefined
+            ? this.state.returned.tables.has(table)
+            : this.state.returned.columns.get(table)?.has(column) ?? false;
     }
 }

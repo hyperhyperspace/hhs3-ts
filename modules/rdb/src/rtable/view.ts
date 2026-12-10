@@ -97,6 +97,7 @@ import type { Truth, Undecided, Verdict, VerdictEvaluation } from "@hhs3/mvt";
 import type { RSchemaView } from "../rschema/interfaces.js";
 import type { IncarnationId } from "../rschema/incarnation.js";
 import type { ColumnType, Operand, TableDef } from "../rschema/payload.js";
+import { missingValue } from "../rschema/payload.js";
 import { columnSlot, existenceSlot } from "../rschema/resolve.js";
 import { colTag, rowTag, type RowsSlicePayload } from "../rtable_group/scopes.js";
 import type { OpVoidDetail } from "../rtable_group/op_void.js";
@@ -581,7 +582,7 @@ export class RTableViewImpl implements RTableView, TruthTableView {
         const values: RowValues = {};
         for (const column of Object.keys(def?.columns ?? {})) {
             const written = decidedValue(await this.columnValue(rowId, column), 'a column value');
-            const value = resolvedColumnValue(written, def!.columns[column].default);
+            const value = resolvedColumnValue(written, missingValue(def!.columns[column]));
             if (value !== undefined) values[column] = value;
         }
 
@@ -839,7 +840,7 @@ export class RTableViewImpl implements RTableView, TruthTableView {
             } else if (!pubColumns.has(field)) {
                 return NO_ROWS;
             }
-            const fallback = def?.columns[field]?.default;
+            const fallback = missingValue(def?.columns[field]);
             if (fallback !== undefined && sameValue(fallback, value)) return 'all';
             const key = JSON.stringify([field, json.toStringNormalized(value)]);
             let rows = carriers.get(key);
@@ -947,7 +948,7 @@ export class RTableViewImpl implements RTableView, TruthTableView {
                 truth = await everyTruth(Object.keys(leaf.fields).filter((f) => f !== 'rowAuthor'), async (field) => {
                     const read = await column(field);
                     if (read.status === 'undecided') return read;
-                    const value = resolvedColumnValue(read.value, plan.def?.columns[field]?.default);
+                    const value = resolvedColumnValue(read.value, missingValue(plan.def?.columns[field]));
                     return truthOf(value !== undefined && sameValue(value, leaf.fields[field]));
                 });
                 reads.leaves.set(leaf, truth);

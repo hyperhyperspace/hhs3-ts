@@ -64,7 +64,7 @@ async function createTestEnv(groupExtras?: {
 
     const schemaInit = await RSchemaImpl.create({
         name: 'shop',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: authors === undefined ? [ordersTable(), capsTable()] : [ordersTable(), capsTable(), identitiesTableDef()],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -133,7 +133,7 @@ export const rtableGroupTests = {
                         ctx.getRegistry().register(RTableGroupImpl.typeId, rTableGroupFactory);
                         const admin = await makeIdentity();
                         const schemaInit = await RSchemaImpl.create({
-                            name: 's', creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                            name: 's', author: admin,
                             tables: [ordersTable(), capsTable()],
                         });
                         const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;

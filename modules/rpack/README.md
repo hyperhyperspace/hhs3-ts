@@ -43,8 +43,8 @@ The alters in a release depend on which parents it has. A merge of 2.0.0 and 1.5
 Each version under way is a folder. `target-catalog.sql` is the catalog as that version should leave it: `CREATE SCHEMA` statements and one `CREATE CATALOG`, with no `ALTER`. `version.json` names the parents. `upgrade-manual.sql` holds the steps the diff has to be told explicitly, almost always a reset. From those, `rpack` writes one schema update per changed schema and one catalog release that pins the new schema versions.
 
 ```sql
-CREATE SCHEMA hhs:user CREATORS ($dev) AS ( ... );
-CREATE SCHEMA hhs:doc CREATORS ($dev) AS ( ... );
+CREATE SCHEMA hhs:user BY $dev AS ( ... );
+CREATE SCHEMA hhs:doc BY $dev AS ( ... );
 
 CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity) AS (
   TABLEGROUP user USING SCHEMA hhs:user
@@ -168,23 +168,23 @@ The application itself uses the projection, `db/data.sqlite` unless configured o
 
 ## Schemas that more than one application can use
 
-Comments, reactions, follows, and users get rewritten in every application if each catalog owns their history. In Rdb a schema is already its own object, pinned by the groups that use it. What a catalog release adds is a signature: the schema entries a catalog publishes are signed by that catalog's key. A shared schema cannot be signed in advance by every application that will use it, and an application has to be able to build without asking the network what the schema is today.
+Comments, reactions, follows, and users get rewritten in every application if each catalog owns their history. In Rdb a schema is already its own object, pinned by the groups that use it, and every entry of it is signed by whoever wrote it. So a shared schema is signed once, by its author, and every application that uses it holds the same object: the same id and the same entries. An application still has to be able to build without asking the network what the schema is today.
 
-A schema therefore has its own `rpack` repository (`rpack init --schema`). Its `target-schema.sql` is one `CREATE SCHEMA`, with no `CREATORS`: the file is an author-agnostic template, and the catalog that imports it supplies the creator key. Releases are a content-addressed chain of steps, hashed and checked, and unsigned. The same commands build them: `new`, `status`, `build`, `release`, `log`, `verify`. `stage` belongs to catalogs, which have groups to deploy.
+A schema therefore has its own `rpack` repository (`rpack init --schema`), with a key of its own in `rpack.json`. That key is the schema's author: `rpack release` signs the schema's create with it, and every later release as an update on the one before. Its `target-schema.sql` is one `CREATE SCHEMA` with no `BY`, since the repository's key is the signer. A release file holds the schema with the entries up to that release, as a catalog's file holds the catalog. No file carries a signature of its own: an entry's signature covers its place in the history, so the one on a release covers everything below it. The same commands build them: `new`, `status`, `build`, `release`, `log`, `verify`. `stage` belongs to catalogs, which have groups to deploy.
 
-A catalog takes a published schema with `rpack import`. That copies the `.rpack` file into `imports/`, locks the step hash in `rpack.json`, and writes an `IMPORT SCHEMA` line into the version's `target-catalog.sql`. `build` and `release` read that vendored copy alone. The lock is what makes a later build reproduce the same schema when the registry has moved on.
+A catalog takes a published schema with `rpack import`. That verifies the file, which checks every signature in it, copies it into `imports/`, and locks three things in `rpack.json`: the schema's id, the key that signs its releases, and the entry of the imported version. Then it writes an `IMPORT SCHEMA` line into the version's `target-catalog.sql`. `build` and `release` read that vendored copy alone. The lock is what makes a later build reproduce the same schema when the registry has moved on, and what refuses a later import under the same name that is another schema, or signed by another key.
 
 ```sql
 IMPORT SCHEMA hhs:comments VERSION '1.1.0';
 ```
 
-The first time a catalog imports a schema, even at 1.1.0, `rpack` replays the pack from its first step and keeps the pack's parent links. A later pack release that branched at 1.0.0 needs that parent to exist in the catalog's schema, or it has nothing to attach to. A group already deployed at an earlier pin keeps that pin's definition as it advances.
+A release that imports a schema installs its entries as they are and signs nothing for it. The catalog's groups pin the imported version, and the release file ships the schema's own object. `rpack verify` shows it by name and version, and `build/update.sql` lists each import with the entries it is taken at.
 
-Once a schema is imported in a catalog, it stays imported. Once it is written inline with `CREATE SCHEMA`, it stays inline. The `imports` lock is the record of which is which. Two histories can pass through the same tables and then diverge; comparing the tables cannot tell them apart, and the parent links can.
+Once a schema is imported in a catalog, it stays imported. Once it is written inline with `CREATE SCHEMA`, it stays inline. They are different objects: an inline schema is created by the catalog's key, and an import is its author's.
 
-A schema release that turns out wrong can be made again too. `rpack release --force` in its folder replaces it, and makes the releases built on it again, by the rules a catalog follows. It replaces the files in the schema's own repository and nothing else. A registry that already holds the old file refuses the new one until `rpack publish --force` replaces it. A catalog that imported the old one keeps it until `rpack import --force` replaces its copy and its lock, and a catalog already released on it has to be re-released. `rpack` says so before it asks, and again when it is done.
+A schema release that turns out wrong can be made again too. `rpack release --force` in its folder replaces it, and makes the releases built on it again, by the rules a catalog follows. It replaces the files in the schema's own repository and nothing else. A registry that already holds the old file refuses the new one until `rpack publish --force` replaces it. A catalog that imported the old one keeps it until `rpack import --force` replaces its copy and its lock, and a catalog already released on it has to be re-released. `rpack` says so before it asks, and again when it is done. Re-releasing the first version makes a new create, which is a new schema under the same name.
 
-`rpack publish` copies a release file into a directory registry. A directory can be copied and read offline, which is the whole distribution mechanism these tools use. The directory is `--registry`, then `$HHS_REGISTRY`, then `registry` in `rpack.json`, then `~/.hhs/registry`. A name with colons becomes directories: `hhs:comments` lives at `hhs/comments/`. Publishing refuses to put a schema and a catalog under the same name, or two catalogs with different ids.
+`rpack publish` copies a release file into a directory registry. A directory can be copied and read offline, which is the whole distribution mechanism these tools use. The directory is `--registry`, then `$HHS_REGISTRY`, then `registry` in `rpack.json`, then `~/.hhs/registry`. A name with colons becomes directories: `hhs:comments` lives at `hhs/comments/`. Publishing refuses to put a schema and a catalog under the same name, or two catalogs with different ids. A schema name also keeps its schema and the key that signs its releases, which the name's `index.json` records: a release of another schema, or one signed by another key, is refused. `--force` takes it. That is how a schema moves to a new key: the repository's `key` changes, its next release is a fork that keeps the name, and `rpack publish --force` moves the name to the new signer.
 
 An application build picks a catalog up with `rhost init --catalog`, or later with `rhost update --pull`. A pull takes a release that descends from the one already installed. Without `--major` it stays within the major this build already ships, because copying a newer major into `catalogs/` would be claiming the software understands it.
 
@@ -241,18 +241,18 @@ A value stays set once written. Deleting `:max_len = 500` from `WITH PARAMS` is 
 
 When two releases revise the same parameter concurrently, a causally later write wins. Among writes that are concurrent, the one aimed at the higher schema version wins, then the one with the larger schema-entry hash, then the larger hash of the write itself. The fold is per parameter: a later deploy that does not mention `:max_len` leaves the earlier write in place. Status reports parameters whose resolved value differs from the value the deployed releases call for.
 
-`CREATE SCHEMA` may omit `CREATORS`. The signer of the statement is then the creator, which is the catalog's key when `rpack` is the one signing. A schema pack omits the clause because it has no signer yet.
+`CREATE SCHEMA` may omit `BY`. The signer of the statement is then the schema's author, which is the catalog's key when `rpack` is the one signing. A schema repository omits the clause because its `rpack.json` names the key.
 
-## A local change on top of someone else's schema
+## A fork of someone else's schema
 
-An application often wants one extra column, or a tighter rule, on a schema it shares with other applications. The next upstream release still has to apply, and the upstream steps still have to be this schema's history, so a later branch has a parent to attach to. The local difference is written after the import, and `rpack` records it as its own step.
+An application often wants one extra column, or a tighter rule, on a schema it shares with other applications. The schema's entries are its author's, and a catalog never adds to that line. What the catalog changes is a fork: an entry in the same schema object, signed by the catalog's key, that carries a name of its own.
 
-`target-catalog.sql` says what that difference is with an `ALTER SCHEMA` after the import. The statement carries no version, no parameters, no note, and no author. `rpack` chooses those, and parents the step on the imported ones.
+`target-catalog.sql` states how the fork differs from the imported versions, with an `ALTER SCHEMA` after the import that names the fork with `FORK TO`. The statement carries no version, no parameters, no note, no author, and no base. `rpack` chooses those.
 
 ```sql
 IMPORT SCHEMA hhs:comments VERSION '1.1.0';
 
-ALTER SCHEMA hhs:comments AS (
+ALTER SCHEMA hhs:comments FORK TO blog:comments AS (
   ADD COLUMN comments.flagged boolean DEFAULT false,
   SET ALLOW RULES ON comments (
     ALLOW insert IF length(body) <= :max_len
@@ -261,13 +261,44 @@ ALTER SCHEMA hhs:comments AS (
 );
 ```
 
-`SET ALLOW RULES` and `SET FOREIGN KEYS` replace that table's whole slot, so the local text includes every rule and key that should remain.
+`SET ALLOW RULES` and `SET FOREIGN KEYS` replace that table's whole slot, so the fork's text includes every rule and key that should remain. `FORK TO` is required whatever key signs the release, the schema's author included.
 
-The local step is numbered from the catalog version, with 1000 added to the major: catalog `1.1.0` writes schema version `1001.1.0`. Upstream versions stay below 1000. The two are siblings — the patch hangs off the previous upstream step, and so does the new upstream step — and when both write the same slot, the higher version wins. The local decision therefore keeps the slot as upstream moves. The draft warns when a newly imported step changes a slot the local `ALTER` still overrides, so the author can see the upstream edit they are hiding. Deleting the local rule makes the desired state upstream's again, and the draft writes a new patch that records that, because the old patch would otherwise keep winning.
+The release writes one entry for the fork: its rules, its name, and the next version above the imported one, so `blog:comments` 1.1.1 on `hhs:comments` 1.1.0. No version range is reserved. The fork's rules win because its entry comes after the versions it is written on. `rpack verify` and the draft show it as `blog:comments 1.1.1, on hhs:comments 1.1.0`.
 
-The `ALTER` is applied to the imported tables on every release, including a release whose `upgrade-manual.sql` is empty. That is what keeps the local difference in the source. A column that exists upstream and needs a new type is dropped and re-added inside that `ALTER`, so the next release still reproduces it. The release that first drops the column people have already stored puts the `DROP COLUMN` in `upgrade-manual.sql` as well. A column that exists only because an older patch added it changes its `ADD COLUMN` in the `ALTER`, and the drop of the stored column is only in `upgrade-manual.sql`.
+When the import moves to a newer version, the fork is written again: a new entry with the newly imported version as its **base**. From that entry on the schema is the base plus the fork's rules, and the fork's earlier entry counts for nothing. The draft warns when a newly imported version changes a slot the fork also writes, so the author can see the upstream edit the fork writes over, and it says what the move drops or resets. A column that exists upstream and needs another type is dropped and added again inside the `ALTER`.
 
-A parameter declared from a local patch would be numbered above 1000, and would then outrank any later upstream parameter of the same name. A parameter stays once declared, so the local `ALTER` declares none. The rules use literals, or a `CONSTANT`. This file belongs to one catalog, so a shared parameter name is unnecessary.
+A fork declares no parameters. The rules use literals, or a `CONSTANT`. `upgrade-manual.sql` does not alter an imported schema: everything the catalog changes in it is in the `ALTER SCHEMA ... FORK TO`.
+
+### Merging back
+
+Removing the `ALTER SCHEMA` from the source ends the fork. The release writes an entry with the imported versions as its base and no rules: from it on, the schema is exactly upstream's, and later releases write nothing for it, even when a newer version is imported.
+
+A merge changes no data that upstream knows. It hides what the fork added, and it is valid only when the fork still has every table, column and foreign key the imported versions have, unchanged. Every `build` reports where a fork stands:
+
+```
+fork blog:comments on hhs:comments 1.1.0
+  mergeable: no
+    comments.kind      dropped. Upstream requires it: RESTORE COLUMN comments.kind BACKFILL <value>
+  a merge would hide
+    comments.flagged   the fork's own column
+```
+
+A fork that dropped or reset something of upstream's gets it back with `RESTORE`, in a release of the fork:
+
+```sql
+ALTER SCHEMA hhs:comments FORK TO blog:comments AS (
+  RESTORE COLUMN comments.kind BACKFILL 'text',
+  ADD COLUMN comments.flagged boolean DEFAULT false
+);
+```
+
+- `RESTORE TABLE` and `RESTORE COLUMN` bring back upstream's own table or column, with the rows and values it held. An `ADD COLUMN` after a drop is a new, empty column, and does not count.
+- A column that is not nullable and has no default takes a `BACKFILL`, the value the rows written while it was gone read. It is not a default: an insert still has to give the column. It outlives the fork.
+- Nothing comes back unasked. A source that merely stops dropping something is refused, and so is a merge of a fork that is not mergeable. Both name the `RESTORE` that is missing.
+- The release that brings the thing back writes the restore, and says what the rows written meanwhile will read. The line may stay in the source, where it then changes nothing.
+- The merge is the next release, with the `ALTER SCHEMA` gone.
+
+### Several upstream versions
 
 While upstream has not merged two branches, the import names both heads:
 
@@ -275,9 +306,11 @@ While upstream has not merged two branches, the import names both heads:
 IMPORT SCHEMA hhs:comments VERSION '1.0.1', '1.1.0';
 ```
 
-The two files have to share one first step, agree on the hash of every version they both contain, and neither version may already contain the other — if it does, name only the later one. The catalog's schema then holds both heads, and the usual schema resolution merges them. When upstream publishes the merge, importing that single version replaces the pair.
+The files have to be releases of one schema, and neither version may already contain the other. If one does, name only the later one. The catalog then pins both heads, and the usual schema resolution merges them. When upstream publishes the merge, importing that single version replaces the pair.
 
-`rpack new` on several parents rewrites each `IMPORT SCHEMA` to the maximal upstream versions across those parents, and keeps or rebuilds the local `ALTER` so the new file still describes the merged schema.
+A catalog's pin never moves back. A release that imports a version beside the one its parents are on, and no longer the parents', writes an entry with the import as its base, and the draft says which of the other branch's tables and columns that drops.
+
+`rpack new` on several parents rewrites each `IMPORT SCHEMA` to the maximal upstream versions across those parents, and keeps or rebuilds the fork's `ALTER` so the new file still describes the merged schema.
 
 ## When a rule mentions another group's table
 
@@ -300,6 +333,6 @@ Catalogs written before this rule named the observed group's tables without a qu
 
 The developer writes `target-catalog.sql`, runs `rpack release`, and `rpack publish` copies the file into the registry. An application build copies it into `catalogs/`, or `rhost update --pull` fetches a descendant of the release it already has. On the admin's device, `rhost` deploys it into the databases that key may change, supplying any new parameter. Every other device receives the new entries by sync and admits them when they fall below the major its build understands. Updating the application raises that major. Until then the newer release is held, the data stays on the shape the software knows, and `upgradeRequired` is how the application asks the person to update.
 
-[IMPLEMENTATION.md](./IMPLEMENTATION.md) is the rest: the repository fields, the diff, the release-file format, the import and patch procedure, the parameter fold, and the module layout.
+[IMPLEMENTATION.md](./IMPLEMENTATION.md) is the rest: the repository fields, the diff, the release-file format, how an import and its fork are placed, the parameter fold, and the module layout.
 
-**HIPs:** [2](../../hips/0002-rpack-rhost.md), [3](../../hips/0003-schema-composability.md), [4](../../hips/0004-import-patches.md), [14](../../hips/0014-observer-frame-ref.md)
+**HIPs:** [2](../../hips/0002-rpack-rhost.md), [3](../../hips/0003-schema-composability.md), [14](../../hips/0014-observer-frame-ref.md), [34](../../hips/0034-schema-authority-and-forks.md), [36](../../hips/0036-merging-back-forks.md). HIP-34 supersedes [4](../../hips/0004-import-patches.md).

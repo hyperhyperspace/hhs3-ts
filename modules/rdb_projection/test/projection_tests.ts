@@ -52,7 +52,7 @@ async function defineGroups(ctx: RContext, dev: OwnIdentity, specs: GroupSpec[],
     const defs: CatalogGroupDef[] = [];
     const schemas = new Map<string, RSchemaImpl>();
     for (const spec of specs) {
-        const schema = (await ctx.createObject(await RSchemaImpl.create({ name: `${spec.name}:schema`, creators, tables: spec.tables }))) as RSchemaImpl;
+        const schema = (await ctx.createObject(await RSchemaImpl.create({ name: `${spec.name}:schema`, author: dev, tables: spec.tables }))) as RSchemaImpl;
         const def: CatalogGroupDef = {
             name: spec.name,
             seedSource: 'rdb',

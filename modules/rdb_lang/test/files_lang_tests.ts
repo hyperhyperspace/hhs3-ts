@@ -7,7 +7,7 @@ import type { GetFileLangResult, ListFilesLangResult, PutFileLangResult } from "
 import { createLangEnv, LangEnv, newIdentity } from "./lang_env.js";
 
 const SETUP = `
-CREATE SCHEMA users_schema CREATORS ($dev) AS (
+CREATE SCHEMA users_schema BY $dev AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,

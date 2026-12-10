@@ -15,7 +15,6 @@ import {
 } from "@hhs3/mvt";
 
 import { ColumnDef } from "./payload.js";
-import { CreateRSchemaPayload, SchemaUpdatePayload } from "./payload.js";
 import type { RSchema, RSchemaView } from "./interfaces.js";
 
 export type ColumnChange = {
@@ -30,6 +29,12 @@ export type ColumnChange = {
     // treat it like a drop+add (clear the column, re-materialize). False for an
     // ordinary def change (before !== after) and for a pure add / drop.
     reincarnated: boolean;
+    // True iff the column is live at the end under an incarnation that came
+    // back: it was restored, or the entry that dropped or reset it was
+    // discarded. Unlike a new column, it may hold values already, and its rows
+    // with none read its backfill. So a consumer fills it from the rows, where
+    // it would fill a new column from its default.
+    restored: boolean;
 };
 
 export type TableChange = {
@@ -112,11 +117,15 @@ function diffTable(table: string, startView: RSchemaView, endView: RSchemaView):
     change.reincarnated =
         startView.getTableIncarnation(table) !== endView.getTableIncarnation(table);
 
+    const restored = (column: string): boolean =>
+        endView.hasReturned(table, column)
+        && startView.getColumnIncarnation(table, column) !== endView.getColumnIncarnation(table, column);
+
     for (const column of new Set([...Object.keys(before.columns), ...Object.keys(after.columns)])) {
         if (!sameLiteral(before.columns[column], after.columns[column])) {
             // Ordinary def change or pure add / drop: the defs already differ.
             change.columnChanges.push({
-                column, before: before.columns[column], after: after.columns[column], reincarnated: false,
+                column, before: before.columns[column], after: after.columns[column], reincarnated: false, restored: restored(column),
             });
         } else if (before.columns[column] !== undefined
             && startView.getColumnIncarnation(table, column) !== endView.getColumnIncarnation(table, column)) {
@@ -124,7 +133,7 @@ function diffTable(table: string, startView: RSchemaView, endView: RSchemaView):
             // that leaves old rows' written values masked. Reported so a
             // consumer can clear + re-materialize the column.
             change.columnChanges.push({
-                column, before: before.columns[column], after: after.columns[column], reincarnated: true,
+                column, before: before.columns[column], after: after.columns[column], reincarnated: true, restored: restored(column),
             });
         }
     }
@@ -146,9 +155,11 @@ function diffTable(table: string, startView: RSchemaView, endView: RSchemaView):
     return change;
 }
 
+// Every table of either end is compared. The entries walked between the two
+// versions do not say which tables changed: an update with a base changes
+// tables it never names, by discarding the entries below it that wrote them.
+// Schemas are small, so comparing them all costs little.
 export class RSchemaDeltaAccumulator implements DeltaAccumulator<RSchemaChanges> {
-
-    private readonly candidateTables = new Set<string>();
 
     constructor(
         private readonly schema: RSchema,
@@ -157,23 +168,8 @@ export class RSchemaDeltaAccumulator implements DeltaAccumulator<RSchemaChanges>
     ) {}
 
     async ingest(entry: dag.Entry): Promise<boolean> {
-        const payload = entry.payload as json.LiteralMap;
-
-        if (payload['action'] === 'create') {
-            for (const def of (payload as CreateRSchemaPayload).tables) {
-                this.candidateTables.add(def.name);
-            }
-            return true;
-        }
-
-        if (payload['action'] === 'schema-update') {
-            for (const rule of (payload as SchemaUpdatePayload).migration) {
-                this.candidateTables.add(rule.rule === 'add-table' ? rule.def.name : rule.table);
-            }
-            return true;
-        }
-
-        return false;
+        const action = (entry.payload as json.LiteralMap)['action'];
+        return action === 'create' || action === 'schema-update';
     }
 
     async finalize(): Promise<DeltaChanges<RSchemaChanges>> {
@@ -181,7 +177,7 @@ export class RSchemaDeltaAccumulator implements DeltaAccumulator<RSchemaChanges>
         const endView = await this.schema.getView(this.end, this.end);
 
         const tableChanges: TableChange[] = [];
-        for (const table of this.candidateTables) {
+        for (const table of new Set([...startView.getTableNames(), ...endView.getTableNames()])) {
             const change = diffTable(table, startView, endView);
             if (change !== undefined) tableChanges.push(change);
         }

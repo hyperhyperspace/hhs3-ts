@@ -45,7 +45,7 @@ async function createGroup(
 ): Promise<{ group: RTableGroupImpl; schema: RSchemaImpl; pinned: Version }> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: `dbound:${name.replace(/-/g, '_')}_schema`,
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables,
     }))) as RSchemaImpl;
     const pinned = await (await schema.getScopedDag()).getFrontier();

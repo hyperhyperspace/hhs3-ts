@@ -18,7 +18,7 @@
 // Reading the result back must give the target; from empty text the result
 // is the target rendered whole.
 
-import type { CreateCatalogStatement, CreateSchemaStatement, ImportSchemaStatement, SourceKeyLabels, TextSpan } from "@hhs3/rdb_lang";
+import type { AlterSchemaStatement, CreateCatalogStatement, CreateSchemaStatement, ImportSchemaStatement, SourceKeyLabels, TextSpan } from "@hhs3/rdb_lang";
 import type { TableDef } from "@hhs3/rdb";
 import {
     parseScript, renderColumnDef, renderIdent, renderLiteral, renderMigrationRule, renderSchemaParamDecl, renderSchemaParamDecls, renderSourceCatalog, renderSourceFiles, renderSourceGroup, renderSourceParam, renderSourceParams,
@@ -175,7 +175,7 @@ function listEdits(
 function sourceSchema(schema: SchemaModel) {
     return {
         name: schema.name,
-        creators: schema.creators,
+        ...(schema.author !== undefined ? { author: schema.author } : {}),
         ...(schema.params !== undefined && schema.params.size > 0 ? { params: [...schema.params.values()] } : {}),
         ...(schema.hashAlgorithm !== undefined ? { hashAlgorithm: schema.hashAlgorithm } : {}),
         tables: [...schema.tables.values()],
@@ -189,7 +189,7 @@ function renderSchemaEntry(schema: SchemaModel, labels?: SourceKeyLabels, versio
     if (listed === undefined) return renderSourceSchema(sourceSchema(schema), labels);
     let text = `IMPORT SCHEMA ${renderIdent(schema.name)} VERSION ${listed.map((v) => renderLiteral(v)).join(', ')};`;
     if (schema.origin?.kind === 'imported') {
-        const block = synthesizeImportedPatch(schema.name, schema.origin.upstream.tables, schema.tables);
+        const block = synthesizeFork(schema.name, schema.fork, schema.origin.upstream.tables, schema.tables);
         if (block.length > 0) text += `\n\n${block}`;
     }
     return text;
@@ -228,7 +228,7 @@ function importSchemaEdits(text: string, statement: ImportSchemaStatement, targe
 }
 
 function schemaEdits(text: string, statement: CreateSchemaStatement, current: SchemaModel, target: SchemaModel, labels: SourceKeyLabels): Edit[] {
-    if (creatorsKey(current.creators) !== creatorsKey(target.creators) || current.hashAlgorithm !== target.hashAlgorithm) {
+    if (current.author !== target.author || current.hashAlgorithm !== target.hashAlgorithm) {
         return [{ start: statement.span.start, end: statementEnd(text, statement.span), text: renderSourceSchema(sourceSchema(target), labels) }];
     }
     const edits: Edit[] = [];
@@ -392,7 +392,9 @@ export function stripCatalogVersion(text: string, stale: Set<string>): { text: s
 }
 
 // After the IMPORT version list is updated, a branch merge may need one ALTER
-// SCHEMA that reproduces the merged tables from the new upstream state.
+// SCHEMA ... FORK TO that reproduces the merged tables from the imported
+// versions. The fork keeps the name the text gives it, or else the one the
+// target is on.
 async function reconcileImportedPatches(
     text: string,
     target: CatalogModel,
@@ -417,8 +419,9 @@ async function reconcileImportedPatches(
         if (paramDifferences(statement.name, current.origin.upstream.params, wanted.params).length > 0) {
             throw new WriteSourceError(`schema ${statement.name} changes its parameters, which a local ALTER SCHEMA cannot express`);
         }
-        const block = synthesizeImportedPatch(statement.name, current.origin.upstream.tables, wanted.tables);
-        const alters = read.script.statements.filter((s) => s.kind === 'alter-schema' && s.schema.kind === 'name' && s.schema.text === statement.name);
+        const alters = read.script.statements.filter((s): s is AlterSchemaStatement =>
+            s.kind === 'alter-schema' && s.schema.kind === 'name' && s.schema.text === statement.name);
+        const block = synthesizeFork(statement.name, alters[0]?.fork ?? wanted.fork, current.origin.upstream.tables, wanted.tables);
         if (block.length === 0) {
             for (const alter of alters) {
                 edits.push(removal(text, removalStart(text, alter.span.start), removalEnd(text, statementEnd(text, alter.span))));
@@ -437,7 +440,11 @@ async function reconcileImportedPatches(
     return edits.length === 0 ? text : applyEdits(text, edits);
 }
 
-function synthesizeImportedPatch(name: string, upstream: Map<string, TableDef>, target: Map<string, TableDef>): string {
+// The ALTER SCHEMA ... FORK TO that takes the imported versions' tables to
+// `target`, or nothing when they are the same. `fork` names the fork. A target
+// that differs with no name to go by (it is on the schema's own line under
+// another key) cannot be written as a fork here.
+function synthesizeFork(name: string, fork: string | undefined, upstream: Map<string, TableDef>, target: Map<string, TableDef>): string {
     for (const [table, def] of upstream) {
         const wanted = target.get(table);
         if (wanted !== undefined && !sameIdProvider(def, wanted)) {
@@ -483,8 +490,9 @@ function synthesizeImportedPatch(name: string, upstream: Map<string, TableDef>, 
     if (diff.refusals.length > 0) throw new WriteSourceError(diff.refusals.map((r) => r.message).join('; '));
     const lines = [...reset, ...diff.rules.map((rule) => `  ${renderMigrationRule(rule)},`)];
     if (lines.length === 0) return '';
+    if (fork === undefined) throw new WriteSourceError(`schema ${name} differs from its imported versions, and nothing names the fork it is on`);
     lines[lines.length - 1] = lines[lines.length - 1]!.replace(/,\s*$/, '');
-    return `ALTER SCHEMA ${renderIdent(name)} AS (\n${lines.join('\n')}\n);`;
+    return `ALTER SCHEMA ${renderIdent(name)} FORK TO ${renderIdent(fork)} AS (\n${lines.join('\n')}\n);`;
 }
 
 // `text` edited to describe `target`. `keys` and `signer` read the text and

@@ -6,11 +6,11 @@
 // rules (the slot writes); deploying it is a separate act (each group's
 // barrier ref-advance to the new RSchema version).
 //
-// Spec authority: the create payload names the schema's creators (keyIds plus
-// public keys); every schema-update must be signed by one of them. This gates
-// spec evolution. Deploy authority is separate: it belongs to each observing
-// group, gated by the group's own canDeploy predicate (fixed at group
-// creation; see ../rtable_group/payload.ts).
+// Authority: a schema grants none. Every entry is signed by whoever wrote it,
+// and anyone may add one. What a table group runs is decided by that group
+// alone, through its own canDeploy predicate (fixed at group creation; see
+// ../rtable_group/payload.ts): an entry binds nobody until a group's authority
+// deploys a version that includes it.
 //
 // Sub-types shared across RSchema payloads (TableDef, MigrationRule, etc.),
 // their json.Format validators, and related model defaults. Semantic
@@ -41,6 +41,7 @@ export const MAX_NOTE_LENGTH = 4096;
 export const MAX_CREATORS = 64;
 export const MAX_HASH_LENGTH = 128;
 export const MAX_SCHEMA_PARAMS = 64;
+export const MAX_BASE_WIDTH = 64;           // heads of the version an update names as its base
 
 // Upper bound on the length of a canonical numeric-string constraint bound
 // (constraints.min / constraints.max). Generous enough for very large bigint /
@@ -89,12 +90,21 @@ export type ColumnDef = {
     nullable?: boolean;        // default false; a nullable column may be left unwritten or set to
                                // NULL, and is then absent from a row
     default?: json.Literal;    // read while no write gives the column a value or sets it to NULL
+    backfill?: json.Literal;   // RESOLVED definitions only, never a payload: read like a default by a row
+                               // with no value, when the column has none. It comes from the restore that
+                               // brought the column back (see restore-column), and no insert relies on it.
     pub?: boolean;             // default false; meta-exported (insert + update), filterable
     readonly?: boolean;        // default false; fixed at insert: updates rejected.
                                // Independent of pub; permission-witness columns
                                // (caps labels) should be pub + readonly.
     constraints?: ColumnConstraints;   // type-scoped refinements (see above)
 };
+
+// What a row reads from a column it has no value in: the column's default,
+// or else its backfill.
+export function missingValue(def: ColumnDef | undefined): json.Literal | undefined {
+    return def?.default ?? def?.backfill;
+}
 
 export const columnConstraintsFormat: json.Format = {
     maxLength: [json.Type.Option, json.Type.Int32],
@@ -376,9 +386,18 @@ export type MigrationRule =
     | { rule: 'drop-table'; table: string }
     | { rule: 'add-column'; table: string; column: string; def: ColumnDef }
     | { rule: 'drop-column'; table: string; column: string }
+    | { rule: 'restore-table'; table: string }
+    | { rule: 'restore-column'; table: string; column: string; backfill?: json.Literal }
     | { rule: 'set-concurrent-deletes'; table: string; value: boolean }
     | { rule: 'set-fks'; table: string; fks: FKs }
     | { rule: 'set-restrictions'; table: string; restrictions: Restriction[] };
+
+// A restore is the opposite of a drop: the table or column comes back as it
+// was, under the incarnation it had, so its rows and values are visible again.
+// (An add after a drop makes a new, empty one.) A dropped column's rows may
+// have been written without it, so restoring a column that is not nullable
+// and has no default takes a `backfill`: the value those rows read. A
+// backfill is not a default: an insert must still supply the column.
 
 export const migrationRuleFormat: json.Format = [json.Type.Union, [
     {
@@ -399,6 +418,16 @@ export const migrationRuleFormat: json.Format = [json.Type.Union, [
         rule: [json.Type.Constant, 'drop-column'],
         table: [json.Type.BoundedString, MAX_NAME_LENGTH],
         column: [json.Type.BoundedString, MAX_NAME_LENGTH],
+    },
+    {
+        rule: [json.Type.Constant, 'restore-table'],
+        table: [json.Type.BoundedString, MAX_NAME_LENGTH],
+    },
+    {
+        rule: [json.Type.Constant, 'restore-column'],
+        table: [json.Type.BoundedString, MAX_NAME_LENGTH],
+        column: [json.Type.BoundedString, MAX_NAME_LENGTH],
+        backfill: [json.Type.Option, json.Type.Something],
     },
     {
         rule: [json.Type.Constant, 'set-concurrent-deletes'],
@@ -436,8 +465,12 @@ export const RSCHEMA_TYPE_ID = 'hhs/rschema_v1';
 // Every schema entry carries the schema's own version (strict semver). The
 // create's version is the first; each update's must be above every version in
 // its causal past. Among concurrent writes to one slot, the higher version
-// wins (see resolve.ts), so the schema's author decides how concurrent lines
-// of one schema merge.
+// wins (see resolve.ts).
+//
+// Every entry is signed by whoever wrote it, and carries that key
+// (`authorKey`, whose id is `author`), so it verifies on its own. The create's
+// signer is the schema's AUTHOR. Anyone may add an update: an entry binds
+// nobody until a table group deploys a version that includes it.
 
 export type SchemaParamDecl = {
     name: string;
@@ -458,10 +491,13 @@ export type CreateRSchemaPayload = {
     type: string;
     name: string;
     version: string;
-    creators: SchemaCreator[];             // may sign schema-updates; at least one
     params?: SchemaParamDecl[];
     tables: TableDef[];
     hashAlgorithm?: string;
+    note?: string;
+    author: KeyId;                         // the schema's author
+    authorKey: string;                     // the author's public key
+    signature: string;                     // over the create, at the empty position
 };
 
 export const createRSchemaFormat: json.Format = {
@@ -469,14 +505,27 @@ export const createRSchemaFormat: json.Format = {
     type: createPayloadTypeFormat(RSCHEMA_TYPE_ID),
     name: [json.Type.BoundedString, MAX_NAME_LENGTH],
     version: [json.Type.BoundedString, MAX_SEMVER_LENGTH],
-    creators: [json.Type.BoundedArray, schemaCreatorFormat, MAX_CREATORS],
     params: [json.Type.Option, [json.Type.BoundedArray, schemaParamDeclFormat, MAX_SCHEMA_PARAMS]],
     tables: [json.Type.BoundedArray, tableDefFormat, MAX_TABLES],
     hashAlgorithm: [json.Type.Option, [json.Type.BoundedString, MAX_HASH_ALGORITHM_LENGTH]],
+    note: [json.Type.Option, [json.Type.BoundedString, MAX_NOTE_LENGTH]],
+    author: [json.Type.BoundedString, MAX_KEY_ID_LENGTH],
+    authorKey: [json.Type.BoundedString, MAX_PUBLIC_KEY_LENGTH],
+    signature: [json.Type.BoundedString, MAX_SIGNATURE_LENGTH],
 };
 
 // Rules-only: the effective schema is derived by the per-slot LWW resolution
-// and never serialized. Must be signed by one of the schema's creators.
+// and never serialized.
+//
+// An update's LINE is its name together with its signer. `name` is the name
+// of the fork the entry belongs to; without one the entry has the schema's own
+// name. The schema's OWN LINE is its name with its author, and every other
+// line is a fork. A name is a label: nothing resolves by it.
+//
+// `base` is a version of this schema at or below the entry. With one, the
+// schema from this entry on is the state at the base plus the entry's rules:
+// every other entry below is discarded (see resolve.ts). A fork is written on
+// a base, and an entry with a base and no rules is a merge back.
 
 export type SchemaUpdatePayload = {
     action: 'schema-update';
@@ -484,7 +533,10 @@ export type SchemaUpdatePayload = {
     params?: SchemaParamDecl[];
     migration: MigrationRule[];            // the slot writes
     note?: string;
+    name?: string;                         // the fork's name
+    base?: json.Set;                       // the version this entry builds on
     author: KeyId;
+    authorKey: string;                     // the author's public key
     signature: string;
 };
 
@@ -494,6 +546,9 @@ export const schemaUpdateFormat: json.Format = {
     params: [json.Type.Option, [json.Type.BoundedArray, schemaParamDeclFormat, MAX_SCHEMA_PARAMS]],
     migration: [json.Type.BoundedArray, migrationRuleFormat, MAX_MIGRATION_RULES],
     note: [json.Type.Option, [json.Type.BoundedString, MAX_NOTE_LENGTH]],
+    name: [json.Type.Option, [json.Type.BoundedString, MAX_NAME_LENGTH]],
+    base: [json.Type.Option, [json.Type.BoundedMap, [json.Type.BoundedString, MAX_HASH_LENGTH], [json.Type.Constant, ''], MAX_BASE_WIDTH]],
     author: [json.Type.BoundedString, MAX_KEY_ID_LENGTH],
+    authorKey: [json.Type.BoundedString, MAX_PUBLIC_KEY_LENGTH],
     signature: [json.Type.BoundedString, MAX_SIGNATURE_LENGTH],
 };

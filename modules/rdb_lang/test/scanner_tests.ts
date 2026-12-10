@@ -89,7 +89,7 @@ export const scannerTests = {
         {
             name: '[SCAN09] multiline CREATE SCHEMA is incomplete until closing );',
             invoke: async () => {
-                const partial = `CREATE SCHEMA s CREATORS ($admin) AS (
+                const partial = `CREATE SCHEMA s BY $admin AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY

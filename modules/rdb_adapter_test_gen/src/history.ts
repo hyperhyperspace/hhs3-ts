@@ -175,7 +175,7 @@ export async function generateProjectHistory(
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
         name: `planner:schema_${seed}`,
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [
             open('orders', { customer: { type: 'string' } }),
             // `tag` is nullable with a default, and no deploy touches it: lines can

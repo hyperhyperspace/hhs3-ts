@@ -8,7 +8,7 @@ import { compareSemver, isValidSemver } from "@hhs3/rdb";
 import type { KeyVault } from "@hhs3/rdb_runtime";
 
 import { hintReadOnlyFiles } from "./catalog_diff.js";
-import { formatDraft, formatStatus, formatStatusError, formatUpgrade, statusHeader, statusSummary, type RebuiltRelease, type ReleasePreview } from "./format_draft.js";
+import { formatDraft, formatForks, formatStatus, formatStatusError, formatUpgrade, statusHeader, statusSummary, type RebuiltRelease, type ReleasePreview } from "./format_draft.js";
 import { parseReleaseFile, parseSchemaReleaseFile, releaseName, releaseTag, type ReleaseFile, type SchemaReleaseFile } from "./format.js";
 import { KeyDirectory } from "./keys.js";
 import { modelDifferences, paramDifferences, tableDifferences } from "./model.js";
@@ -23,7 +23,7 @@ import { importSchemaFromRegistry, publishToRegistry, readLockedImports, type Re
 import { describeRelease, Released, sortReleases, type ReleaseInfo } from "./released.js";
 import {
     draftSchemaRelease, formatSchemaDraft, formatSchemaReleasePreview, formatSchemaUpgrade, produceSchemaRelease, readSchemaSource, ReleasedSchemas,
-    renderSchemaSource, schemaRereleaseWarning, schemaStepOf,
+    renderSchemaSource, schemaRereleaseWarning,
     type ProducedSchemaRelease, type RebuiltSchemaRelease, type SchemaReleaseDraft,
 } from "./schema_pack.js";
 import { formatWhere, isBlankSql, maximalImportedVersions, readSource, SourceError } from "./source.js";
@@ -40,7 +40,7 @@ export class RpackError extends Error {
 export type RpackContext = {
     project: RpackProject;
     // The developer keystore: public records by label, and the release key.
-    // Optional for schema repositories ("kind": "schema").
+    // A schema repository reads it only to release.
     vault?: KeyVault;
 };
 
@@ -212,7 +212,7 @@ const skeleton = (name: string, key: string) => `-- The ${name} catalog as this 
 -- when it agrees with the release. A schema VERSION is the version a release
 -- that changes the schema gives it; without one, the schema takes the release's.
 
-CREATE SCHEMA ${name}:main CREATORS ($${key}) AS (
+CREATE SCHEMA ${name}:main BY $${key} AS (
   TABLE items (
     name string
   )
@@ -224,7 +224,7 @@ CREATE CATALOG ${name} CREATORS ($${key}) AS (
 `;
 
 const schemaSkeleton = (name: string) => `-- The ${name} reusable schema as this version should leave it: one
--- CREATE SCHEMA statement (without CREATORS).
+-- CREATE SCHEMA statement, with no BY: rpack.json's key signs its releases.
 
 CREATE SCHEMA ${name} AS (
   TABLE items (
@@ -238,10 +238,11 @@ const EMPTY_STAGING = '{}\n';
 export async function initProject(
     project: RpackProject,
     name: string,
-    key = '',
+    key: string,
     options: { kind?: RpackKind } = {},
 ): Promise<string[]> {
     if (await project.read(CONFIG_FILE) !== undefined) throw new RpackError(`There is a ${CONFIG_FILE} here already`);
+    if (key.length === 0) throw new RpackError('A repository needs a key: the keystore label of the key that signs its releases');
     const kind: RpackKind = options.kind ?? 'catalog';
     const lines: string[] = [];
     if (await project.read('.gitignore') === undefined) {
@@ -283,8 +284,8 @@ async function collectParentImportVersions(
     }
     const out = new Map<string, string[]>();
     for (const [name, versions] of listed) {
-        const steps = versions.flatMap((v) => imports.get(`${name}@${v}`)?.steps ?? []);
-        out.set(name, maximalImportedVersions(steps, versions));
+        const packs = versions.flatMap((v) => imports.get(`${name}@${v}`) ?? []);
+        out.set(name, maximalImportedVersions(packs, versions));
     }
     return out;
 }
@@ -568,6 +569,7 @@ export async function buildVersion(ctx: RpackContext, folderName: string): Promi
                         ? `It is the update.sql ${name} was released with, but ${VERSION_FILE}'s note differs: ${again}`
                         : `It differs from the update.sql ${name} was released with: ${again}`);
             }
+            lines.push(...formatForks(draft));
             if (draft.warnings.length > 0) {
                 lines.push('', 'warnings');
                 for (const warning of draft.warnings) lines.push(`  ${warning}`);
@@ -665,8 +667,8 @@ async function writeReleased(project: RpackProject, folder: string, inputs: Inpu
 // `force`: see `rerelease`.
 export async function releaseVersion(ctx: RpackContext, folderName: string, unlock?: Unlock, options: ReleaseOptions = {}): Promise<ReleaseResult> {
     const config = await readConfig(ctx.project);
-    if (config.kind === 'schema') return releaseSchemaVersion(ctx, config, folderName, options) as unknown as Promise<ReleaseResult>;
-    if (unlock === undefined) throw new RpackError('Catalog release requires a keystore unlock callback');
+    if (unlock === undefined) throw new RpackError('A release is signed: it requires a keystore unlock callback');
+    if (config.kind === 'schema') return releaseSchemaVersion(ctx, config, folderName, unlock, options) as unknown as Promise<ReleaseResult>;
     return withRepo(ctx, async (repo) => {
         const folder = await readFolder(ctx, repo, folderName);
         if (folder.release !== undefined) {
@@ -885,6 +887,9 @@ export async function logReleases(ctx: RpackContext): Promise<string[]> {
 }
 
 // --- Schema repository ("kind": "schema") commands ---
+//
+// The same commands over a repository that releases one schema. Each release
+// is an entry of the schema, signed with rpack.json's key.
 
 type StoredSchema = { path: string; file: SchemaReleaseFile };
 
@@ -911,15 +916,22 @@ async function readStoredSchemas(project: RpackProject): Promise<Map<string, Sto
     return stored;
 }
 
-async function openSchemaRepo(ctx: RpackContext, config: RpackConfig): Promise<SchemaRepo> {
-    const stored = await readStoredSchemas(ctx.project);
-    let released: ReleasedSchemas;
+async function openReleasedSchemas(files: SchemaReleaseFile[], name: string): Promise<ReleasedSchemas> {
     try {
-        released = await ReleasedSchemas.open([...stored.values()].map((s) => s.file), config.name);
+        return await ReleasedSchemas.open(files, name);
     } catch (err) {
         throw new RpackError(err instanceof Error ? err.message : String(err));
     }
-    return { config, stored, released };
+}
+
+async function withSchemaRepo<T>(ctx: RpackContext, config: RpackConfig, run: (repo: SchemaRepo) => Promise<T>): Promise<T> {
+    const stored = await readStoredSchemas(ctx.project);
+    const released = await openReleasedSchemas([...stored.values()].map((s) => s.file), config.name);
+    try {
+        return await run({ config, stored, released });
+    } finally {
+        await released.close();
+    }
 }
 
 function tryResolveSchema(released: ReleasedSchemas, selector: string): ReleaseInfo | undefined {
@@ -982,13 +994,9 @@ function checkSchemaParents(released: ReleasedSchemas, version: string, parents:
 async function writeSchemaFresh(project: RpackProject, repo: SchemaRepo, folder: string, parents: ReleaseInfo[]): Promise<void> {
     const { config, released } = repo;
     const at = (file: string) => workPath(folder, file);
-    let source: string;
-    if (parents.length === 0) {
-        source = schemaSkeleton(config.name);
-    } else {
-        const base = await released.base(config.name, parents.map((p) => p.hash));
-        source = renderSchemaSource(base.model);
-    }
+    const source = parents.length === 0
+        ? schemaSkeleton(config.name)
+        : renderSchemaSource((await released.base(parents.map((p) => p.hash))).model);
     await project.write(at(SCHEMA_SOURCE_FILE), source);
     await project.write(at(UPGRADE_MANUAL_FILE), '');
 }
@@ -999,27 +1007,28 @@ async function newSchemaVersion(
     version: string,
     options: { base?: string[] } = {},
 ): Promise<NewResult> {
-    const repo = await openSchemaRepo(ctx, config);
-    const { released } = repo;
-    if (await ctx.project.read(workPath(version, VERSION_FILE)) !== undefined) {
-        throw new RpackError(`${workPath(version)}/ exists; work in it or remove it first`);
-    }
-    for (const r of released.releases()) {
-        if (r.version === version) throw new RpackError(`${describeRelease(r)} is already released`);
-    }
-    const parents = options.base !== undefined && options.base.length > 0
-        ? options.base.map((s) => resolveSchemaSelector(released, s))
-        : released.defaultParents(version);
-    checkSchemaParents(released, version, parents);
-    await writeVersionFile(ctx.project, version, { base: parents.map((p) => p.name) });
-    await writeSchemaFresh(ctx.project, repo, version, parents);
+    return withSchemaRepo(ctx, config, async (repo) => {
+        const { released } = repo;
+        if (await ctx.project.read(workPath(version, VERSION_FILE)) !== undefined) {
+            throw new RpackError(`${workPath(version)}/ exists; work in it or remove it first`);
+        }
+        for (const r of released.releases()) {
+            if (r.version === version) throw new RpackError(`${describeRelease(r)} is already released`);
+        }
+        const parents = options.base !== undefined && options.base.length > 0
+            ? options.base.map((s) => resolveSchemaSelector(released, s))
+            : released.defaultParents(version);
+        checkSchemaParents(released, version, parents);
+        await writeVersionFile(ctx.project, version, { base: parents.map((p) => p.name) });
+        await writeSchemaFresh(ctx.project, repo, version, parents);
 
-    const lines = [`Started ${workPath(version)}/ (${describeParents(parents)})`];
-    for (const lower of released.outside(version, parents.map((p) => p.hash))) {
-        lines.push(`Warning: ${describeRelease(lower)} is below ${version} and not in its base; rpack set base can include it`);
-    }
-    lines.push(`Next: edit ${workPath(version, SCHEMA_SOURCE_FILE)}, then rpack build`);
-    return { folder: version, parents, lines };
+        const lines = [`Started ${workPath(version)}/ (${describeParents(parents)})`];
+        for (const lower of released.outside(version, parents.map((p) => p.hash))) {
+            lines.push(`Warning: ${describeRelease(lower)} is below ${version} and not in its base; rpack set base can include it`);
+        }
+        lines.push(`Next: edit ${workPath(version, SCHEMA_SOURCE_FILE)}, then rpack build`);
+        return { folder: version, parents, lines };
+    });
 }
 
 async function setSchemaBase(
@@ -1029,42 +1038,43 @@ async function setSchemaBase(
     selectors: string[],
     options: { force?: boolean } = {},
 ): Promise<string[]> {
-    const repo = await openSchemaRepo(ctx, config);
-    const { released } = repo;
-    const folder = await readSchemaFolder(ctx, repo, folderName);
-    const parents = selectors.map((s) => resolveSchemaSelector(released, s));
-    checkSchemaParents(released, folder.version, parents);
-    const current = folder.base.flatMap((entry) => {
-        const r = tryResolveSchema(released, entry);
-        return r !== undefined ? [r] : [];
-    });
-    if (parentKey(current) === parentKey(parents) && current.length === folder.base.length) {
-        return [`${workPath(folder.name)}/ is already based on ${parents.map(describeRelease).join(' + ')}`];
-    }
-    if (!options.force) {
-        const at = (file: string) => workPath(folder.name, file);
-        const reasons: string[] = [];
-        if (!isBlankSql(await ctx.project.read(at(UPGRADE_MANUAL_FILE)))) reasons.push(`${at(UPGRADE_MANUAL_FILE)} isn't empty`);
-        const text = await ctx.project.read(at(SCHEMA_SOURCE_FILE));
-        if (current.length === 0) {
-            if (!isBlankSql(text) && text !== schemaSkeleton(config.name)) reasons.push(`${at(SCHEMA_SOURCE_FILE)} holds work no release has`);
-        } else if (!isBlankSql(text)) {
-            try {
-                const src = readSchemaSource(text!, config.name, SCHEMA_SOURCE_FILE, folder.version);
-                const base = await released.base(config.name, current.map((r) => r.hash));
-                const left = [...paramDifferences(config.name, src.model.params, base.params), ...tableDifferences(config.name, src.model.tables, base.tables)];
-                if (left.length > 0) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
-            } catch (err) {
-                reasons.push(`${at(SCHEMA_SOURCE_FILE)} has errors: ${err instanceof Error ? err.message : String(err)}`);
+    return withSchemaRepo(ctx, config, async (repo) => {
+        const { released } = repo;
+        const folder = await readSchemaFolder(ctx, repo, folderName);
+        const parents = selectors.map((s) => resolveSchemaSelector(released, s));
+        checkSchemaParents(released, folder.version, parents);
+        const current = folder.base.flatMap((entry) => {
+            const r = tryResolveSchema(released, entry);
+            return r !== undefined ? [r] : [];
+        });
+        if (parentKey(current) === parentKey(parents) && current.length === folder.base.length) {
+            return [`${workPath(folder.name)}/ is already based on ${parents.map(describeRelease).join(' + ')}`];
+        }
+        if (!options.force) {
+            const at = (file: string) => workPath(folder.name, file);
+            const reasons: string[] = [];
+            if (!isBlankSql(await ctx.project.read(at(UPGRADE_MANUAL_FILE)))) reasons.push(`${at(UPGRADE_MANUAL_FILE)} isn't empty`);
+            const text = await ctx.project.read(at(SCHEMA_SOURCE_FILE));
+            if (current.length === 0) {
+                if (!isBlankSql(text) && text !== schemaSkeleton(config.name)) reasons.push(`${at(SCHEMA_SOURCE_FILE)} holds work no release has`);
+            } else if (!isBlankSql(text)) {
+                try {
+                    const src = readSchemaSource(text!, config.name, SCHEMA_SOURCE_FILE, folder.version);
+                    const base = await released.base(current.map((r) => r.hash));
+                    const left = [...paramDifferences(config.name, src.model.params, base.params), ...tableDifferences(config.name, src.model.tables, base.tables)];
+                    if (left.length > 0) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
+                } catch (err) {
+                    reasons.push(`${at(SCHEMA_SOURCE_FILE)} has errors: ${err instanceof Error ? err.message : String(err)}`);
+                }
+            }
+            if (reasons.length > 0) {
+                throw new RpackError(`Refusing to overwrite ${workPath(folder.name)}/ (${reasons.join('; ')}); pass --force to replace it with the new base`);
             }
         }
-        if (reasons.length > 0) {
-            throw new RpackError(`Refusing to overwrite ${workPath(folder.name)}/ (${reasons.join('; ')}); pass --force to replace it with the new base`);
-        }
-    }
-    await writeVersionFile(ctx.project, folder.name, rebased(folder, parents.map((p) => p.name)));
-    await writeSchemaFresh(ctx.project, repo, folder.name, parents);
-    return [`Rebased ${workPath(folder.name)}/ onto ${parents.map(describeRelease).join(' + ')}; ${workPath(folder.name, SCHEMA_SOURCE_FILE)} rewritten from the new base`];
+        await writeVersionFile(ctx.project, folder.name, rebased(folder, parents.map((p) => p.name)));
+        await writeSchemaFresh(ctx.project, repo, folder.name, parents);
+        return [`Rebased ${workPath(folder.name)}/ onto ${parents.map(describeRelease).join(' + ')}; ${workPath(folder.name, SCHEMA_SOURCE_FILE)} rewritten from the new base`];
+    });
 }
 
 async function readSchemaInputs(project: RpackProject, folder: string): Promise<Inputs> {
@@ -1076,14 +1086,21 @@ async function readSchemaInputs(project: RpackProject, folder: string): Promise<
 }
 
 // Where a schema folder's release is drafted: every release, or for a released
-// folder, the releases without its own and the ones built on it, as
+// folder, the release files without its own and the ones built on it, as
 // `surfaceFor` has it for a catalog. `replaced` is those, the folder's first.
 type SchemaSurface = { released: ReleasedSchemas; replaced: ReleaseInfo[] };
 
-function schemaSurface(repo: SchemaRepo, folder: Folder): SchemaSurface {
-    if (folder.release === undefined) return { released: repo.released, replaced: [] };
+async function withSchemaSurface<T>(repo: SchemaRepo, folder: Folder, run: (surface: SchemaSurface) => Promise<T>): Promise<T> {
+    if (folder.release === undefined) return run({ released: repo.released, replaced: [] });
     const replaced = [folder.release, ...repo.released.descendants(folder.release.hash)];
-    return { released: repo.released.without(replaced.map((r) => r.hash)), replaced };
+    const names = new Set(replaced.map((r) => r.name));
+    const files = [...repo.stored].filter(([name]) => !names.has(name)).map(([, s]) => s.file);
+    const scratch = await openReleasedSchemas(files, repo.config.name);
+    try {
+        return await run({ released: scratch, replaced });
+    } finally {
+        await scratch.close();
+    }
 }
 
 type SchemaAssembly = { draft: SchemaReleaseDraft; inputs: Inputs; lines: string[] };
@@ -1108,12 +1125,14 @@ async function assembleSchemaDraft(
     return { draft, inputs, lines };
 }
 
-// A released folder's draft still makes its release. A schema step is
-// unsigned, so the draft's step has the release's hash exactly when the base,
-// the note, the tables or rules and the parameters are the released ones.
-function makesSchemaRelease(folder: Folder, draft: SchemaReleaseDraft): boolean {
-    return folder.release !== undefined && draft.refusals.length === 0
-        && schemaStepOf(draft, noteOption(folder.note)).hash === folder.release.hash;
+// A released folder's draft still makes its release: the same parents, the
+// same note, and the update.sql it was released with. (An entry is signed, so
+// its hash is known only once it is made.)
+async function makesSchemaRelease(project: RpackProject, folder: Folder, draft: SchemaReleaseDraft): Promise<boolean> {
+    if (folder.release === undefined || draft.refusals.length > 0) return false;
+    if (folder.note !== folder.release.note) return false;
+    if (parentKey(draft.parents) !== [...folder.release.parents].sort().join(',')) return false;
+    return formatSchemaUpgrade(draft) === await project.read(releasedPath(folder.name, UPDATE_FILE));
 }
 
 async function statusOfSchema(
@@ -1121,21 +1140,24 @@ async function statusOfSchema(
     config: RpackConfig,
     folderName: string,
 ): Promise<{ draft: SchemaReleaseDraft; lines: string[] }> {
-    const repo = await openSchemaRepo(ctx, config);
-    const folder = await readSchemaFolder(ctx, repo, folderName);
-    const baseText = folder.base.length === 0 ? 'None, this is the first release' : folder.base.map((e) => {
-        const r = tryResolveSchema(repo.released, e);
-        return r !== undefined ? describeRelease(r) : e;
-    }).join(' + ');
-    let draft: SchemaReleaseDraft;
-    let lines: string[];
-    try {
-        ({ draft, lines } = await assembleSchemaDraft(ctx, repo, schemaSurface(repo, folder).released, folder));
-    } catch (err) {
-        throw new RpackError('', formatStatusError('schema', config.name, folder.version, baseText, assemblyDetail(err), releasedLine(folder)));
-    }
-    const matches = folder.release !== undefined ? makesSchemaRelease(folder, draft) : undefined;
-    return { draft, lines: [...statusHeader('schema', config.name, folder.version, baseText, releasedLine(folder, matches)), '', ...lines] };
+    return withSchemaRepo(ctx, config, async (repo) => {
+        const folder = await readSchemaFolder(ctx, repo, folderName);
+        const baseText = folder.base.length === 0 ? 'None, this is the first release' : folder.base.map((e) => {
+            const r = tryResolveSchema(repo.released, e);
+            return r !== undefined ? describeRelease(r) : e;
+        }).join(' + ');
+        return withSchemaSurface(repo, folder, async (surface) => {
+            let draft: SchemaReleaseDraft;
+            let lines: string[];
+            try {
+                ({ draft, lines } = await assembleSchemaDraft(ctx, repo, surface.released, folder));
+            } catch (err) {
+                throw new RpackError('', formatStatusError('schema', config.name, folder.version, baseText, assemblyDetail(err), releasedLine(folder)));
+            }
+            const matches = folder.release !== undefined ? await makesSchemaRelease(ctx.project, folder, draft) : undefined;
+            return { draft, lines: [...statusHeader('schema', config.name, folder.version, baseText, releasedLine(folder, matches)), '', ...lines] };
+        });
+    });
 }
 
 async function buildSchemaVersion(
@@ -1143,27 +1165,31 @@ async function buildSchemaVersion(
     config: RpackConfig,
     folderName: string,
 ): Promise<{ draft: SchemaReleaseDraft; matches?: boolean; lines: string[] }> {
-    const repo = await openSchemaRepo(ctx, config);
-    const folder = await readSchemaFolder(ctx, repo, folderName);
-    let draft: SchemaReleaseDraft;
-    let lines: string[];
-    try {
-        ({ draft, lines } = await assembleSchemaDraft(ctx, repo, schemaSurface(repo, folder).released, folder));
-    } catch (err) {
-        const removed = await removeEarlierBuild(ctx.project, folder.name);
-        throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err), ...removed]);
-    }
-    if (draft.refusals.length > 0) return { draft, lines: [...lines, ...await removeEarlierBuild(ctx.project, folder.name)] };
-    const updateSql = formatSchemaUpgrade(draft);
-    await ctx.project.write(workPath(folder.name, `${BUILD_DIR}/${UPDATE_FILE}`), updateSql);
-    const result: { draft: SchemaReleaseDraft; matches?: boolean; lines: string[] } = { draft, lines: [`Generated ${BUILD_DIR}/${UPDATE_FILE}`] };
-    if (folder.release !== undefined) {
-        result.matches = makesSchemaRelease(folder, draft);
-        result.lines.push(result.matches
-            ? `${workPath(folder.name)}/ still makes ${folder.release.name}`
-            : `${workPath(folder.name)}/ no longer makes ${folder.release.name}: rpack release --force re-releases ${folder.version}`);
-    }
-    return result;
+    return withSchemaRepo(ctx, config, async (repo) => {
+        const folder = await readSchemaFolder(ctx, repo, folderName);
+        return withSchemaSurface(repo, folder, async (surface) => {
+            let draft: SchemaReleaseDraft;
+            let lines: string[];
+            try {
+                ({ draft, lines } = await assembleSchemaDraft(ctx, repo, surface.released, folder));
+            } catch (err) {
+                const removed = await removeEarlierBuild(ctx.project, folder.name);
+                throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err), ...removed]);
+            }
+            if (draft.refusals.length > 0) return { draft, lines: [...lines, ...await removeEarlierBuild(ctx.project, folder.name)] };
+            // whether it is still the release is asked before build/ is written over
+            const matches = folder.release !== undefined ? await makesSchemaRelease(ctx.project, folder, draft) : undefined;
+            await ctx.project.write(workPath(folder.name, `${BUILD_DIR}/${UPDATE_FILE}`), formatSchemaUpgrade(draft));
+            const result: { draft: SchemaReleaseDraft; matches?: boolean; lines: string[] } = { draft, lines: [`Generated ${BUILD_DIR}/${UPDATE_FILE}`] };
+            if (folder.release !== undefined) {
+                result.matches = matches!;
+                result.lines.push(result.matches
+                    ? `${workPath(folder.name)}/ still makes ${folder.release.name}`
+                    : `${workPath(folder.name)}/ no longer makes ${folder.release.name}: rpack release --force re-releases ${folder.version}`);
+            }
+            return result;
+        });
+    });
 }
 
 async function writeSchemaReleased(project: RpackProject, folder: string, inputs: Inputs, updateSql: string): Promise<void> {
@@ -1175,179 +1201,213 @@ async function writeSchemaReleased(project: RpackProject, folder: string, inputs
 
 type SchemaReleaseResult = { produced: ProducedSchemaRelease; draft: SchemaReleaseDraft; rebuilt: ProducedSchemaRelease[]; lines: string[] };
 
+// A release signed by another key than the schema's author is a fork of it.
+function forkedLines(config: RpackConfig, produced: ProducedSchemaRelease[]): string[] {
+    const forked = produced.filter((p) => p.forked);
+    if (forked.length === 0) return [];
+    return [
+        '',
+        `Warning: ${CONFIG_FILE}'s key '${config.key}' is not the author of ${config.name}, so ${forked.map((p) => p.version).join(' and ')} `
+            + `${forked.length === 1 ? 'is' : 'are'} released as a fork that keeps the name.`,
+        '  A registry that has the name under the author\'s key refuses it: rpack publish --force moves the name to this key.',
+    ];
+}
+
 async function releaseSchemaVersion(
     ctx: RpackContext,
     config: RpackConfig,
     folderName: string,
+    unlock: Unlock,
     options: ReleaseOptions = {},
 ): Promise<SchemaReleaseResult> {
-    const repo = await openSchemaRepo(ctx, config);
-    const folder = await readSchemaFolder(ctx, repo, folderName);
-    if (folder.release !== undefined) {
-        if (options.force !== true) {
-            throw new RpackError(`${folder.name} is released as ${folder.release.name}; rpack release --force re-releases it, and rpack new <version> starts another version`);
+    return withSchemaRepo(ctx, config, async (repo) => {
+        const folder = await readSchemaFolder(ctx, repo, folderName);
+        if (folder.release !== undefined) {
+            if (options.force !== true) {
+                throw new RpackError(`${folder.name} is released as ${folder.release.name}; rpack release --force re-releases it, and rpack new <version> starts another version`);
+            }
+            return rereleaseSchema(ctx, repo, folder, unlock, options);
         }
-        return rereleaseSchema(ctx, repo, folder, options);
-    }
-    let draft: SchemaReleaseDraft;
-    let inputs: Inputs;
-    let lines: string[];
-    try {
-        ({ draft, inputs, lines } = await assembleSchemaDraft(ctx, repo, repo.released, folder));
-    } catch (err) {
-        throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err)]);
-    }
-    if (draft.refusals.length > 0) throw new RpackError('Release refused', lines);
-    const produced = await produceSchemaRelease(draft, repo.released, noteOption(folder.note));
-    await ctx.project.write(`${RELEASES_DIR}/${produced.name}.rpack`, produced.text);
-    await writeSchemaReleased(ctx.project, folder.name, inputs, formatSchemaUpgrade(draft));
-    config.released.set(folder.name, produced.name);
-    await writeConfig(ctx.project, config);
-    return {
-        produced,
-        draft,
-        rebuilt: [],
-        lines: [`released ${produced.name}: wrote ${RELEASES_DIR}/${produced.name}.rpack and ${releasedPath(folder.name)}/`],
-    };
+        let draft: SchemaReleaseDraft;
+        let inputs: Inputs;
+        let lines: string[];
+        try {
+            ({ draft, inputs, lines } = await assembleSchemaDraft(ctx, repo, repo.released, folder));
+        } catch (err) {
+            throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err)]);
+        }
+        if (draft.refusals.length > 0) throw new RpackError('Release refused', lines);
+        const produced = await produceSchemaRelease(draft, repo.released, await unlock(config.key), noteOption(folder.note));
+        await ctx.project.write(`${RELEASES_DIR}/${produced.name}.rpack`, produced.text);
+        await writeSchemaReleased(ctx.project, folder.name, inputs, formatSchemaUpgrade(draft));
+        config.released.set(folder.name, produced.name);
+        await writeConfig(ctx.project, config);
+        return {
+            produced,
+            draft,
+            rebuilt: [],
+            lines: [`released ${produced.name}: wrote ${RELEASES_DIR}/${produced.name}.rpack and ${releasedPath(folder.name)}/`, ...forkedLines(config, [produced])],
+        };
+    });
 }
 
 // A released schema folder no longer makes its release, or can't be read.
 async function schemaFolderChanged(ctx: RpackContext, repo: SchemaRepo, folder: Folder): Promise<boolean> {
     try {
-        const { draft } = await assembleSchemaDraft(ctx, repo, schemaSurface(repo, folder).released, folder);
-        return !makesSchemaRelease(folder, draft);
+        return await withSchemaSurface(repo, folder, async (surface) => {
+            const { draft } = await assembleSchemaDraft(ctx, repo, surface.released, folder);
+            return !await makesSchemaRelease(ctx.project, folder, draft);
+        });
     } catch {
         return true;
     }
 }
 
-type MadeSchema = { folder: string; produced: ProducedSchemaRelease; draft: SchemaReleaseDraft; inputs: Inputs; version: VersionFile };
+type MadeSchema = { folder: string; replaces: ReleaseInfo; produced: ProducedSchemaRelease; draft: SchemaReleaseDraft; inputs: Inputs; version: VersionFile };
 
 // Replaces a released schema folder's release with one made from its working
 // files, by the rules of a catalog's `rerelease`. Everything is made among the
 // releases without the old one and the ones built on it (its dependents): the
 // new release first, then each dependent again, by version, from its own
 // folder's working files and note on the remapped base. A dependent without a
-// folder, or one that doesn't build, fails the whole re-release. No key is
-// needed, so all of it is made before the one question. Then, in order: the
-// new release files, each folder's .released/, the dependents' and unreleased
-// folders' version.json, rpack.json, and last the replaced release files are
-// removed. The copies a registry or a catalog took stay as they are: the
-// preview and the result say so.
-async function rereleaseSchema(ctx: RpackContext, repo: SchemaRepo, folder: Folder, options: ReleaseOptions): Promise<SchemaReleaseResult> {
+// folder, or one that doesn't build, fails the whole re-release.
+//
+// An entry's hash covers its signature, so the key is unlocked and every
+// release is made before anything is written. When each has the hash of the
+// release it replaces, nothing is replaced, and each folder's .released/ is
+// written again. Otherwise, in order: the new release files, each folder's
+// .released/, the dependents' and unreleased folders' version.json,
+// rpack.json, and last the replaced release files are removed. The copies a
+// registry or a catalog took stay as they are: the preview and the result say
+// so.
+async function rereleaseSchema(ctx: RpackContext, repo: SchemaRepo, folder: Folder, unlock: Unlock, options: ReleaseOptions): Promise<SchemaReleaseResult> {
     const { config } = repo;
     const old = folder.release!;
-    const { released: scratch, replaced } = schemaSurface(repo, folder);
-    const dependents = replaced.slice(1);
-    const folders = new Map<string, string>();
-    for (const d of dependents) {
-        const f = folderOf(config, d.name);
-        if (f === undefined) throw new RpackError(`${d.name} is built on ${old.name} and has no work folder, so it can't be re-released on the new ${old.version}`);
-        folders.set(d.name, f);
-    }
+    return withSchemaSurface(repo, folder, async ({ released: scratch, replaced }) => {
+        const dependents = replaced.slice(1);
+        const folders = new Map<string, string>();
+        for (const d of dependents) {
+            const f = folderOf(config, d.name);
+            if (f === undefined) throw new RpackError(`${d.name} is built on ${old.name} and has no work folder, so it can't be re-released on the new ${old.version}`);
+            folders.set(d.name, f);
+        }
 
-    let own: SchemaAssembly;
-    try {
-        own = await assembleSchemaDraft(ctx, repo, scratch, folder);
-    } catch (err) {
-        throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err)]);
-    }
-    if (own.draft.refusals.length > 0) throw new RpackError('the re-release is refused', own.lines);
-    if (makesSchemaRelease(folder, own.draft)) {
-        throw new RpackError(`nothing to re-release: ${workPath(folder.name)}/ makes ${old.name} as it is`);
-    }
-    const confirm = options.yes === true ? undefined : options.confirm;
-    if (dependents.length > 0 && confirm === undefined && options.yes !== true) {
-        throw new RpackError(`Re-releasing ${folder.version} re-releases ${dependents.map((d) => d.version).join(', ')} too, built on it: `
-            + 'run it on a terminal to review that, or pass --yes');
-    }
-
-    const produced = await produceSchemaRelease(own.draft, scratch, noteOption(folder.note));
-    const renamed = new Map([[old.name, produced.name]]);
-    const made: MadeSchema[] = [{ folder: folder.name, produced, draft: own.draft, inputs: own.inputs, version: rebased(folder, folder.base) }];
-    const rebuilt: RebuiltSchemaRelease[] = [];
-    for (const d of dependents) {
-        const dFolder = await readSchemaFolder(ctx, repo, folders.get(d.name)!);
-        const base = dFolder.base.map((entry) => {
-            const name = canonicalSchemaName(repo.released, entry);
-            return renamed.get(name) ?? name;
-        });
-        let next: SchemaAssembly;
+        let own: SchemaAssembly;
         try {
-            next = await assembleSchemaDraft(ctx, repo, scratch, { name: dFolder.name, version: dFolder.version, base });
+            own = await assembleSchemaDraft(ctx, repo, scratch, folder);
         } catch (err) {
-            throw new RpackError(`${d.version} can't be re-released on the new ${old.version}; nothing was written`, [`Error assembling ${d.version}`, ...assemblyDetail(err)]);
+            throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err)]);
         }
-        if (next.draft.refusals.length > 0) {
-            throw new RpackError(`${d.version} doesn't build on the new ${old.version}; nothing was written`, next.lines);
+        if (own.draft.refusals.length > 0) throw new RpackError('the re-release is refused', own.lines);
+        if (await makesSchemaRelease(ctx.project, folder, own.draft)) {
+            throw new RpackError(`nothing to re-release: ${workPath(folder.name)}/ makes ${old.name} as it is`);
         }
-        const edited = await schemaFolderChanged(ctx, repo, dFolder);
-        const dProduced = await produceSchemaRelease(next.draft, scratch, noteOption(dFolder.note));
-        renamed.set(d.name, dProduced.name);
-        rebuilt.push({ folder: dFolder.name, replaces: d, draft: next.draft, edited });
-        made.push({ folder: dFolder.name, produced: dProduced, draft: next.draft, inputs: next.inputs, version: rebased(dFolder, base) });
-    }
+        const confirm = options.yes === true ? undefined : options.confirm;
+        if (dependents.length > 0 && confirm === undefined && options.yes !== true) {
+            throw new RpackError(`Re-releasing ${folder.version} re-releases ${dependents.map((d) => d.version).join(', ')} too, built on it: `
+                + 'run it on a terminal to review that, or pass --yes');
+        }
 
-    const versionOf = new Map(replaced.map((r) => [r.name, r.version]));
-    const repointed = (await unreleasedOn(ctx.project, config, (entry) => canonicalSchemaName(repo.released, entry), new Set(versionOf.keys())))
-        .map((u) => ({ ...u, versions: u.file.base.flatMap((name) => versionOf.get(name) ?? []) }));
-    if (confirm !== undefined) {
-        const lines = formatSchemaReleasePreview({ draft: own.draft, replaces: old, rebuilt, repointed });
-        // The CLI asks from the catalog's preview: the name, the version and how many are rebuilt.
-        const preview = { catalog: config.name, draft: own.draft, replaces: old, rebuilt, repointed: repointed.map((u) => u.folder), lines };
-        if (!await confirm(preview as unknown as ReleasePreview)) throw new RpackError('aborted');
-    }
+        const key = await unlock(config.key);
+        const produced = await produceSchemaRelease(own.draft, scratch, key, noteOption(folder.note));
+        const renamed = new Map([[old.name, produced.name]]);
+        const made: MadeSchema[] = [{ folder: folder.name, replaces: old, produced, draft: own.draft, inputs: own.inputs, version: rebased(folder, folder.base) }];
+        const rebuilt: RebuiltSchemaRelease[] = [];
+        for (const d of dependents) {
+            const dFolder = await readSchemaFolder(ctx, repo, folders.get(d.name)!);
+            const base = dFolder.base.map((entry) => {
+                const name = canonicalSchemaName(repo.released, entry);
+                return renamed.get(name) ?? name;
+            });
+            let next: SchemaAssembly;
+            try {
+                next = await assembleSchemaDraft(ctx, repo, scratch, { name: dFolder.name, version: dFolder.version, base });
+            } catch (err) {
+                throw new RpackError(`${d.version} can't be re-released on the new ${old.version}; nothing was written`, [`Error assembling ${d.version}`, ...assemblyDetail(err)]);
+            }
+            if (next.draft.refusals.length > 0) {
+                throw new RpackError(`${d.version} doesn't build on the new ${old.version}; nothing was written`, next.lines);
+            }
+            const edited = await schemaFolderChanged(ctx, repo, dFolder);
+            const dProduced = await produceSchemaRelease(next.draft, scratch, key, noteOption(dFolder.note));
+            renamed.set(d.name, dProduced.name);
+            if (dProduced.hash !== d.hash) rebuilt.push({ folder: dFolder.name, replaces: d, draft: next.draft, edited });
+            made.push({ folder: dFolder.name, replaces: d, produced: dProduced, draft: next.draft, inputs: next.inputs, version: rebased(dFolder, base) });
+        }
 
-    for (const m of made) await ctx.project.write(`${RELEASES_DIR}/${m.produced.name}.rpack`, m.produced.text);
-    for (const m of made) await writeSchemaReleased(ctx.project, m.folder, m.inputs, formatSchemaUpgrade(m.draft));
-    for (const m of made.slice(1)) await writeVersionFile(ctx.project, m.folder, m.version);
-    for (const u of repointed) {
-        await writeVersionFile(ctx.project, u.folder, { ...u.file, base: u.file.base.map((name) => renamed.get(name) ?? name) });
-    }
-    for (const m of made) config.released.set(m.folder, m.produced.name);
-    await writeConfig(ctx.project, config);
-    const removed: string[] = [];
-    const kept = new Set(made.map((m) => m.produced.name));
-    for (const r of replaced) {
-        const stored = repo.stored.get(r.name);
-        if (stored === undefined || kept.has(r.name)) continue;
-        await ctx.project.remove(stored.path);
-        removed.push(stored.path);
-    }
+        const unchanged = (m: MadeSchema) => `${m.replaces.name} is unchanged: the re-release is the same release. Wrote ${releasedPath(m.folder)}/`;
+        const changed = made.filter((m) => m.produced.hash !== m.replaces.hash);
+        if (changed.length === 0) {
+            for (const m of made) await writeSchemaReleased(ctx.project, m.folder, m.inputs, formatSchemaUpgrade(m.draft));
+            return { produced, draft: own.draft, rebuilt: made.slice(1).map((m) => m.produced), lines: made.map(unchanged) };
+        }
 
-    const lines = [`re-released ${produced.name}: wrote ${RELEASES_DIR}/${produced.name}.rpack and ${releasedPath(folder.name)}/`];
-    for (const m of made.slice(1)) lines.push(`re-released ${m.produced.name} on it, from ${workPath(m.folder)}/`);
-    if (removed.length > 0) lines.push(`removed ${removed.join(', ')}`);
-    for (const u of repointed) {
-        lines.push(`${workPath(u.folder, VERSION_FILE)} now names the new releases; ${u.folder} was written against the old ${u.versions.join(' + ')}: check it`);
-    }
-    lines.push('', ...schemaRereleaseWarning(replaced));
-    return { produced, draft: own.draft, rebuilt: made.slice(1).map((m) => m.produced), lines };
+        const versionOf = new Map(changed.map((m) => [m.replaces.name, m.replaces.version]));
+        const repointed = (await unreleasedOn(ctx.project, config, (entry) => canonicalSchemaName(repo.released, entry), new Set(versionOf.keys())))
+            .map((u) => ({ ...u, versions: u.file.base.flatMap((name) => versionOf.get(name) ?? []) }));
+        if (confirm !== undefined) {
+            const lines = formatSchemaReleasePreview({ draft: own.draft, replaces: old, rebuilt, repointed });
+            // The CLI asks from the catalog's preview: the name, the version and how many are rebuilt.
+            const preview = { catalog: config.name, draft: own.draft, replaces: old, rebuilt, repointed: repointed.map((u) => u.folder), lines };
+            if (!await confirm(preview as unknown as ReleasePreview)) throw new RpackError('aborted');
+        }
+
+        for (const m of made) await ctx.project.write(`${RELEASES_DIR}/${m.produced.name}.rpack`, m.produced.text);
+        for (const m of made) await writeSchemaReleased(ctx.project, m.folder, m.inputs, formatSchemaUpgrade(m.draft));
+        for (const m of made.slice(1)) await writeVersionFile(ctx.project, m.folder, m.version);
+        for (const u of repointed) {
+            await writeVersionFile(ctx.project, u.folder, { ...u.file, base: u.file.base.map((name) => renamed.get(name) ?? name) });
+        }
+        for (const m of made) config.released.set(m.folder, m.produced.name);
+        await writeConfig(ctx.project, config);
+        const removed: string[] = [];
+        const kept = new Set(made.map((m) => m.produced.name));
+        for (const r of replaced) {
+            const stored = repo.stored.get(r.name);
+            if (stored === undefined || kept.has(r.name)) continue;
+            await ctx.project.remove(stored.path);
+            removed.push(stored.path);
+        }
+
+        const lines = [produced.hash === old.hash
+            ? unchanged(made[0]!)
+            : `re-released ${produced.name}: wrote ${RELEASES_DIR}/${produced.name}.rpack and ${releasedPath(folder.name)}/`];
+        for (const m of made.slice(1)) {
+            lines.push(m.produced.hash === m.replaces.hash ? unchanged(m) : `re-released ${m.produced.name} on it, from ${workPath(m.folder)}/`);
+        }
+        if (removed.length > 0) lines.push(`removed ${removed.join(', ')}`);
+        for (const u of repointed) {
+            lines.push(`${workPath(u.folder, VERSION_FILE)} now names the new releases; ${u.folder} was written against the old ${u.versions.join(' + ')}: check it`);
+        }
+        lines.push('', ...schemaRereleaseWarning(changed.map((m) => m.replaces)), ...forkedLines(config, made.map((m) => m.produced)));
+        return { produced, draft: own.draft, rebuilt: made.slice(1).map((m) => m.produced), lines };
+    });
 }
 
 async function logSchemaReleases(ctx: RpackContext, config: RpackConfig): Promise<string[]> {
-    const repo = await openSchemaRepo(ctx, config);
-    const { released } = repo;
-    const releases = released.releases();
-    const folders = await listFolders(ctx.project);
-    const versionOf = (hash: B64Hash) => released.get(hash)?.version ?? hash.slice(0, 8);
-    const lines: string[] = [];
-    const width = Math.max(4, ...releases.map((r) => r.version.length));
-    for (const release of releases) {
-        const after = release.parents.length === 0 ? 'the first release' : `after ${release.parents.map(versionOf).join(' + ')}`;
-        const higher = releases.filter((r) => compareSemver(r.version, release.version) > 0);
-        const open = higher.length > 0 && !higher.some((h) => released.isBelow(release.hash, h.hash));
-        lines.push(`${release.version.padEnd(width)}  ${release.tag}  ${after}${release.note !== undefined ? `  "${release.note}"` : ''}`
-            + `${open ? '  (no higher release includes it)' : ''}`);
-    }
-    for (const name of folders) {
-        if (config.released.has(name)) continue;
-        const { base } = await readVersionFile(ctx.project, name);
-        const after = base.length === 0 ? 'the first release' : `after ${base.map((entry) => tryResolveSchema(released, entry)?.version ?? entry).join(' + ')}`;
-        lines.push(`${'work'.padEnd(width)}  ${name}  ${after}`);
-    }
-    if (lines.length === 0) lines.push('No releases or work folders yet; rpack new 1.0.0 starts one');
-    return lines;
+    return withSchemaRepo(ctx, config, async (repo) => {
+        const { released } = repo;
+        const releases = released.releases();
+        const folders = await listFolders(ctx.project);
+        const versionOf = (hash: B64Hash) => released.get(hash)?.version ?? hash.slice(0, 8);
+        const lines: string[] = [];
+        const width = Math.max(4, ...releases.map((r) => r.version.length));
+        for (const release of releases) {
+            const after = release.parents.length === 0 ? 'the first release' : `after ${release.parents.map(versionOf).join(' + ')}`;
+            const higher = releases.filter((r) => compareSemver(r.version, release.version) > 0);
+            const open = higher.length > 0 && !higher.some((h) => released.isBelow(release.hash, h.hash));
+            lines.push(`${release.version.padEnd(width)}  ${release.tag}  ${after}${release.note !== undefined ? `  "${release.note}"` : ''}`
+                + `${open ? '  (no higher release includes it)' : ''}`);
+        }
+        for (const name of folders) {
+            if (config.released.has(name)) continue;
+            const { base } = await readVersionFile(ctx.project, name);
+            const after = base.length === 0 ? 'the first release' : `after ${base.map((entry) => tryResolveSchema(released, entry)?.version ?? entry).join(' + ')}`;
+            lines.push(`${'work'.padEnd(width)}  ${name}  ${after}`);
+        }
+        if (lines.length === 0) lines.push('No releases or work folders yet; rpack new 1.0.0 starts one');
+        return lines;
+    });
 }
 
 // `force` replaces the registry's files that stand in the way: see `publishToRegistry`.

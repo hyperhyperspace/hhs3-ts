@@ -13,7 +13,6 @@ export {
     releaseName,
     releaseFileName,
     sanitizedReleasePrefix,
-    schemaStepHash,
     canonicalEntryOrder,
     type AnyReleaseFile,
     type ReleaseFile,
@@ -22,12 +21,12 @@ export {
     type ReleaseEntry,
     type SchemaReleaseFile,
     type SchemaReleaseManifest,
-    type SchemaReleaseStep,
 } from "./format.js";
-export { exportRelease, ExportError } from "./export.js";
-export { installRelease, InstallError, type InstallReport, type InstallOptions } from "./install.js";
+export { exportRelease, exportSchemaRelease, ExportError } from "./export.js";
+export { installRelease, installSchemaRelease, InstallError, type InstallReport, type SchemaInstallReport, type InstallOptions } from "./install.js";
+export { describeSchemaAt, forkAt } from "./schema_line.js";
+export { planImport, reportFork, formatForkReport, type ForkEntry, type ForkItem, type ForkReport, type ImportPlan } from "./fork.js";
 export {
-    replaySchemaSteps,
     verifyRelease,
     formatVerifyReport,
     memoryReplica,
@@ -38,7 +37,7 @@ export {
 
 export {
     modelDifferences, paramDifferences, tableDifferences, sameTable, sameParamDecl, groupDifferences, effectiveGroupParams, groupSourceKey, orderByBindings,
-    type CatalogModel, type SchemaModel, type SchemaOrigin, type GroupModel,
+    type CatalogModel, type SchemaModel, type SchemaOrigin, type SourceRule, type GroupModel,
 } from "./model.js";
 export { KeyDirectory, createStandIns, replaceKeys, type DevKey, type StandIns } from "./keys.js";
 export {
@@ -63,11 +62,11 @@ export {
     RELEASES_DIR, IMPORTS_DIR, WORK_DIR, RELEASED_DIR, BUILD_DIR, STAGE_DIR, GITIGNORE, SCHEMA_GITIGNORE,
     folderVersion, compareFolders, workPath, releasedPath, parseVersionFile, formatVersionFile,
     parseRpackConfig, formatRpackConfig, ConfigError, MemoryProject,
-    type RpackConfig, type RpackImportsLock, type RpackKind, type RpackProject, type VersionFile,
+    type RpackConfig, type RpackImportLock, type RpackImportsLock, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
 export {
-    importSchemaFromRegistry, publishToRegistry, readLockedImports, registryPath, resolveCatalogInRegistry,
-    type RegistryOptions, type ResolvedRegistryCatalog,
+    importSchemaFromRegistry, publishToRegistry, readLockedImports, registryPath, resolveCatalogInRegistry, REGISTRY_INDEX_FILE,
+    type RegistryIndex, type RegistryOptions, type ResolvedRegistryCatalog,
 } from "./registry.js";
 export {
     draftSchemaRelease, formatSchemaDraft, formatSchemaDraftSql, formatSchemaUpgrade, produceSchemaRelease,

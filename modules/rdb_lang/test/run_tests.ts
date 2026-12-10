@@ -15,6 +15,7 @@ import { referenceTests } from "./reference_tests.js";
 import { roundTripTests } from "./roundtrip_tests.js";
 import { catalogLangTests } from "./catalog_lang_tests.js";
 import { filesLangTests } from "./files_lang_tests.js";
+import { schemaForkLangTests } from "./schema_fork_lang_tests.js";
 
 async function main() {
     const allTests = new Map<string, Array<{ name: string, invoke: () => Promise<void> }>>();
@@ -35,6 +36,7 @@ async function main() {
     allTests.set(roundTripTests.title, roundTripTests.tests);
     allTests.set(catalogLangTests.title, catalogLangTests.tests);
     allTests.set(filesLangTests.title, filesLangTests.tests);
+    allTests.set(schemaForkLangTests.title, schemaForkLangTests.tests);
 
     console.log('Running tests for Hyper Hyper Space v3 C-SQL (rdb_lang) module' + (filters.length > 0 ? ' (applying filter: ' + filters.toString() + ')' : '') + '\n');
 

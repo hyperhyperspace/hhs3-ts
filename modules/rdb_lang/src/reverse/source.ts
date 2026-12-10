@@ -19,7 +19,10 @@ export type SourceCreator = { keyId: string; publicKey: string };
 
 export type SourceSchema = {
     name: string;
-    creators: SourceCreator[];
+    // The schema's author, by key id. It is written as `BY $label` when the
+    // labels know the key. A source that names nobody is signed by whoever
+    // releases it.
+    author?: string;
     params?: SchemaParamDecl[];
     hashAlgorithm?: string;
     tables: TableDef[];
@@ -77,8 +80,8 @@ export function renderSourceCreators(creators: SourceCreator[], labels?: SourceK
 
 export function renderSourceSchema(schema: SourceSchema, labels?: SourceKeyLabels): string {
     const head = [`CREATE SCHEMA ${renderIdent(schema.name)}`];
-    const creators = renderSourceCreators(schema.creators, labels);
-    if (creators.length > 0) head.push(creators);
+    const author = schema.author === undefined ? undefined : labels?.keyId?.(schema.author);
+    if (author !== undefined) head.push(`BY $${author}`);
     const params = renderSchemaParamDecls(schema.params);
     if (params.length > 0) head.push(params);
     if (schema.hashAlgorithm !== undefined) head.push(`HASH ALGORITHM ${renderLiteral(schema.hashAlgorithm)}`);

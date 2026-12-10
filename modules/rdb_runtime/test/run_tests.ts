@@ -66,7 +66,7 @@ const tests = [
                 const creator = await createIdentity(SIGNING_ED25519, hashSuite);
                 const init = await RSchemaImpl.create({
                     name: 'fetched_schema',
-                    creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+                    author: creator,
                     tables: [{ name: 't', columns: { x: { type: 'string' } } }],
                 });
                 const obj = await workspace.replica.createObject(init);
@@ -249,8 +249,8 @@ const tests = [
                 await runtime.session.createKey('alice', 'correct');
                 runtime.session.selectAuthor('alice');
                 await runtime.execute(`
-CREATE SCHEMA shop CREATORS ($me) AS (TABLE products (sku string) ALLOW all IF true);
-CREATE SCHEMA misc CREATORS ($me) AS (TABLE notes (text string) ALLOW all IF true);
+CREATE SCHEMA shop BY $me AS (TABLE products (sku string) ALLOW all IF true);
+CREATE SCHEMA misc BY $me AS (TABLE notes (text string) ALLOW all IF true);
 CREATE CATALOG shop_catalog VERSION '1.0.0' AS (TABLEGROUP shop_prod USING SCHEMA shop);
 CREATE CATALOG misc_catalog VERSION '1.0.0' AS (TABLEGROUP notes USING SCHEMA misc);
 CREATE DATABASE east USING CATALOG shop_catalog;
@@ -323,7 +323,7 @@ ALTER CATALOG shop_catalog VERSION '1.1.0' AS (UPDATE SCHEMA shop TO LATEST ON s
                 await runtime.session.createKey('alice', 'correct');
                 runtime.session.selectAuthor('alice');
                 const source = `
-CREATE SCHEMA shop CREATORS ($alice) AS (TABLE products (sku string));
+CREATE SCHEMA shop BY $alice AS (TABLE products (sku string));
 CREATE CATALOG shop_catalog CREATORS ($alice) AS (TABLEGROUP shop_prod USING SCHEMA shop);
 `;
                 await expectRunError(runtime, source, 'requires VERSION', 'outside source mode a catalog needs VERSION');
@@ -339,7 +339,7 @@ CREATE CATALOG shop_catalog CREATORS ($alice) AS (TABLEGROUP shop_prod USING SCH
                 assertEquals(created.plan.payload.version, '2.0.0', 'with the source version');
 
                 const explicit = await runtime.execute(`
-CREATE SCHEMA other CREATORS ($alice) VERSION '0.9.0' AS (TABLE products (sku string));
+CREATE SCHEMA other BY $alice VERSION '0.9.0' AS (TABLE products (sku string));
 CREATE CATALOG other_catalog CREATORS ($alice) AS (TABLEGROUP other_prod USING SCHEMA other);
 `, { source: { catalogVersion: '2.0.0', schemaVersion: '2.0.0' } });
                 const kept = explicit.results[0]!.result;
@@ -359,14 +359,14 @@ CREATE CATALOG other_catalog CREATORS ($alice) AS (TABLEGROUP other_prod USING S
                 await runtime.session.createKey('alice', 'correct');
                 runtime.session.selectAuthor('alice');
                 await runtime.execute(`
-CREATE SCHEMA stock CREATORS ($me) AS (TABLE items (label string, qty integer MIN 0 MAX 10));
+CREATE SCHEMA stock BY $me AS (TABLE items (label string, qty integer MIN 0 MAX 10));
 CREATE CATALOG stock_catalog VERSION '1.0.0' PARAMS (:qty integer) AS (
   TABLEGROUP store USING SCHEMA stock WITH ROWS (items (label = 'start', qty = :qty))
 );
 `);
                 let error: unknown;
                 try {
-                    await runtime.execute("CREATE SCHEMA other CREATORS ($me) AS (TABLE t (x string));\n\nCREATE DATABASE stock_db\n  USING CATALOG stock_catalog WITH PARAMS (:qty = 200);");
+                    await runtime.execute("CREATE SCHEMA other BY $me AS (TABLE t (x string));\n\nCREATE DATABASE stock_db\n  USING CATALOG stock_catalog WITH PARAMS (:qty = 200);");
                 } catch (e) {
                     error = e;
                 }
@@ -412,7 +412,7 @@ CREATE CATALOG stock_catalog VERSION '1.0.0' PARAMS (:qty integer) AS (
                 const schema = (await runtime.workspace.replica.createObject(await RSchemaImpl.create({
                     name: 'limited',
                     version: '1.0.0',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     params: [{ name: 'max_qty', type: 'integer', default: 5 }],
                     tables: [
                         usersSchemaTables().find((t) => t.name === IDENTITIES_TABLE)!,
@@ -461,7 +461,7 @@ CREATE CATALOG stock_catalog VERSION '1.0.0' PARAMS (:qty integer) AS (
             const runtime = await autoRuntime();
             try {
                 await runtime.execute(crossGroupSetupScript() + `
-CREATE SCHEMA notes_schema CREATORS ($me) AS (TABLE notes (body string) ALLOW all IF true);
+CREATE SCHEMA notes_schema BY $me AS (TABLE notes (body string) ALLOW all IF true);
 CREATE CATALOG notes_catalog VERSION '1.0.0' AS (TABLEGROUP notes_g USING SCHEMA notes_schema);
 CREATE DATABASE notes_db USING CATALOG notes_catalog;
 `);
@@ -694,7 +694,7 @@ ALTER CATALOG gate_catalog VERSION '1.1.0' AS (UPDATE SCHEMA k_schema TO LATEST 
                 const carol = await runtime.session.createKey('carol', 'correct');
                 runtime.session.selectAuthor('alice');
                 await runtime.execute(`
-CREATE SCHEMA club_schema CREATORS ($me) AS (
+CREATE SCHEMA club_schema BY $me AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
   TABLE members (keyId string PUB) ALLOW all IF true,
   TABLE posts (body string) ALLOW insert IF EXISTS (members WHERE keyId = $author)
@@ -754,11 +754,11 @@ CREATE DATABASE club_db USING CATALOG club_catalog;
                 runtime.session.selectAuthor('alice');
                 // room's gate on data reads its own members, so the gate graph does not order users and data
                 await runtime.execute(`
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
 );
-CREATE SCHEMA data_schema CREATORS ($me) AS (TABLE items (body string) ALLOW all IF true);
-CREATE SCHEMA room_schema CREATORS ($me) AS (TABLE members (keyId string PUB) ALLOW all IF true);
+CREATE SCHEMA data_schema BY $me AS (TABLE items (body string) ALLOW all IF true);
+CREATE SCHEMA room_schema BY $me AS (TABLE members (keyId string PUB) ALLOW all IF true);
 CREATE CATALOG room_catalog VERSION '1.0.0' AS (
   TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
     WITH ROWS (identities (keyId = $alice, publicKey = publicKey($alice))),
@@ -798,11 +798,11 @@ async function newMemberRuntime(mode: 'auto' | 'self'): Promise<RdbRuntime> {
     await runtime.session.createKey('bob', 'correct');
     runtime.session.selectAuthor('alice');
     await runtime.execute(`
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
   TABLE caps (grantee string PUB) ALLOW all IF true
 );
-CREATE SCHEMA chat_schema CREATORS ($me) AS (TABLE messages (body string) ALLOW all IF true);
+CREATE SCHEMA chat_schema BY $me AS (TABLE messages (body string) ALLOW all IF true);
 CREATE CATALOG chat_catalog VERSION '1.0.0' AS (
   TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
     WITH ROWS (identities (keyId = $alice, publicKey = publicKey($alice)), caps (grantee = $alice)),
@@ -917,13 +917,13 @@ async function observes(observer: RTableGroupImpl, bound: RTableGroupImpl): Prom
 // both, and its gate on h reads k.caps. notes_g is an unrelated group.
 function gateGraphSetupScript(): string {
     return `
-CREATE SCHEMA k_schema CREATORS ($me) AS (
+CREATE SCHEMA k_schema BY $me AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
   TABLE caps (grantee string PUB) ALLOW all IF true
 );
-CREATE SCHEMA h_schema CREATORS ($me) AS (TABLE items (body string) ALLOW all IF true);
-CREATE SCHEMA g_schema CREATORS ($me) AS (TABLE notes (body string) ALLOW all IF true);
-CREATE SCHEMA notes_schema CREATORS ($me) AS (TABLE notes (body string) ALLOW all IF true);
+CREATE SCHEMA h_schema BY $me AS (TABLE items (body string) ALLOW all IF true);
+CREATE SCHEMA g_schema BY $me AS (TABLE notes (body string) ALLOW all IF true);
+CREATE SCHEMA notes_schema BY $me AS (TABLE notes (body string) ALLOW all IF true);
 CREATE CATALOG gate_catalog VERSION '1.0.0' AS (
   TABLEGROUP k USING SCHEMA k_schema USING IDENTITIES identities
     WITH ROWS (identities (keyId = $me, publicKey = publicKey($me))),
@@ -938,7 +938,7 @@ CREATE DATABASE gate_db USING CATALOG gate_catalog;
 
 function setupScript(): string {
     return `
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE products (
     sku string PUB READONLY,
     name string
@@ -955,10 +955,10 @@ SELECT sku, name FROM shop_prod.products;
 
 function crossGroupSetupScript(): string {
     return `
-CREATE SCHEMA users_schema CREATORS ($me) AS (
+CREATE SCHEMA users_schema BY $me AS (
   TABLE identities (name string) ALLOW all IF true
 );
-CREATE SCHEMA shop CREATORS ($me) AS (
+CREATE SCHEMA shop BY $me AS (
   TABLE orders (
     customer string REFERENCES users.identities,
     label string

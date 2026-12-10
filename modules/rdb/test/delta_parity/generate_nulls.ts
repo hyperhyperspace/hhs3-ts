@@ -76,7 +76,7 @@ export async function generateNullsHistory(seed: number, ops: number): Promise<G
     const admin = await makeIdentity();
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: `parity:nulls_${seed}`,
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+        author: admin,
         tables: [open('projects', { name: { type: 'string' } }), tasksDef(false), notesDef()],
     }))) as RSchemaImpl;
     const group = (await ctx.createObject(await RTableGroupImpl.create({

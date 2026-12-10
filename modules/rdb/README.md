@@ -68,7 +68,7 @@ A **schema** defines tables, typed columns (`string`, `integer`, `float`, `boole
 Schemas are instantiated as **table groups** inside a **catalog**. A table group is the unit of multi-table atomicity (`BUNDLE`), consistent snapshots, and modular composition. Using **`BIND`**, one group can reference another — letting independent schemas share an identity and capability system without coupling their definitions (adapted from [`examples/editor_with_attachs.sql`](./examples/editor_with_attachs.sql)):
 
 ```tsql
-CREATE SCHEMA hhs:user CREATORS ($admin) VERSION '1.0.0' AS (
+CREATE SCHEMA hhs:user BY $admin VERSION '1.0.0' AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -84,7 +84,7 @@ CREATE SCHEMA hhs:user CREATORS ($admin) VERSION '1.0.0' AS (
                  OR EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );
 
-CREATE SCHEMA hhs:doc CREATORS ($admin) VERSION '1.0.0' AS (
+CREATE SCHEMA hhs:doc BY $admin VERSION '1.0.0' AS (
   TABLE pages (
     title string,
     deleted boolean

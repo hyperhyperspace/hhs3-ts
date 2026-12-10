@@ -603,7 +603,7 @@ class Parser {
 
     private parseCreateSchema(start: TextSpan): CreateSchemaStatement {
         const name = this.expectIdentifierText('schema name');
-        let creators: ValueExpr[] = [];
+        let author: AuthorExpr | undefined;
         let version: string | undefined;
         let params: SchemaParamDeclExpr[] | undefined;
         let hashAlgorithm: string | undefined;
@@ -611,8 +611,13 @@ class Parser {
             const hashTok = this.matchHashAlgorithm();
             if (hashTok !== undefined) {
                 hashAlgorithm = hashTok.value as string;
-            } else if (this.matchKeyword('CREATORS')) {
-                creators = this.parseCreatorList().creators;
+            } else if (this.matchKeyword('BY')) {
+                author = this.parseAuthor();
+            } else if (this.checkKeyword('CREATORS')) {
+                this.diagnostics.add('PARSE_UNEXPECTED_TOKEN',
+                    'CREATE SCHEMA takes no CREATORS: a schema is signed by its author (BY ...), and anyone may fork it', this.peek().span);
+                this.advance();
+                this.parseCreatorList();
             } else if (this.matchKeyword('VERSION')) {
                 version = this.expectKind('string', "VERSION '<semver>'").value as string;
             } else if (this.matchKeyword('PARAMS')) {
@@ -630,9 +635,22 @@ class Parser {
             if (!this.matchPunctuation(',')) break;
         }
         const close = this.expectPunctuation(')');
+        // BY goes after the body, as on every signed statement. It is also
+        // taken before AS.
+        let end = close.span;
+        while (!this.isEof() && !this.checkPunctuation(';')) {
+            if (this.matchKeyword('BY')) {
+                author = this.parseAuthor();
+                end = author.span;
+            } else {
+                this.diagnostics.add('PARSE_UNEXPECTED_TOKEN', `Unexpected CREATE SCHEMA clause '${this.peek().text}'`, this.peek().span);
+                this.advance();
+            }
+        }
         const stmt: CreateSchemaStatement = {
-            kind: 'create-schema', name, creators, tables, body: combineSpans(bodyStart, close.span), span: combineSpans(start, close.span),
+            kind: 'create-schema', name, tables, body: combineSpans(bodyStart, close.span), span: combineSpans(start, end),
         };
+        if (author !== undefined) stmt.author = author;
         if (version !== undefined) stmt.version = version;
         if (params !== undefined) stmt.params = params;
         if (hashAlgorithm !== undefined) stmt.hashAlgorithm = hashAlgorithm;
@@ -1091,12 +1109,24 @@ class Parser {
     private parseAlterSchema(start: TextSpan): AlterSchemaStatement {
         this.expectKeyword('SCHEMA');
         const schema = this.parseNameOrHash();
+        let fork: string | undefined;
         let version: string | undefined;
+        let base: VersionExpr | undefined;
         let params: SchemaParamDeclExpr[] | undefined;
         let end = schema.span;
+        // FORK and BASE are contextual, so they stay usable as names elsewhere.
         while (!this.isEof() && !this.checkPunctuation(';') && !this.checkKeyword('AS')
             && !this.checkKeyword('NOTE') && !this.checkKeyword('AT') && !this.checkKeyword('BY')) {
-            if (this.matchKeyword('VERSION')) {
+            if (this.checkContextual('FORK')) {
+                this.advance();
+                this.expectKeyword('TO');
+                fork = this.expectIdentifierText('fork name');
+                end = this.previous().span;
+            } else if (this.checkContextual('BASE')) {
+                this.advance();
+                base = this.parseVersion();
+                end = base.span;
+            } else if (this.matchKeyword('VERSION')) {
                 const tok = this.expectKind('string', "VERSION '<semver>'");
                 version = tok.value as string;
                 end = tok.span;
@@ -1116,7 +1146,8 @@ class Parser {
                 if (!this.matchPunctuation(',')) break;
             }
             end = this.expectPunctuation(')').span;
-        } else if (params === undefined) {
+        } else if (params === undefined && base === undefined) {
+            // only new parameters or a base can stand without rules
             this.expectKeyword('AS');
         }
         let note: string | undefined;
@@ -1139,6 +1170,8 @@ class Parser {
             }
         }
         const stmt: AlterSchemaStatement = { kind: 'alter-schema', schema, rules, span: combineSpans(start, end) };
+        if (fork !== undefined) stmt.fork = fork;
+        if (base !== undefined) stmt.base = base;
         if (version !== undefined) stmt.version = version;
         if (params !== undefined) stmt.params = params;
         if (note !== undefined) stmt.note = note;
@@ -1170,6 +1203,22 @@ class Parser {
             this.expectKeyword('COLUMN');
             const q = this.parseQualifiedColumn();
             return { kind: 'drop-column', table: q.table, column: q.column, span: combineSpans(start, q.span) };
+        }
+        // RESTORE and BACKFILL are contextual, so they stay usable as names.
+        if (this.checkContextual('RESTORE')) {
+            this.advance();
+            if (this.matchKeyword('TABLE')) {
+                const tok = this.expectIdentifierToken('table name');
+                return { kind: 'restore-table', table: tok.text, span: combineSpans(start, tok.span) };
+            }
+            this.expectKeyword('COLUMN');
+            const q = this.parseQualifiedColumn();
+            if (!this.checkContextual('BACKFILL')) {
+                return { kind: 'restore-column', table: q.table, column: q.column, span: combineSpans(start, q.span) };
+            }
+            this.advance();
+            const backfill = this.parseValue();
+            return { kind: 'restore-column', table: q.table, column: q.column, backfill, span: combineSpans(start, backfill.span) };
         }
         if (this.matchKeyword('SET')) {
             if (this.matchKeyword('CONCURRENT')) {

@@ -1,4 +1,4 @@
-CREATE SCHEMA users_schema CREATORS ($admin) AS (
+CREATE SCHEMA users_schema BY $admin AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,

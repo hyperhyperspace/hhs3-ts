@@ -82,7 +82,7 @@ async function makeUsers(ctx: RContext, seed: string, opts: {
     const creator = opts.managers[0] ?? opts.identities[0];
     const schemaInit = await RSchemaImpl.create({
         name: USERS_SCHEMA_NAME,
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables: usersSchemaTables(),
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -116,7 +116,7 @@ async function makeApp(ctx: RContext, seed: string, usersGroupId: B64Hash, opts?
     ];
     const schemaInit = await RSchemaImpl.create({
         name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:schema`,
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables,
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -466,7 +466,7 @@ export const rtableObserveGateTests = {
 
                 const schemaInit = await RSchemaImpl.create({
                     name: 'og10:follows',
-                    creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
+                    author: admin,
                     tables: [{
                         name: 'follows',
                         columns: { follower: { type: 'string' }, followee: { type: 'string' } },

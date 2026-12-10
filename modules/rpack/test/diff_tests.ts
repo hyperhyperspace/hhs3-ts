@@ -19,7 +19,7 @@ function assertParses(draft: ReleaseDraft, labels?: SourceKeyLabels): void {
 
 // The tables of schema `s` as C-SQL describes them.
 async function tablesOf(keys: KeyDirectory, body: string, schema = 's'): Promise<Map<string, TableDef>> {
-    const source = `CREATE SCHEMA ${schema} CREATORS ($dev) AS (\n${body}\n);\nCREATE CATALOG c CREATORS ($dev) AS (TABLEGROUP g USING SCHEMA ${schema});`;
+    const source = `CREATE SCHEMA ${schema} BY $dev AS (\n${body}\n);\nCREATE CATALOG c CREATORS ($dev) AS (TABLEGROUP g USING SCHEMA ${schema});`;
     return (await readSource(source, keys, 'dev')).model.schemas.get(schema)!.tables;
 }
 
@@ -143,7 +143,7 @@ export const diffTests = [
                 assertParses(first.draft, dev.keys.labels());
                 const r100 = released.resolve('1.0.0');
 
-                const tags = 'CREATE SCHEMA hhs:tags CREATORS ($dev) AS (\n  TABLE tags (label string PUB)\n);';
+                const tags = 'CREATE SCHEMA hhs:tags BY $dev AS (\n  TABLE tags (label string PUB)\n);';
                 const v110 = EDITOR_SOURCE
                     .replace('deleted boolean', 'deleted boolean,\n    summary string NULL')
                     .replace('-- :admin', `${tags}\n\n-- :admin`)
@@ -158,7 +158,7 @@ export const diffTests = [
                 for (const line of [
                     "ALTER SCHEMA hhs:doc VERSION '1.1.0' AS (",
                     'ADD COLUMN pages.summary string NULL',
-                    "CREATE SCHEMA hhs:tags CREATORS ($dev) VERSION '1.1.0' AS (",
+                    "CREATE SCHEMA hhs:tags BY $dev VERSION '1.1.0' AS (",
                     "ALTER CATALOG editor VERSION '1.1.0' PARAMS (:moderator identity) AS (",
                     "UPDATE SCHEMA hhs:doc TO LATEST ON doc",
                     "ADD TABLEGROUP tags USING SCHEMA hhs:tags AT LATEST",
@@ -201,15 +201,15 @@ export const diffTests = [
         invoke: async () => {
             const dev = await devKeys();
             const released = await Released.open([]);
-            const docAt = (source: string, v: string) => source.replace('CREATE SCHEMA hhs:doc CREATORS ($dev)', `CREATE SCHEMA hhs:doc CREATORS ($dev) VERSION '${v}'`);
+            const docAt = (source: string, v: string) => source.replace('CREATE SCHEMA hhs:doc BY $dev', `CREATE SCHEMA hhs:doc BY $dev VERSION '${v}'`);
             const versionsAt = async (hash: string, schema: string) => (await released.base([hash])).schemas.get(schema)!.view.getVersions().join(',');
             const refusalsOf = async (source: string, version: string, parents: Parameters<typeof draftFor>[4]) =>
                 (await draftFor(dev, released, source, version, parents)).refusals.map((r) => `${r.where?.line ?? ''}:${r.message}`).join('\n');
             try {
                 const first = await releaseFor(dev, released, docAt(EDITOR_SOURCE, '3.0.0'), '1.0.0', []);
                 const firstText = formatDraft(first.draft, dev.keys.labels()).join('\n');
-                assertTrue(firstText.includes("CREATE SCHEMA hhs:doc CREATORS ($dev) VERSION '3.0.0' AS ("), `a stated version is created at: ${firstText}`);
-                assertTrue(firstText.includes("CREATE SCHEMA hhs:user CREATORS ($dev) VERSION '1.0.0' AS ("), 'an omitted one takes the release version');
+                assertTrue(firstText.includes("CREATE SCHEMA hhs:doc BY $dev VERSION '3.0.0' AS ("), `a stated version is created at: ${firstText}`);
+                assertTrue(firstText.includes("CREATE SCHEMA hhs:user BY $dev VERSION '1.0.0' AS ("), 'an omitted one takes the release version');
                 assertTrue(firstText.includes("TABLEGROUP doc USING SCHEMA hhs:doc AT LATEST"), `the group pins it: ${firstText}`);
                 assertParses(first.draft, dev.keys.labels());
                 assertEquals(await versionsAt(first.produced.hash, 'hhs:doc'), '3.0.0', 'the signed schema is at its stated version');

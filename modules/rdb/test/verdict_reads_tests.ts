@@ -62,7 +62,7 @@ async function createFixture(): Promise<Fixture> {
     const creator = await createIdentity(SIGNING_ED25519, createBasicCrypto().hash(HASH_SHA256));
     const schemaInit = await RSchemaImpl.create({
         name: 'verdictreads:schema',
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables: [grantsTable],
     });
     const schema = (await ctx.createObject(schemaInit)) as RSchemaImpl;
@@ -678,7 +678,7 @@ async function createTwoRowFixture(): Promise<TwoRowFixture> {
     const creator = await createIdentity(SIGNING_ED25519, createBasicCrypto().hash(HASH_SHA256));
     const schema = (await ctx.createObject(await RSchemaImpl.create({
         name: 'verdictreads:tworows',
-        creators: [{ keyId: creator.keyId, publicKey: creator.publicKey }],
+        author: creator,
         tables: [grantsTable],
     }))) as RSchemaImpl;
     const group = (await ctx.createObject(await RTableGroupImpl.create({

@@ -76,6 +76,11 @@ async function newIdentity(): Promise<OwnIdentity> {
     return createIdentity(SIGNING_ED25519, hashSuite);
 }
 
+// A context that holds `signer`, to recompile a statement it signed.
+function contextOf(signer: OwnIdentity): TestBindContext {
+    return createTestBindContext(createMockRContext(), { signer });
+}
+
 // ---- fixtures ----
 
 const eq = (left: Operand, right: Operand): Predicate => ({ p: 'cmp', cmp: 'eq', left, right });
@@ -343,15 +348,14 @@ export const roundTripTests = {
             name: '[RT01] kitchen-sink CREATE SCHEMA round-trips (keywords, arithmetic, LIKE escapes, EXISTS aliasing, decimal(*, s))',
             invoke: async () => {
                 const admin = await newIdentity();
-                const other = await newIdentity();
                 const payload = await RSchemaImpl.create({
-                    name: 'table', creators: [admin, other], tables: kitchenSinkTables(), hashAlgorithm: 'sha256',
+                    name: 'table', author: admin, tables: kitchenSinkTables(), hashAlgorithm: 'sha256',
                 });
                 const valid = validateRSchemaPayloadFormat(payload as unknown as json.Literal);
                 assertTrue(valid.valid, `fixture must be valid: ${JSON.stringify(valid)}`);
-                const text = await assertCreateRoundTrip(payload, 'kitchen sink');
+                const text = await assertCreateRoundTrip(payload, 'kitchen sink', contextOf(admin));
                 assertTrue(text.includes('decimal(*, 2)'), 'precision-less decimal renders with *');
-                assertTrue(text.includes(`publicKey('`), 'creators render as public keys');
+                assertTrue(text.includes(` BY #${admin.keyId}`), 'the author renders as the signer');
                 assertTrue(text.includes("HASH ALGORITHM 'sha256'"), 'hash algorithm renders');
                 assertTrue(text.includes('EXISTS (users.identities AS i WHERE i.keyId = identities.keyId)'), 'same-named cross-group EXISTS is aliased');
             },
@@ -360,8 +364,8 @@ export const roundTripTests = {
             name: '[RT02] the Users schema round-trips',
             invoke: async () => {
                 const admin = await newIdentity();
-                const payload = await RSchemaImpl.create({ name: 'users_schema', creators: [admin], tables: usersSchemaTables() });
-                const text = await assertCreateRoundTrip(payload, 'users schema');
+                const payload = await RSchemaImpl.create({ name: 'users_schema', author: admin, tables: usersSchemaTables() });
+                const text = await assertCreateRoundTrip(payload, 'users schema', contextOf(admin));
                 assertTrue(text.includes('"identity" string'), 'endpoints.identity is quoted');
             },
         },
@@ -385,9 +389,9 @@ export const roundTripTests = {
                 let checked = 0;
                 const iterations = 300;
                 for (let seed = 1; seed <= iterations; seed++) {
-                    const payload = await RSchemaImpl.create({ name: 's', creators: [admin], tables: randomTables(mulberry32(seed)) });
+                    const payload = await RSchemaImpl.create({ name: 's', author: admin, tables: randomTables(mulberry32(seed)) });
                     if (!validateRSchemaPayloadFormat(payload as unknown as json.Literal).valid) continue;
-                    const text = await assertCreateRoundTrip(payload, `seed ${seed}`);
+                    const text = await assertCreateRoundTrip(payload, `seed ${seed}`, contextOf(admin));
                     for (const [name, re] of Object.entries(constructs)) if (re.test(text)) seen.add(name);
                     checked += 1;
                 }
@@ -402,7 +406,7 @@ export const roundTripTests = {
                 const admin = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, me: admin } });
                 await env.run(`
-                    CREATE SCHEMA s CREATORS ($admin) AS (TABLE t (who identity, n integer) ALLOW all IF true);
+                    CREATE SCHEMA s BY $admin AS (TABLE t (who identity, n integer) ALLOW all IF true);
                     CREATE CATALOG c VERSION '1.0.0' PARAMS (:owner identity, :limit integer) AS (
                       TABLEGROUP g USING SCHEMA s WITH ROWS (t (who = :owner, n = :limit))
                     );
@@ -443,7 +447,7 @@ export const roundTripTests = {
                     { rule: 'drop-table', table: 'identities' },
                 ];
                 const payload: SchemaUpdatePayload = {
-                    action: 'schema-update', version: '2.0.0', migration, note: "v2: it's -- fine", author: 'AUTHORKEY', signature: 'SIG',
+                    action: 'schema-update', version: '2.0.0', migration, note: "v2: it's -- fine", author: 'AUTHORKEY', authorKey: 'KEY', signature: 'SIG',
                 };
                 const text = renderOp(payload as unknown as json.Literal, { schemaRef: 'SCHEMAREF' });
                 const ast = parseOrThrow(text);
@@ -460,11 +464,11 @@ export const roundTripTests = {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA users_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA users_schema BY $dev AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE caps (label string PUB READONLY, grantee identity PUB READONLY) ALLOW all IF true
                     );
-                    CREATE SCHEMA app_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA app_schema BY $dev AS (
                       TABLE items (keyId identity PUB READONLY, flag boolean PUB READONLY, memo string NULL) ALLOW all IF true
                     );
                 `);
@@ -512,7 +516,7 @@ export const roundTripTests = {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA users_schema CREATORS ($dev) AS (
+                    CREATE SCHEMA users_schema BY $dev AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE caps (label string PUB READONLY, grantee identity PUB READONLY) ALLOW all IF true
                     );

@@ -317,11 +317,10 @@ export function renderGroupGenesis(payload: CreateTableGroupPayload, options?: R
 }
 
 export function renderCreateSchema(payload: CreateRSchemaPayload, options?: RenderOptions): string {
-    const creators = renderCreators(payload.creators, options);
     const params = renderSchemaParamDecls(payload.params);
     const paramsClause = params.length > 0 ? ` ${params}` : '';
     const tables = payload.tables.map(renderTableDef).join(',\n  ');
-    return `CREATE SCHEMA ${renderIdent(payload.name)}${creators} VERSION ${renderStringLiteral(payload.version)}${paramsClause}${renderHashAlgorithm(payload.hashAlgorithm)} AS (\n  ${tables}\n);`;
+    return `CREATE SCHEMA ${renderIdent(payload.name)}${renderBy(payload.author, options)} VERSION ${renderStringLiteral(payload.version)}${paramsClause}${renderHashAlgorithm(payload.hashAlgorithm)} AS (\n  ${tables}\n);`;
 }
 
 export function renderSchemaUpdate(payload: SchemaUpdatePayload, options?: RenderOptions): string {
@@ -336,7 +335,10 @@ export function renderSchemaUpdate(payload: SchemaUpdatePayload, options?: Rende
             ? renderObjectRef('schema', schemaRef as B64Hash, options?.schemaName, options)
             : `#${schemaRef}`);
     const asBody = payload.migration.length > 0 ? ` AS (\n  ${rules}\n)` : '';
-    return `${comment}ALTER SCHEMA ${schemaTarget} VERSION ${renderStringLiteral(payload.version)}${paramsClause}${asBody}${renderNote(payload.note)}${renderBy(payload.author, options)}${renderAt(options)};`;
+    // An entry names a fork only when the fork's name is not the schema's own.
+    const fork = payload.name !== undefined ? ` FORK TO ${renderIdent(payload.name)}` : '';
+    const base = payload.base !== undefined ? ` BASE ${renderVersionSet(payload.base, options?.versionScope, options)}` : '';
+    return `${comment}ALTER SCHEMA ${schemaTarget}${fork} VERSION ${renderStringLiteral(payload.version)}${base}${paramsClause}${asBody}${renderNote(payload.note)}${renderBy(payload.author, options)}${renderAt(options)};`;
 }
 
 export function renderRowOp(payload: RowOpPayload, table?: string, options?: RenderOptions): string {
@@ -547,6 +549,11 @@ export function renderMigrationRule(rule: MigrationRule): string {
             return `ADD COLUMN ${renderIdent(rule.table)}.${renderColumnDef(rule.column, rule.def)}`;
         case 'drop-column':
             return `DROP COLUMN ${renderIdent(rule.table)}.${renderIdent(rule.column)}`;
+        case 'restore-table':
+            return `RESTORE TABLE ${renderIdent(rule.table)}`;
+        case 'restore-column':
+            return `RESTORE COLUMN ${renderIdent(rule.table)}.${renderIdent(rule.column)}`
+                + (rule.backfill !== undefined ? ` BACKFILL ${renderLiteral(rule.backfill)}` : '');
         case 'set-concurrent-deletes':
             return `SET CONCURRENT DELETES ${renderIdent(rule.table)} ${String(rule.value)}`;
         case 'set-fks':
