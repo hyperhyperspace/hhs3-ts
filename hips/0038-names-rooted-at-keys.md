@@ -5,8 +5,8 @@
 - **Modules:** rdb, rdb_lang, rdb_runtime, rdb_repl, rpack, rhost, rdb_tools
 - **Requires:** HIP-34, HIP-37
 - **Superseded by:** —
-- **Implemented in:** `593a7b6`
-- **Code references:** file names in the tree at `593a7b6`, where this HIP is implemented
+- **Implemented in:** `593a7b6`, `b678678`
+- **Code references:** file names in the tree at `b678678`, where this HIP is implemented
 
 ## Summary
 
