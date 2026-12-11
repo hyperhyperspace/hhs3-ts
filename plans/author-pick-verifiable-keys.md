@@ -1,6 +1,6 @@
 # rdb, rdb_runtime: pick only authors the group can verify, and let a new key sign the observe that registers it
 
-- **Status:** implemented 2026-12-03, in the working tree (not committed)
+- **Status:** implemented 2026-12-03, committed in `247b1a9`
 - **Written:** 2026-12-03, against `e4be982`. Line numbers are those of the working tree with the change.
 - **Modules:** rdb (`src/rtable_group/group.ts`, `validate_ops.ts`, `gate_graph.ts`, `src/rdb/catalog_update.ts`, tests, README); rdb_runtime (`src/session/authz_suggest.ts`, `ref_auto_update.ts`, tests); rdb_adapter (`src/ingest_chain.ts`, README); rdb_lang (README); rdb_tools (README, re-exports)
 

@@ -1,6 +1,6 @@
 # Query subscriptions: a monitor exists only while something holds it
 
-- **Status:** implemented 2026-11-25, in the working tree (not committed)
+- **Status:** implemented 2026-11-25, committed in `49c79dd`
 - **Written:** 2026-11-25, against `a5df3ea` (clean tree)
 - **Modules:** rdb_adapter (engine, tests, README), rdb_react (tests, README), rdb_projection (tests, README)
 

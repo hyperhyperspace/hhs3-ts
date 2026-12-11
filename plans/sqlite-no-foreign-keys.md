@@ -1,6 +1,6 @@
 # SQLite target: no SQL foreign keys
 
-- **Status:** implemented 2026-11-24, in the working tree (not committed)
+- **Status:** implemented 2026-11-24, committed in `efa3d7e`
 - **Written:** 2026-11-24, against `3bae793` plus the uncommitted HIP-29 work
 - **Modules:** rdb_adapter_sqlite, rdb_adapter (comments and README only)
 

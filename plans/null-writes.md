@@ -1,6 +1,6 @@
 # Null writes for nullable columns
 
-- **Status:** implemented 2026-11-18, in the working tree (not committed)
+- **Status:** implemented 2026-11-18, committed in `6110da1`
 - **Written:** 2026-11-17, against `faea38d` (line numbers below are from that commit)
 - **Reviewed:** 2026-11-17, in discussion. Decisions 1 to 6 are settled. Decision 7 came out of the review.
 - **Revised:** 2026-11-18, after a written second review of the implementation details (see *Review*). Step 6 is new, and steps 1, 5, 7 and 8 say more about edge cases. Decision 8 came out of it. Decisions 7 and 8 were settled the same day.

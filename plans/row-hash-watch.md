@@ -1,6 +1,6 @@
 # Row hashes: delivered to the app as they arrive
 
-- **Status:** implemented 2026-11-28, in the working tree (not committed)
+- **Status:** implemented 2026-11-28, committed in `4dad2b8`
 - **Written:** 2026-11-28, against `2a2222b`
 - **Modules:** rdb_adapter, rdb_adapter_sqlite and rdb_adapter_idb (settle events, row identity), rdb_projection, rdb_react, with their tests and READMEs; rdb_adapter_test (the shared suites); rhost_client_node (README)
 
