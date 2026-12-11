@@ -1,6 +1,6 @@
 # Publishing the rdb tools to npm
 
-- **Status:** in progress 2026-12-03, in the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`, one step at a time; every decision settled. Steps 1 to 6 are done (see *As done*); the rehearsal is next. better-sqlite3 13, which had to land first, landed in `db1cab2`.
+- **Status:** done. 0.1.0 was published to npmjs on 2026-12-03 from `0669dd6`, tagged `v0.1.0` (see *As done*). How to release is now [RELEASING.md](../RELEASING.md), which supersedes *How a release runs* and *Rehearsal* below; this plan records why. better-sqlite3 13, which had to land first, landed in `db1cab2`.
 - **Written:** 2026-12-02 in the sibling checkout `../hhs3-ts-bettersqlite3-13`, against `65c11ed`. Revised 2026-12-03 and finalized the same day against `e4be982`, where every check below was run again; line numbers are from `e4be982`, and still hold on `247b1a9`, where step 1 was redone.
 - **Modules:** every module (the move to the `@hhs3` scope); the package.json of every published module; mesh_tracker_client, mesh_tracker, rdb_react, rhost_browser, mesh_ws and rhost_client_node (dependencies declared wrong); dag_test, rdb_adapter_test and rdb_adapter_test_gen (marked private); rdb_tools's README and the root README, and new READMEs for rdb_repl, rdb_runtime and util; a new `release/` folder with the release script and a local registry's configuration. Outside the repo: the dev workspace projects mb-user, rhost-ui, mb-chat and memoblocks, after this work lands in main, and the release checkout `/Users/santi/Hyper-release/hhs3-ts-release`.
 
@@ -263,6 +263,13 @@ Each step is made in the release checkout and reported before the next one.
   - The root README gets *Installing*, before *Building*: the global install, and which modules are published under which names. It also gets *Releasing*, after *Tests*: the release clone, the local registry, the prerelease and release commands, what each run checks, and `set-version`.
   - rdb_repl, rdb_runtime and util get short READMEs, so every published package has one.
   - `npm ci` and `npm run build` pass on the new commits. The import scan of the 910 built files finds only `react` in rdb_react, the peerDependency the release script exempts. The test suite was not run, since this step changes only docs and every release runs it.
+- **0.1.0-pre1**, 2026-12-03, from `0669dd6`, step 6's commit, to the local registry. Rehearsed in part: a global install into a scratch prefix, where the four commands were on the PATH and `rdb --help` and `rkeys list` ran. A plain `npm install -g` had failed first with `EEXIST`, because the user's global `rdb` came from an `npm link` of a working checkout. The rest of *Rehearsal* was not run.
+- **0.1.0**, 2026-12-03, from `0669dd6`. The dry run passed: 2,602 tests, 910 built files checked, 44 tarballs, none of them on npmjs yet. The first real run made the tag and stopped at the first package, `@hhs3/crypto`, with `E403 ... Two-factor authentication or granular access token with bypass 2fa enabled is required to publish packages`: the npm account had two-factor authentication off, and npmjs refuses a publish without it. Decision 4 had taken it for granted. Nothing was published, and the tag stayed on HEAD. With two-factor authentication on, the same command published the 44 packages straight to `latest` and pushed `v0.1.0`. Afterwards every one of them has `latest` at 0.1.0, and the tag is on GitHub.
+- **After 0.1.0**: rdb's README installs the tools from npm instead of saying packaging is in progress (`642bf4d`). The dev workspace projects had moved to the `@hhs3` names by 2026-12-11, apart from mb-chat-exploration, which is not one of them.
+- **The release docs**, 2026-12-11, on `ba95157`:
+  - *Releasing* moved from the root README into `RELEASING.md`, which the README links. It adds what 0.1.0 showed was missing: two-factor authentication, choosing the version, releasing from the same clone as the prerelease, the checks after a release, what to do for each refusal, a broken release (npm never takes a version number twice, so it is fixed by the next one), and adding a module.
+  - `release/rehearse.sh` runs most of *Rehearsal* against any registry, in a folder of its own: the tools installed globally, a key, an rpack release and an rhost host, an app's repository installed from its lockfile without Python, and six packages installed alone. Run against 0.1.0 on npmjs, every check passed except starting the host, which refused a scratch folder whose socket path was 134 bytes, over macOS's 103; the script now refuses such a folder up front. Under npm 12.2.3, the app's repository without the `allowScripts` entry installs with a warning that the build step was blocked, and under npm 11.16 it fails with `gyp ERR! find Python`, as *Background* says.
+  - rdb's README downloaded its example script from `main`, whose C-SQL had moved on since 0.1.0 (HIP-37 and HIP-38 write `CREATE SCHEMA $admin:hhs/user` where 0.1.0 reads `CREATE SCHEMA hhs:user CREATORS ($admin)`), so the tools from npm could not run it. The link now names the tag `v0.1.0`, and `set-version` moves README links pinned to the last release's tag to the new version's. Tried with `set-version 0.2.0` in a throwaway clone: 48 manifests, the link, and a lockfile that is the old one with 0.1.0 replaced by 0.2.0.
 
 ## Not in this plan
 
@@ -294,7 +301,10 @@ From the user, 2026-12-03:
 - "Let's do the renaming, depenendency fixing, etc there, because the main tree is in use by another change. … Stop after each step and report back."
 - "do not update the memoblocks packages references, we'll do that after this work lands in main."
 
-Worked out in this plan, not by the user: the import check's `@types/` rule skips peerDependencies; prerelease tags stay in the release checkout; a release needs a prereleased commit; `set-version` for later releases; the `release/` folder and its Verdaccio configuration.
+From the user, 2026-12-11:
+- "Let's move releasing instructions to a separate md file, and link to it from the main README. Add anything that's missing in the process."
+
+Worked out in this plan, not by the user: the import check's `@types/` rule skips peerDependencies; prerelease tags stay in the release checkout; a release needs a prereleased commit; `set-version` for later releases; the `release/` folder and its Verdaccio configuration; what `RELEASING.md` adds, the rehearsal script, and `set-version` moving pinned README links.
 
 ## History
 
@@ -302,3 +312,4 @@ Worked out in this plan, not by the user: the import check's `@types/` rule skip
 - 2026-12-03: moved here and revised against `13b00ef`: step 0 done; the move to `@hhs3`; the lockfile build step in *Background*, the user's install instructions, the docs and the rehearsal; untracked files in tarballs, with a tarball check in the release script; two more dependency fixes for `@types/` packages, and a parsed import check; line numbers.
 - 2026-12-03: finalized against `e4be982` with decisions 2, 3 and 4: folder names, prereleases on the local registry, releases by hand from the release checkout with a git tag. *How a release runs* and the release script's prerelease, tag and `set-version` steps are new.
 - 2026-12-03: copied into the release checkout, which moved to `/Users/santi/Hyper-release/hhs3-ts-release`, outside the dev workspace; the release script's link check dropped, since nothing above the checkout can stand in for a missing package; the changes are made there, one step at a time, and the memoblocks projects wait until this work lands in main.
+- 2026-12-11: done; the release process moves to `RELEASING.md`.

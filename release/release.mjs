@@ -1,4 +1,4 @@
-// Publishes the @hhs3 packages. The plan is plans/publish-tools-npm.md.
+// Publishes the @hhs3 packages. How to release: RELEASING.md.
 //
 //   npm run release -- <version> [--registry <url>] [--otp <code>] [--dry-run]
 //   npm run release -- set-version <version>
@@ -15,8 +15,9 @@
 // again. A release pushes its tag. --dry-run stops before tagging and publishing.
 //
 // set-version gives every workspace module <version> and every internal dependency
-// range ^<version>, and regenerates package-lock.json; the result is committed, and a
-// release of that version follows.
+// range ^<version>, moves README links pinned to the last release's tag to v<version>,
+// and regenerates package-lock.json; the result is committed, and a release of that
+// version follows.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -352,12 +353,22 @@ function setVersionCommand(target) {
     const current = [...new Set(modules.map((m) => m.pkg.version))];
     if (current.length !== 1) fail(`the workspace modules declare different versions: ${current.join(', ')}`);
     if (current[0] === version) fail(`the workspace modules already declare ${version}`);
-    if (git('status', '--porcelain', '--', 'package-lock.json', ...modules.map((m) => path.relative(ROOT, m.file))) !== '') {
-        fail('the manifests or package-lock.json have uncommitted changes');
+    // A README that links into this repository at the last release's tag, such as rdb's
+    // download of its example script, links to the new version's tag, which its release makes.
+    const pinned = `/hyperhyperspace/hhs3-ts/v${current[0]}/`;
+    const readmes = git('ls-files', '--', 'README.md', '*/README.md').split('\n').filter(Boolean)
+        .filter((file) => fs.readFileSync(path.join(ROOT, file), 'utf8').includes(pinned));
+    if (git('status', '--porcelain', '--', 'package-lock.json', ...readmes, ...modules.map((m) => path.relative(ROOT, m.file))) !== '') {
+        fail('the manifests, package-lock.json or a README to change have uncommitted changes');
     }
     const changed = setVersion(modules, current[0], version);
+    for (const file of readmes) {
+        const text = fs.readFileSync(path.join(ROOT, file), 'utf8');
+        fs.writeFileSync(path.join(ROOT, file), text.replaceAll(pinned, `/hyperhyperspace/hhs3-ts/v${version}/`));
+    }
     run('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund']);
     console.log(`${changed.length} manifests: ${current[0]} -> ${version}, internal ranges ^${version}; package-lock.json regenerated.`);
+    if (readmes.length) console.log(`${readmes.join(', ')}: links at tag v${current[0]} now at v${version}.`);
     console.log('Commit and push, move the dev workspace projects\' ranges by hand, then prerelease and release it.');
 }
 

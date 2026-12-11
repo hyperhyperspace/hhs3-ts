@@ -267,10 +267,10 @@ npm link --workspace=@hhs3/rdb_tools
 
 ### Interactive C-SQL, sync, and projection (`rdb` & `rkeys`)
 
-Download [`examples/editor_with_attachs.sql`](./examples/editor_with_attachs.sql) (in a checkout of the monorepo it's in `modules/rdb/examples/`), create signing keys in your keystore (`~/.rdb/keys.json` by default), run the script into a new SQLite-backed workspace, and open the interactive REPL:
+Download [`examples/editor_with_attachs.sql`](./examples/editor_with_attachs.sql) as of the latest release, which matches the tools from npm (in a checkout of the monorepo, use the one in `modules/rdb/examples/`), create signing keys in your keystore (`~/.rdb/keys.json` by default), run the script into a new SQLite-backed workspace, and open the interactive REPL:
 
 ```bash
-curl -O https://raw.githubusercontent.com/hyperhyperspace/hhs3-ts/main/modules/rdb/examples/editor_with_attachs.sql
+curl -O https://raw.githubusercontent.com/hyperhyperspace/hhs3-ts/v0.1.0/modules/rdb/examples/editor_with_attachs.sql
 
 rkeys create admin
 rkeys create santi
