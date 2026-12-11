@@ -212,6 +212,42 @@ export const stageTests = [
         },
     },
     {
+        name: "[RDB_TOOLS78] rpack stage of a first release takes a source that writes the repository's key by its id, whole or by its start, as it takes $dev",
+        invoke: async () => {
+            const dir = await fs.mkdtemp(join(tmpdir(), 'rpack-stage-id-'));
+            try {
+                const keystore = join(dir, 'user-keys.json');
+                const keys = await KeyStore.open(keystore, hashSuite);
+                const devId = (await keys.create('dev', 'pw')).keyId;
+                const ok = (run: Run, what: string) => assertEquals(run.code, 0, `${what} (${run.stdout}${run.stderr})`);
+                // A fresh repository, its first version written with `source`, staged before any release
+                const staged = async (name: string, source: string) => {
+                    const repo = join(dir, name);
+                    await fs.mkdir(repo);
+                    const rpack = (args: string[], at = repo) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args]);
+                    ok(await rpack(['init', 'editor', '--key', 'dev']), `${name}: init`);
+                    ok(await rpack(['new', '1.0.0']), `${name}: new`);
+                    const folder = join(repo, 'work', '1.0.0');
+                    await fs.writeFile(join(folder, 'target-catalog.sql'), source);
+                    const run = await rpack(['stage'], folder);
+                    ok(run, `${name}: stage before any release`);
+                    return run.stdout;
+                };
+                const byName = await staged('by-name', SOURCE);
+                assertTrue(byName.startsWith('staged 1.0.0 as it would be released') && /doc\s+created/.test(byName) && /user\s+created/.test(byName),
+                    `$dev stages and deploys both groups (${byName})`);
+                const prefix = `#${devId.slice(0, 8)}`;
+                const byId = (id: string) => SOURCE.split('$dev:').join(`${id}:`);
+                assertEquals(await staged('by-prefix', byId(prefix)), byName, 'by the start of the key id, it stages as $dev does');
+                assertEquals(await staged('by-whole-id', byId(`#${devId}`)), byName, 'and by the whole id');
+                assertEquals(await staged('in-using', SOURCE.split('USING SCHEMA $dev:').join(`USING SCHEMA ${prefix}:`)), byName,
+                    'and by the id in a USING SCHEMA only');
+            } finally {
+                await fs.rm(dir, { recursive: true, force: true });
+            }
+        },
+    },
+    {
         name: '[RDB_TOOLS75] an imported schema, staged with its rows over four releases: adopted as it is, forked with a required column dropped, restored with a backfill, and merged back',
         invoke: async () => {
             const dir = await fs.mkdtemp(join(tmpdir(), 'rpack-fork-'));

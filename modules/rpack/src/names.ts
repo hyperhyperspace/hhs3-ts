@@ -95,7 +95,11 @@ export function resolveKey(key: KeyRef | string, where: NameKeys): KeyId {
         return found.keyId;
     }
     const prefix = written.slice(1);
-    const candidates = new Set([...(where.known ?? []), ...where.keys.keys().map((k) => k.keyId)].filter((id) => id.startsWith(prefix)));
+    // A key known here by a stand-in is the stand-in by its id too, so the two
+    // ids are one key.
+    const standingIn = where.keys.standingIn();
+    const ids = [...(where.known ?? []), ...where.keys.keys().map((k) => k.keyId), ...standingIn.keys()];
+    const candidates = new Set(ids.filter((id) => id.startsWith(prefix)).map((id) => standingIn.get(id) ?? id));
     if (candidates.size === 1) return [...candidates][0]!;
     throw new NameError(candidates.size === 0 ? `#${prefix} is the start of no key known here` : `#${prefix} is the start of ${candidates.size} keys: write more of it`);
 }

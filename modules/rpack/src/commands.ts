@@ -52,7 +52,8 @@ export type RpackContext = {
     // The keystore holds stand-ins: keys made for a trial run, under the
     // labels of the keys they stand for (rpack stage signs a first release
     // with one). A name the keystore has then means the keystore's key,
-    // whatever key the repository's publishers give it.
+    // whatever key the repository's publishers give it, and the id of the key
+    // they give it means the keystore's key too.
     standIns?: boolean;
 };
 
@@ -115,14 +116,18 @@ async function readStored(project: RpackProject): Promise<Map<string, Stored>> {
 }
 
 // The names a repository's commands go by: the repository's publishers, then
-// the developer's own, then the keystore's labels (see keys.ts).
+// the developer's own, then the keystore's labels (see keys.ts). With
+// stand-ins, a name the keystore has is set aside from the publishers: it
+// means the stand-in, and so does the id the publishers give it.
 function repoKeys(ctx: RpackContext, config: RpackConfig): KeyDirectory {
     try {
         const standIns = new Set(ctx.standIns === true ? (ctx.vault?.list() ?? []).map((record) => record.label) : []);
+        const publishers = Object.entries(config.publishers ?? {});
         return KeyDirectory.of({
             ...(ctx.vault !== undefined ? { vault: ctx.vault } : {}),
             ...(ctx.publishers !== undefined ? { mine: ctx.publishers } : {}),
-            project: Object.fromEntries(Object.entries(config.publishers ?? {}).filter(([name]) => !standIns.has(name))),
+            project: Object.fromEntries(publishers.filter(([name]) => !standIns.has(name))),
+            setAside: Object.fromEntries(publishers.filter(([name]) => standIns.has(name))),
         });
     } catch (err) {
         throw new RpackError(err instanceof Error ? err.message : String(err));

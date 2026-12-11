@@ -204,7 +204,7 @@ The releases in the staged folder's past are taken in version order, then hash. 
 
 Each step ships the file, deploys it through rhost, and runs that release's `test-data.sql`, found by the folder `rpack.json` records. A release with no folder adds no rows. Only `INSERT`, `UPDATE`, `DELETE`, and `BUNDLE` are accepted, and a refused row names its file and line. In the rows, `$labels` are stand-in keys. Reference auto-update is on, so a new identity reaches the groups bound to it before they check its signature.
 
-`stage/keys.json` holds one stand-in per `$label` the samples use, plus `admin`, each with an empty passphrase. The host signs as `admin`. Before the first release the stand-ins are the creators, so no developer passphrase is needed. A draft with refusals stops the stage.
+`stage/keys.json` holds one stand-in per `$label` the samples use, plus `admin`, each with an empty passphrase. The host signs as `admin`. Before the first release the stand-ins are the creators, so no developer passphrase is needed. The repository's key has a stand-in then too, which signs the release. A key with a stand-in means it by its id as by its name, so a source may write `#9c1f:editor` for `$dev:editor`: the repository's names for those keys are set aside, with their ids (`repoKeys`, `KeyDirectory`). A draft with refusals stops the stage.
 
 `staging.json` is strict, and it follows the same split as a real application:
 

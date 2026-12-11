@@ -11,6 +11,11 @@
 // Inside a repository its names come first, so that a source means the same
 // keys for everyone who builds it. A name the repository gives to another key
 // than the developer does is used as the repository has it, with a warning.
+//
+// In a trial run, rpack stage's first release, the keystore holds stand-ins
+// under the labels of the keys they stand for. A name the keystore has then
+// means its stand-in, and so does the id of the key the repository gives
+// that name.
 
 import type { KeyId, OwnIdentity } from "@hhs3/crypto";
 import { serializePublicKeyToBase64 } from "@hhs3/mvt";
@@ -38,6 +43,9 @@ export class KeyDirectory {
     private readonly byPublicKey = new Map<string, DevKey>();
     // The keys the keystore holds, by id: the ones that can sign.
     private readonly heldById = new Map<string, DevKey>();
+    // The keys the keystore holds stand-ins for, by their own id, each with
+    // the id of its stand-in (see `of`'s `setAside`).
+    private readonly standInIds = new Map<KeyId, KeyId>();
     // Names the repository gives to another key than the developer does.
     readonly warnings: string[] = [];
 
@@ -66,7 +74,12 @@ export class KeyDirectory {
     // keystore's labels. A name in `mine` that is also a label of the
     // keystore, for another key, is refused: both are the developer's to keep
     // apart.
-    static of(parts: { vault?: KeyVault; mine?: Publishers; project?: Publishers }): KeyDirectory {
+    //
+    // `setAside` are a repository's names that a keystore of stand-ins holds,
+    // each with the id of the key the repository gives it. The name means the
+    // stand-in, and so does that id. A key has one name in a publishers file,
+    // so each id is set aside once.
+    static of(parts: { vault?: KeyVault; mine?: Publishers; project?: Publishers; setAside?: Publishers }): KeyDirectory {
         const held: DevKey[] = (parts.vault?.list() ?? []).map((record) => ({
             label: record.label,
             keyId: record.keyId,
@@ -86,6 +99,10 @@ export class KeyDirectory {
             directory.add({ label, keyId, publicKey: heldById.get(keyId)?.publicKey ?? '', origin: 'yours' });
         }
         for (const key of held) directory.add(key);
+        for (const [label, keyId] of Object.entries(parts.setAside ?? {})) {
+            const standIn = heldByLabel.get(label);
+            if (standIn !== undefined) directory.standInIds.set(keyId, standIn.keyId);
+        }
         return parts.project !== undefined ? directory.inProject(parts.project) : directory;
     }
 
@@ -96,6 +113,7 @@ export class KeyDirectory {
     inProject(project: Publishers): KeyDirectory {
         const directory = new KeyDirectory([]);
         for (const [keyId, key] of this.heldById) directory.heldById.set(keyId, key);
+        for (const [keyId, standIn] of this.standInIds) directory.standInIds.set(keyId, standIn);
         for (const [label, keyId] of Object.entries(project)) {
             directory.add({ label, keyId, publicKey: this.byKeyId.get(keyId)?.publicKey ?? this.heldById.get(keyId)?.publicKey ?? '', origin: 'project' });
             const yours = this.byLabel.get(label);
@@ -115,6 +133,7 @@ export class KeyDirectory {
         if (!this.entries.some((key) => key.publicKey === '' && known.has(key.keyId))) return this;
         const filled = new KeyDirectory(this.entries.map((key) => (key.publicKey === '' && known.has(key.keyId) ? { ...key, publicKey: known.get(key.keyId)! } : key)));
         for (const [keyId, key] of this.heldById) filled.heldById.set(keyId, key);
+        for (const [keyId, standIn] of this.standInIds) filled.standInIds.set(keyId, standIn);
         filled.warnings.push(...this.warnings);
         return filled;
     }
@@ -143,6 +162,12 @@ export class KeyDirectory {
         return this.heldById.get(keyId);
     }
 
+    // The keys known here by a stand-in, by their own id, each with the id
+    // of its stand-in: what a `#prefix` of one of them means.
+    standingIn(): ReadonlyMap<KeyId, KeyId> {
+        return this.standInIds;
+    }
+
     labels(): SourceKeyLabels {
         return {
             keyId: (keyId) => this.byKeyId.get(keyId)?.label,
@@ -156,7 +181,9 @@ export class KeyDirectory {
 // other names of those keys, each with its stand-in's key id, and `unknown`
 // the stand-in public keys of the keys known by their id alone, by name:
 // nothing can be made of those. `standIn` is the stand-in's key id for a real
-// one, for a name that gives its key by its id.
+// one, for a name that gives its key by its id. In a trial run the
+// directory's keys are stand-ins already (see KeyDirectory), and these stand
+// in for them.
 export type StandIns = {
     vault: MemoryKeyVault;
     passphrase: string;

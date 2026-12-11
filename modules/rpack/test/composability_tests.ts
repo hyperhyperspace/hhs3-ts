@@ -3,13 +3,15 @@ import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
 import { dag, position } from "@hhs3/dag";
 
 import {
-    buildVersion, importSchema as importCommand, indexRegistry, initProject, logReleases, newVersion, publishRelease, releaseVersion, registryName, RpackError, statusOf,
-    type RpackContext,
+    buildVersion, importSchema as importCommand, indexRegistry, initProject, logReleases, newVersion, produceVersion, publishRelease, releaseVersion, registryName, RpackError,
+    statusOf, type RpackContext,
 } from "../src/commands.js";
 import { isSchemaReleaseFile, parseAnyReleaseFile, parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
 import { formatReleasePreview, type ReleasePreview } from "../src/format_draft.js";
 import { HttpRegistry, type RegistryFetch } from "../src/http_registry.js";
 import { formatInspectReport, inspectRelease } from "../src/inspect.js";
+import { KeyDirectory } from "../src/keys.js";
+import { NameError, resolveKey, type NameKeys } from "../src/names.js";
 import {
     formatVersionFile, MemoryProject, parsePublishers, parseRpackConfig, readRepository, SCHEMA_SOURCE_FILE, SOURCE_FILE, UPGRADE_MANUAL_FILE, VERSION_FILE, workPath,
     type RegistryReader,
@@ -101,6 +103,12 @@ async function catalogRepo(dev: DevKeys, name: string) {
     await initProject(project, name, 'dev');
     return { project, ctx };
 }
+
+// A catalog's source with one schema and one group on it, each name under a
+// key as written: the schema is created under `create`, the group names it
+// under `group`, and the catalog is created under `owner`.
+const docCatalog = (create: string, group = create, owner = create) =>
+    `CREATE SCHEMA ${create}:hhs/doc AS (\n  TABLE pages (\n    title string PUB\n  )\n);\n\nCREATE CATALOG ${owner}:app AS (\n  TABLEGROUP doc USING SCHEMA ${group}:hhs/doc\n);\n`;
 
 // The schema a release file ships under the path `schema`, as verify reports it to a reader with the test's keystore.
 async function shipped(project: MemoryProject, releaseName: string, schema: string) {
@@ -1917,8 +1925,6 @@ CREATE CATALOG $dev:chat_server AS (
             const ids = [`#${devKey.slice(0, 8)}`, `#${devKey}`];
 
             // A catalog: the schema and the catalog are created under the key, and a group names the schema
-            const catalog = (create: string, group = create, owner = create) =>
-                `CREATE SCHEMA ${create}:hhs/doc AS (\n  TABLE pages (\n    title string PUB\n  )\n);\n\nCREATE CATALOG ${owner}:app AS (\n  TABLEGROUP doc USING SCHEMA ${group}:hhs/doc\n);\n`;
             const catalogFolder = async (source: string) => {
                 const { project, ctx } = await catalogRepo(dev, 'app');
                 await newVersion(ctx, '1.0.0');
@@ -1932,12 +1938,12 @@ CREATE CATALOG $dev:chat_server AS (
                 const released = await releaseVersion(ctx, '1.0.0', unlockOf(dev));
                 return project.files.get(`releases/${released.produced.name}.rpack`)!;
             };
-            const byMe = await releasedCatalog(catalog('$me'));
+            const byMe = await releasedCatalog(docCatalog('$me'));
             for (const id of ids) {
                 const whole = id === `#${devKey}` ? 'the whole id' : 'the start of the id';
-                assertEquals(await releasedCatalog(catalog(id)), byMe, `a catalog source that writes its key by ${whole} releases the file $me does`);
-                assertEquals(await releasedCatalog(catalog('$me', id)), byMe, `and so does one whose group names a schema created with $me by ${whole}`);
-                assertEquals(await releasedCatalog(catalog('$me', '$me', id)), byMe, `and one whose CREATE CATALOG gives the key by ${whole}`);
+                assertEquals(await releasedCatalog(docCatalog(id)), byMe, `a catalog source that writes its key by ${whole} releases the file $me does`);
+                assertEquals(await releasedCatalog(docCatalog('$me', id)), byMe, `and so does one whose group names a schema created with $me by ${whole}`);
+                assertEquals(await releasedCatalog(docCatalog('$me', '$me', id)), byMe, `and one whose CREATE CATALOG gives the key by ${whole}`);
             }
 
             // A schema repository
@@ -1954,10 +1960,57 @@ CREATE CATALOG $dev:chat_server AS (
 
             // The start of no key the repository knows
             const unknown = `#${devKey.startsWith('Q') ? 'R' : 'Q'}zzzz`;
-            const created = await failure(async () => buildVersion((await catalogFolder(catalog(unknown, '$me', '$me'))).ctx, '1.0.0'));
+            const created = await failure(async () => buildVersion((await catalogFolder(docCatalog(unknown, '$me', '$me'))).ctx, '1.0.0'));
             assertTrue(created.includes(`${unknown} is the start of no key known here`), `a CREATE SCHEMA under the start of no known key:\n${created}`);
-            const used = await failure(async () => buildVersion((await catalogFolder(catalog('$me', unknown, '$me'))).ctx, '1.0.0'));
+            const used = await failure(async () => buildVersion((await catalogFolder(docCatalog('$me', unknown, '$me'))).ctx, '1.0.0'));
             assertTrue(used.includes(`Unknown schema '${unknown}:hhs/doc' (there is $dev:hhs/doc)`), `a group that names a schema under it:\n${used}`);
+        },
+    },
+    {
+        name: "[RPACK50] rpack stage signs a first release with stand-ins, and a key with a stand-in means it by its id as by its name: a source that writes the repository's key by its id, whole or by its start, stages the release $dev does",
+        invoke: async () => {
+            const dev = await devKeys(['dev', 'alice']);
+            const devKey = dev.keys.get('dev')!.keyId;
+            const aliceKey = dev.keys.get('alice')!.keyId;
+            // The keystore rpack stage makes for a first release: a stand-in under each label. Every run signs with
+            // the same one, so that their releases can match.
+            const standIns = await newDevKeys(['admin', 'alice', 'dev']);
+            const standInOf = (label: string) => standIns.keys.get(label)!.keyId;
+
+            const staged = async (source: string) => {
+                const project = new MemoryProject();
+                const ctx: RpackContext = { project, vault: dev.vault };
+                // As rpack init does, the repository's publishers name its key
+                await initProject(project, 'app', 'dev', { keyId: devKey });
+                await newVersion(ctx, '1.0.0');
+                await project.write(workPath('1.0.0', SOURCE_FILE), source);
+                return (await produceVersion({ ...ctx, vault: standIns.vault, standIns: true }, '1.0.0', unlockOf(standIns))).produced.text;
+            };
+            const byName = await staged(docCatalog('$dev'));
+            for (const id of [`#${devKey.slice(0, 8)}`, `#${devKey}`]) {
+                const whole = id === `#${devKey}` ? 'the whole id' : 'the start of the id';
+                assertEquals(await staged(docCatalog(id)), byName, `a source that writes the repository's key by ${whole} stages the release $dev does`);
+                assertEquals(await staged(docCatalog('$dev', id)), byName, `and so does one whose group names the schema by ${whole}`);
+                assertEquals(await staged(docCatalog('$dev', '$dev', id)), byName, `and one whose CREATE CATALOG gives the key by ${whole}`);
+            }
+
+            // Any key with a stand-in, by its id, is its stand-in
+            const where: NameKeys = { keys: KeyDirectory.of({ vault: standIns.vault, setAside: { dev: devKey, alice: aliceKey } }) };
+            assertEquals(resolveKey(`#${aliceKey.slice(0, 8)}`, where), standInOf('alice'), "alice's id, by its start, is her stand-in");
+            assertEquals(resolveKey(`#${devKey}`, where), standInOf('dev'), "the repository's key, by its whole id, is its stand-in");
+            const thrown = (run: () => unknown) => {
+                try {
+                    run();
+                    return 'no failure';
+                } catch (err) {
+                    assertTrue(err instanceof NameError, `a NameError (${String(err)})`);
+                    return (err as Error).message;
+                }
+            };
+            const ids = [devKey, aliceKey, ...['admin', 'alice', 'dev'].map(standInOf)];
+            const first = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find((c) => !ids.some((id) => id.startsWith(c)))!;
+            assertEquals(thrown(() => resolveKey(`#${first}zzzz`, where)), `#${first}zzzz is the start of no key known here`, 'the start of no key is still refused');
+            assertEquals(thrown(() => resolveKey('#', where)), '# is the start of 3 keys: write more of it', 'a stand-in and the id it stands for are one key');
         },
     },
     {
