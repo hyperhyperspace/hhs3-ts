@@ -169,9 +169,9 @@ async function runProjectionNoticeTests(): Promise<void> {
 
         // --- Scenario A: a reactive sync throw reaches onProjectionError ---
         const setupA = await runCommand(session, `
-CREATE SCHEMA flaky_a BY $me AS ( TABLE items (label string) ALLOW all IF true );
-CREATE CATALOG flaky_a_catalog VERSION '1.0.0' AS ( TABLEGROUP flaky_a_g USING SCHEMA flaky_a );
-CREATE DATABASE flaky_a_db USING CATALOG flaky_a_catalog;
+CREATE SCHEMA $me:flaky_a AS ( TABLE items (label string) ALLOW all IF true );
+CREATE CATALOG $me:flaky_a_catalog VERSION '1.0.0' AS ( TABLEGROUP flaky_a_g USING SCHEMA $me:flaky_a );
+CREATE DATABASE flaky_a_db USING CATALOG $me:flaky_a_catalog;
 `);
         assertEqual(setupA.exitCode, 0, 'scenario A setup');
 
@@ -193,9 +193,9 @@ CREATE DATABASE flaky_a_db USING CATALOG flaky_a_catalog;
 
         // --- Scenario B: a throw during the initial materialization fails start ---
         const setupB = await runCommand(session, `
-CREATE SCHEMA flaky_b BY $me AS ( TABLE items (label string) ALLOW all IF true );
-CREATE CATALOG flaky_b_catalog VERSION '1.0.0' AS ( TABLEGROUP flaky_b_g USING SCHEMA flaky_b );
-CREATE DATABASE flaky_b_db USING CATALOG flaky_b_catalog;
+CREATE SCHEMA $me:flaky_b AS ( TABLE items (label string) ALLOW all IF true );
+CREATE CATALOG $me:flaky_b_catalog VERSION '1.0.0' AS ( TABLEGROUP flaky_b_g USING SCHEMA $me:flaky_b );
+CREATE DATABASE flaky_b_db USING CATALOG $me:flaky_b_catalog;
 `);
         assertEqual(setupB.exitCode, 0, 'scenario B setup');
 
@@ -209,12 +209,12 @@ CREATE DATABASE flaky_b_db USING CATALOG flaky_b_catalog;
 
         // --- Scenario C: an ingest rejection surfaces as a projection warning ---
         const setupC = await runCommand(session, `
-CREATE SCHEMA blog BY $me AS (
+CREATE SCHEMA $me:blog AS (
   TABLE posts (title string) ALLOW all IF true,
   TABLE comments (body string, post string REFERENCES posts) ALLOW all IF true
 );
-CREATE CATALOG blog_catalog VERSION '1.0.0' AS ( TABLEGROUP blog_g USING SCHEMA blog );
-CREATE DATABASE blog_db USING CATALOG blog_catalog;
+CREATE CATALOG $me:blog_catalog VERSION '1.0.0' AS ( TABLEGROUP blog_g USING SCHEMA $me:blog );
+CREATE DATABASE blog_db USING CATALOG $me:blog_catalog;
 `);
         assertEqual(setupC.exitCode, 0, 'scenario C setup');
 
@@ -289,14 +289,14 @@ async function main(): Promise<void> {
         assertEqual(author.output, 'author alice', 'author selection');
 
         const setup = await runCommand(session, `
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE products (
     sku string PUB READONLY,
     name string
   )
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA shop );
-CREATE DATABASE shopdb USING CATALOG shop_catalog;
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA $me:shop );
+CREATE DATABASE shopdb USING CATALOG $me:shop_catalog;
 INSERT INTO shop_prod.products (sku, name) VALUES ('A', 'Widget');
 SELECT sku, name FROM shop_prod.products;
 `);
@@ -325,20 +325,20 @@ SELECT sku, name FROM shop_prod.products;
         assert(!unstreamedOnly.includes('already streamed notice'), 'streamed notices are not rendered twice');
 
         const observerSetup = await runCommand(session, `
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (name string) ALLOW all IF true
 );
-CREATE SCHEMA observer_schema BY $me AS (
+CREATE SCHEMA $me:observer_schema AS (
   TABLE orders (
     customer string REFERENCES users.identities,
     label string
   ) ALLOW all IF true
 );
-CREATE CATALOG observer_catalog VERSION '1.0.0' AS (
-  TABLEGROUP users USING SCHEMA users_schema,
-  TABLEGROUP observer USING SCHEMA observer_schema BIND users => users
+CREATE CATALOG $me:observer_catalog VERSION '1.0.0' AS (
+  TABLEGROUP users USING SCHEMA $me:users_schema,
+  TABLEGROUP observer USING SCHEMA $me:observer_schema BIND users => users
 );
-CREATE DATABASE observerdb USING CATALOG observer_catalog;
+CREATE DATABASE observerdb USING CATALOG $me:observer_catalog;
 `);
         assertEqual(observerSetup.exitCode, 0, 'observer setup');
         session.setRefAutoUpdate('auto');
@@ -473,16 +473,16 @@ async function runProjectFilesTests(): Promise<void> {
         await runCommand(session, '\\key create alice', undefined, { requestPassphrase: async () => 'correct horse' });
         await runCommand(session, '\\author alice');
         const setup = await runCommand(session, `
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
 );
-CREATE CATALOG app VERSION '1.0.0' PARAMS (:admin identity) AS (
-  TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
+CREATE CATALOG $me:app VERSION '1.0.0' PARAMS (:admin identity) AS (
+  TABLEGROUP users USING SCHEMA $me:users_schema USING IDENTITIES identities
     WITH ROWS (identities (keyId = :admin, publicKey = publicKey(:admin))),
   FILES media USING IDENTITIES users.identities ALLOW WRITE IF true
 );
-CREATE DATABASE other_db USING CATALOG app WITH PARAMS (:admin = $me);
-CREATE DATABASE app_db USING CATALOG app WITH PARAMS (:admin = $me);
+CREATE DATABASE other_db USING CATALOG $me:app WITH PARAMS (:admin = $me);
+CREATE DATABASE app_db USING CATALOG $me:app WITH PARAMS (:admin = $me);
 `);
         assertEqual(setup.exitCode, 0, `files setup (${setup.output})`);
 
@@ -739,11 +739,11 @@ async function runSyncFetchNonDefaultBackendTest(): Promise<void> {
         await runCommand(alice, '\\author alice');
 
         const setup = await runCommand(alice, `
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE products (sku string PUB READONLY, name string)
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA shop );
-CREATE DATABASE shopdb USING CATALOG shop_catalog;
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA $me:shop );
+CREATE DATABASE shopdb USING CATALOG $me:shop_catalog;
 `);
         assertEqual(setup.exitCode, 0, `alice shopdb (${setup.output})`);
 

@@ -4,7 +4,7 @@ import {
     BundlePayload, CatalogDeclarePayload, CatalogFilesDef, CatalogGroupDef, CatalogParamDecl, CatalogReleasePayload, CatalogRowTemplate,
     ColumnDef, CreateRCatalogPayload, CreateRDbPayload, CreateRSchemaPayload,
     CreateTableGroupPayload, InsertRowPayload, MigrationRule, ParamValue, Predicate,
-    RowEnvelopePayload, RowOpPayload, SchemaParamDecl, SchemaUpdatePayload, TableDef, UpdateCatalogPayload, UpdateRowPayload,
+    RowEnvelopePayload, RowOpPayload, SchemaLine, SchemaParamDecl, SchemaUpdatePayload, TableDef, UpdateCatalogPayload, UpdateRowPayload,
     RCATALOG_TYPE_ID, RDB_TYPE_ID, RSCHEMA_TYPE_ID, RTABLE_GROUP_TYPE_ID,
     catalogGroupHash, formatPredicate, renderStringLiteral, versionKey,
 } from "@hhs3/rdb";
@@ -15,11 +15,11 @@ import type { RenderAliasContext, RenderVersionScope } from "./aliases.js";
 
 export type DumpRenderProfile = 'full' | 'schema';
 
-// Renders a name, possibly '.' / ':' qualified, double-quoting each part that
+// Renders a name, possibly a group.table or a path/with/segments, double-quoting each part that
 // spells a keyword so it lexes back as an identifier.
 export function renderIdent(name: string): string {
-    return name.split(/([.:])/)
-        .map((part) => (part !== '.' && part !== ':' && KEYWORDS.has(part.toUpperCase()) ? `"${part}"` : part))
+    return name.split(/([./])/)
+        .map((part) => (part !== '.' && part !== '/' && KEYWORDS.has(part.toUpperCase()) ? `"${part}"` : part))
         .join('');
 }
 
@@ -36,6 +36,9 @@ export type RenderOptions = {
     at?: json.Set;
     schemaRef?: B64Hash;
     schemaName?: string;
+    // The schema's own name: its author's key and its path. With it, an
+    // entry under another key renders as the fork it is.
+    schemaLine?: SchemaLine;
     databaseRef?: B64Hash;
     databaseName?: string;
     catalogRef?: B64Hash;
@@ -48,6 +51,11 @@ export type RenderOptions = {
     groupTarget?: string;
     tableName?: string;
     resolveSchemaName?: (id: B64Hash) => string | undefined;
+    // The key each schema is under, and the catalog's author: a name is
+    // written with its key. Where the key is not known, the reference is
+    // written by hash.
+    resolveSchemaOwner?: (id: B64Hash) => string | undefined;
+    catalogAuthor?: string;
     resolveGroupName?: (id: B64Hash) => string | undefined;
     // The catalog group definitions a release's body can refer to (those of
     // its parents); bindings and change targets render by name when unique.
@@ -94,7 +102,20 @@ function renderObjectRef(
     const name = scope === 'schema'
         ? options?.resolveSchemaName?.(id) ?? hint
         : scope === 'group' ? options?.resolveGroupName?.(id) ?? hint : hint;
-    return name !== undefined ? renderIdent(name) : `#${id}`;
+    if (name === undefined) return `#${id}`;
+    if (scope !== 'schema' && scope !== 'catalog') return renderIdent(name);
+    // a schema's or a catalog's name says whose it is
+    const owner = scope === 'schema' ? options?.resolveSchemaOwner?.(id) : options?.catalogAuthor;
+    return owner === undefined ? `#${id}` : renderName(name, owner, options);
+}
+
+// A schema's or a catalog's name: its key and its path. The key is written
+// by its alias where aliases are in use, and by its full id otherwise, as
+// after BY.
+export function renderName(path: string, owner: string, options?: RenderOptions): string {
+    const key = useAliases(options) ? `$${options!.aliases!.key(owner as B64Hash)}` : `#${owner}`;
+    // after a key a path is one token, in which no segment is a keyword
+    return `${key}:${path}`;
 }
 
 function renderGroupTarget(options?: RenderOptions): string {
@@ -164,10 +185,9 @@ function renderParamValue(value: ParamValue, options?: RenderOptions): string {
     return renderLiteral(value.value);
 }
 
+// The key in the name is the catalog's author, who signs the genesis: no BY.
 export function renderCreateCatalog(payload: CreateRCatalogPayload, options?: RenderOptions): string {
-    const head = [`CREATE CATALOG ${renderIdent(payload.name)}`];
-    const creators = renderCreators(payload.creators, options).trimStart();
-    if (creators.length > 0) head.push(creators);
+    const head = [`CREATE CATALOG ${renderName(payload.name, payload.author, options)}`];
     head.push(`VERSION ${renderStringLiteral(payload.version)}`);
     const params = renderParamDecls(payload.params);
     if (params.length > 0) head.push(params);
@@ -182,7 +202,7 @@ export function renderCreateCatalog(payload: CreateRCatalogPayload, options?: Re
     });
     const files = (payload.files ?? []).map((def) => renderCatalogFilesDef('FILES', def, defs));
     const items = [...groups, ...files];
-    return `${head.join(' ')} AS (\n  ${items.join(',\n  ')}\n)${renderNote(payload.note)}${renderBy(payload.author, options)};`;
+    return `${head.join(' ')} AS (\n  ${items.join(',\n  ')}\n)${renderNote(payload.note)};`;
 }
 
 // The release payload rendered literally: its `changes` and `add` become the
@@ -320,7 +340,7 @@ export function renderCreateSchema(payload: CreateRSchemaPayload, options?: Rend
     const params = renderSchemaParamDecls(payload.params);
     const paramsClause = params.length > 0 ? ` ${params}` : '';
     const tables = payload.tables.map(renderTableDef).join(',\n  ');
-    return `CREATE SCHEMA ${renderIdent(payload.name)}${renderBy(payload.author, options)} VERSION ${renderStringLiteral(payload.version)}${paramsClause}${renderHashAlgorithm(payload.hashAlgorithm)} AS (\n  ${tables}\n);`;
+    return `CREATE SCHEMA ${renderName(payload.name, payload.author, options)} VERSION ${renderStringLiteral(payload.version)}${paramsClause}${renderHashAlgorithm(payload.hashAlgorithm)} AS (\n  ${tables}\n);`;
 }
 
 export function renderSchemaUpdate(payload: SchemaUpdatePayload, options?: RenderOptions): string {
@@ -335,10 +355,16 @@ export function renderSchemaUpdate(payload: SchemaUpdatePayload, options?: Rende
             ? renderObjectRef('schema', schemaRef as B64Hash, options?.schemaName, options)
             : `#${schemaRef}`);
     const asBody = payload.migration.length > 0 ? ` AS (\n  ${rules}\n)` : '';
-    // An entry names a fork only when the fork's name is not the schema's own.
-    const fork = payload.name !== undefined ? ` FORK TO ${renderIdent(payload.name)}` : '';
+    // An entry under another name than the schema's own is a fork's, and says
+    // so. It carries its path only when that is not the schema's. Its key is
+    // the one that signed it, which FORK TO then says: no BY.
+    const own = options?.schemaLine;
+    const forked = payload.name !== undefined || (own !== undefined && payload.author !== own.author);
+    const forkPath = payload.name ?? own?.name;
+    const fork = forked && forkPath !== undefined ? ` FORK TO ${renderName(forkPath, payload.author, options)}` : '';
+    const by = fork === '' ? renderBy(payload.author, options) : '';
     const base = payload.base !== undefined ? ` BASE ${renderVersionSet(payload.base, options?.versionScope, options)}` : '';
-    return `${comment}ALTER SCHEMA ${schemaTarget}${fork} VERSION ${renderStringLiteral(payload.version)}${base}${paramsClause}${asBody}${renderNote(payload.note)}${renderBy(payload.author, options)}${renderAt(options)};`;
+    return `${comment}ALTER SCHEMA ${schemaTarget}${fork} VERSION ${renderStringLiteral(payload.version)}${base}${paramsClause}${asBody}${renderNote(payload.note)}${by}${renderAt(options)};`;
 }
 
 export function renderRowOp(payload: RowOpPayload, table?: string, options?: RenderOptions): string {

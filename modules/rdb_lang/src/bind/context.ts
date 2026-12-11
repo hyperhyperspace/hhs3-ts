@@ -1,9 +1,10 @@
 import type { B64Hash, HashSuite, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
 import type { json } from "@hhs3/json";
 import type { RObject, ScopedDag, Version } from "@hhs3/mvt";
-import type { FileSource, RBlobStore, RCatalogImpl, RDbImpl, RFileMap, RSchema, RTable, RTableGroup } from "@hhs3/rdb";
+import type { FileSource, RBlobStore, RCatalogImpl, RDbImpl, RFileMap, RSchema, RTable, RTableGroup, SchemaLine } from "@hhs3/rdb";
 
 import type { HashRef, NameOrHashRef, NameRef, TableRef, VersionExpr } from "../syntax/ast.js";
+import type { NameOwner } from "./names.js";
 
 // A FILES member of a database: its name there, and both objects.
 export type ResolvedFilesRef = {
@@ -33,7 +34,10 @@ export type HashScope =
     | { kind: 'object'; objectId: B64Hash };
 
 export type VersionScope =
-    | { kind: 'schema'; id: B64Hash; schema?: RSchema }
+    // `line` is the name the schema was referred to by. LATEST is then the
+    // latest of that name, and not every head of the object, which holds
+    // other keys' forks too.
+    | { kind: 'schema'; id: B64Hash; schema?: RSchema; line?: SchemaLine }
     | { kind: 'group'; id: B64Hash; group?: RTableGroup }
     | { kind: 'table'; groupId: B64Hash; tableName: string; table?: RTable }
     | { kind: 'object'; id: B64Hash; object?: RObject };
@@ -45,7 +49,9 @@ export type LangValue =
     | { keyId: KeyId; publicKey?: PublicKey }
     | { kind: 'key-id'; keyId: KeyId };
 
-export type ResolvedSchemaRef = { id: B64Hash; schema?: RSchema };
+// `line` is the name the schema was found by, when it was found by name: the
+// schema's own, or a fork's that lives in it.
+export type ResolvedSchemaRef = { id: B64Hash; schema?: RSchema; line?: SchemaLine };
 export type ResolvedGroupRef = { id: B64Hash; group?: RTableGroup };
 export type ResolvedDatabaseRef = { id: B64Hash; db?: RDbImpl };
 export type ResolvedCatalogRef = { id: B64Hash; catalog?: RCatalogImpl };
@@ -74,10 +80,13 @@ export type ResolvedImportedSchema = {
 };
 
 export interface LangBindContext {
+    // A schema's or a catalog's name is a key and a path (see names.ts). A
+    // word with no key is a session's alias for one, or its full id.
     resolveSchema(ref: NameOrHashRef): Promise<ResolvedSchemaRef>;
     // Source mode (`IMPORT SCHEMA <name> VERSION '<v1>' [, '<v2>', ...]`):
     // resolves an imported schema and the position pinning those versions.
-    resolveImport?(name: string, versions: string[]): Promise<ResolvedImportedSchema | undefined>;
+    // `owner` is the key the name is under.
+    resolveImport?(name: string, versions: string[], owner: NameOwner): Promise<ResolvedImportedSchema | undefined>;
     // A group name is `group` or `db.group` (NameRef parts); a bare name
     // resolves within the default database when one is set.
     resolveGroup(ref: NameOrHashRef): Promise<ResolvedGroupRef>;

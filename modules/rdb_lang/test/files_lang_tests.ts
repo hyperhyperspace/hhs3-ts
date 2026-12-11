@@ -7,7 +7,7 @@ import type { GetFileLangResult, ListFilesLangResult, PutFileLangResult } from "
 import { createLangEnv, LangEnv, newIdentity } from "./lang_env.js";
 
 const SETUP = `
-CREATE SCHEMA users_schema BY $dev AS (
+CREATE SCHEMA $dev:users_schema AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -18,8 +18,8 @@ CREATE SCHEMA users_schema BY $dev AS (
     grantee string PUB READONLY
   ) ALLOW insert IF EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );
-CREATE CATALOG app CREATORS ($dev) VERSION '1.0.0' PARAMS (:admin identity) AS (
-  TABLEGROUP users USING SCHEMA users_schema AT LATEST
+CREATE CATALOG $dev:app VERSION '1.0.0' PARAMS (:admin identity) AS (
+  TABLEGROUP users USING SCHEMA $dev:users_schema AT LATEST
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
@@ -28,7 +28,7 @@ CREATE CATALOG app CREATORS ($dev) VERSION '1.0.0' PARAMS (:admin identity) AS (
   FILES media
     USING IDENTITIES users.identities
     ALLOW WRITE IF EXISTS (users.caps WHERE users.caps.label = 'writer' AND users.caps.grantee = $author)
-) BY $dev;`;
+);`;
 
 type Actors = { dev: OwnIdentity; admin: OwnIdentity; alice: OwnIdentity };
 
@@ -38,7 +38,7 @@ async function filesEnv(): Promise<{ env: LangEnv; a: Actors }> {
     await env.run(SETUP);
     env.vars['me'] = a.admin;
     await env.run(`
-        CREATE DATABASE prod USING CATALOG app WITH PARAMS (:admin = $admin) BY $admin;
+        CREATE DATABASE prod USING CATALOG $dev:app WITH PARAMS (:admin = $admin) BY $admin;
         INSERT INTO users.caps (label, grantee) VALUES ('writer', $admin);
         INSERT INTO users.identities (keyId, publicKey, name) VALUES ($alice, publicKey($alice), 'Alice');
     `);

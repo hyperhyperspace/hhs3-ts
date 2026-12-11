@@ -517,10 +517,11 @@ export const createRSchemaFormat: json.Format = {
 // Rules-only: the effective schema is derived by the per-slot LWW resolution
 // and never serialized.
 //
-// An update's LINE is its name together with its signer. `name` is the name
-// of the fork the entry belongs to; without one the entry has the schema's own
-// name. The schema's OWN LINE is its name with its author, and every other
-// line is a fork. A name is a label: nothing resolves by it.
+// An entry's NAME is a key and a path: the key that signs it, and `name`, or
+// the schema's own path when it has none. The schema's OWN NAME is its
+// author's key with the path in its create, and every other name is a fork.
+// A fork usually keeps the path, so only the key tells it apart. Nothing in a
+// database resolves by a name: references are by hash.
 //
 // `base` is a version of this schema at or below the entry. With one, the
 // schema from this entry on is the state at the base plus the entry's rules:
@@ -533,7 +534,7 @@ export type SchemaUpdatePayload = {
     params?: SchemaParamDecl[];
     migration: MigrationRule[];            // the slot writes
     note?: string;
-    name?: string;                         // the fork's name
+    name?: string;                         // the fork's path, when it is not the schema's
     base?: json.Set;                       // the version this entry builds on
     author: KeyId;
     authorKey: string;                     // the author's public key

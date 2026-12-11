@@ -4,7 +4,7 @@ import { B64Hash, KeyId } from "@hhs3/crypto";
 import { Version, version } from "@hhs3/mvt";
 
 import type { RCatalog, RCatalogView } from "./interfaces.js";
-import type { CatalogFilesDef, CatalogGroupDef, SchemaCreator } from "./payload.js";
+import type { CatalogFilesDef, CatalogGroupDef } from "./payload.js";
 import { CatalogIndex, DeclareInfo, ReleaseState } from "./resolve.js";
 
 export class RCatalogViewImpl implements RCatalogView {
@@ -46,8 +46,7 @@ export class RCatalogViewImpl implements RCatalogView {
     }
 
     getName(): string { return this.index.getGenesis().name; }
-    getCreators(): SchemaCreator[] { return this.index.getCreators(); }
-    isCreator(keyId: KeyId): boolean { return this.getCreators().some((c) => c.keyId === keyId); }
+    getAuthor(): KeyId { return this.index.getAuthor(); }
 
     getGenesisHash(): B64Hash { return this.index.getGenesisHash(); }
 

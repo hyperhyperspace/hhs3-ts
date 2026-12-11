@@ -1,7 +1,7 @@
 // Forks of a schema: entries by another key, bases, and merging back.
 //
-// The cast: `mb` is the author of the schema `mb:chat`. `sb` forks it as
-// `sb:chat`, and `tc` forks it as `tc:chat`.
+// The cast: `mb` is the author of the schema `mb/chat`. `sb` forks it as
+// `sb/chat`, and `tc` forks it as `tc/chat`.
 
 import { assertTrue, assertFalse, assertEquals } from "@hhs3/util/dist/test.js";
 import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
@@ -47,7 +47,7 @@ const RESTORE_KIND: MigrationRule = { rule: 'restore-column', table: 'messages',
 const DROP_THREADS: MigrationRule[] = [{ rule: 'set-fks', table: 'messages', fks: {} }, { rule: 'drop-table', table: 'threads' }];
 const KIND_AS_NUMBER: MigrationRule = { rule: 'add-column', table: 'messages', column: 'kind', def: { type: 'integer', default: 0 } };
 
-// A schema `mb:chat` at 1.0.0, and a writer for each of the cast. Each write
+// A schema `mb/chat` at 1.0.0, and a writer for each of the cast. Each write
 // returns the version it leaves the schema at, when written at `at`.
 async function chat() {
     const ctx = createMockRContext({ selfValidate: true });
@@ -58,7 +58,7 @@ async function chat() {
     const tc = await makeIdentity();
 
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'mb:chat', version: '1.0.0', author: mb, tables: chatTables(),
+        name: 'mb/chat', version: '1.0.0', author: mb, tables: chatTables(),
     }))) as RSchemaImpl;
     const v100: Version = await (await schema.getScopedDag()).getFrontier();
 
@@ -119,13 +119,13 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, fork, lines } = await chat();
 
-                const f1 = await fork(sb, 'sb:chat', [FLAGGED], v100);
+                const f1 = await fork(sb, 'sb/chat', [FLAGGED], v100);
                 const view = await schema.getView(f1, f1);
 
                 assertEquals(columnsOf(view, 'messages'), 'body,flagged,kind,subtitle,thread', 'the fork adds its column to upstream\'s');
-                assertEquals(lines(view), 'mb:chat 1.0.0 by mb, sb:chat 1.0.1 by sb', 'the fork continues upstream\'s numbers under its own name');
+                assertEquals(lines(view), 'mb/chat 1.0.0 by mb, sb/chat 1.0.1 by sb', 'the fork continues upstream\'s numbers under its own name');
                 assertFalse(view.isOwnLine(), 'a version with a fork entry is not on the schema\'s own line');
-                assertEquals(view.getName(), 'mb:chat', 'the object keeps its name: a fork\'s name is a label');
+                assertEquals(view.getName(), 'mb/chat', 'the object keeps its name: a fork\'s name is a label');
             }
         },
         {
@@ -133,18 +133,18 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, upstream, fork, refused } = await chat();
 
-                const f1 = await fork(sb, 'sb:chat', [FLAGGED], v100);
+                const f1 = await fork(sb, 'sb/chat', [FLAGGED], v100);
                 const v110 = await upstream([PINNED], v100, '1.1.0');
                 const both = union(f1, v110);
 
-                assertTrue((await refused(() => fork(sb, 'sb:chat', [STARRED], both, both)))?.includes('own position') ?? false,
+                assertTrue((await refused(() => fork(sb, 'sb/chat', [STARRED], both, both)))?.includes('own position') ?? false,
                     'a base that is the entry\'s own position is refused: such an entry names none');
-                assertTrue((await refused(() => fork(sb, 'sb:chat', [STARRED], f1, v110)))?.includes('not at or below') ?? false,
+                assertTrue((await refused(() => fork(sb, 'sb/chat', [STARRED], f1, v110)))?.includes('not at or below') ?? false,
                     'a base that is not below the entry is refused');
-                assertTrue((await refused(() => fork(sb, 'sb:chat', [STARRED], both, union(v100, v110))))?.includes('below another') ?? false,
+                assertTrue((await refused(() => fork(sb, 'sb/chat', [STARRED], both, union(v100, v110))))?.includes('below another') ?? false,
                     'a base with one entry below another is refused');
 
-                const f2 = await fork(sb, 'sb:chat', [FLAGGED], both, v110);
+                const f2 = await fork(sb, 'sb/chat', [FLAGGED], both, v110);
                 assertEquals(columnsOf(await schema.getView(f2, f2), 'threads'), 'pinned,title', 'a base below the entry is accepted');
             }
         },
@@ -153,16 +153,16 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, upstream, fork, lines } = await chat();
 
-                const f1 = await fork(sb, 'sb:chat', [FLAGGED, DROP_KIND, KIND_AS_NUMBER], v100);
+                const f1 = await fork(sb, 'sb/chat', [FLAGGED, DROP_KIND, KIND_AS_NUMBER], v100);
                 const v110 = await upstream([PINNED], v100, '1.1.0');
-                const f2 = await fork(sb, 'sb:chat', [FLAGGED, DROP_KIND, KIND_AS_NUMBER], union(f1, v110), v110);
+                const f2 = await fork(sb, 'sb/chat', [FLAGGED, DROP_KIND, KIND_AS_NUMBER], union(f1, v110), v110);
 
                 const before = await schema.getView(f1, f1);
                 const after = await schema.getView(f2, f2);
 
                 assertEquals(columnsOf(after, 'threads'), 'pinned,title', 'the fork now has upstream\'s new column');
                 assertEquals(columnsOf(after, 'messages'), 'body,flagged,kind,subtitle,thread', 'and its own');
-                assertEquals(lines(after), 'mb:chat 1.0.0 by mb, mb:chat 1.1.0 by mb, sb:chat 1.1.1 by sb',
+                assertEquals(lines(after), 'mb/chat 1.0.0 by mb, mb/chat 1.1.0 by mb, sb/chat 1.1.1 by sb',
                     'the fork\'s earlier entry is discarded');
 
                 assertEquals(after.getColumnIncarnation('messages', 'flagged'), before.getColumnIncarnation('messages', 'flagged'),
@@ -178,14 +178,14 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, upstream, fork, mergeBack, lines } = await chat();
 
-                const f1 = await fork(sb, 'sb:chat', [FLAGGED], v100);
+                const f1 = await fork(sb, 'sb/chat', [FLAGGED], v100);
                 const v110 = await upstream([PINNED], v100, '1.1.0');
-                const f2 = await fork(sb, 'sb:chat', [FLAGGED], union(f1, v110), v110);
+                const f2 = await fork(sb, 'sb/chat', [FLAGGED], union(f1, v110), v110);
                 const merged = await mergeBack(sb, f2, v110);
 
                 const view = await schema.getView(merged, merged);
                 assertEquals(shape(view), shape(await schema.getView(v110, v110)), 'the merged schema is exactly upstream\'s');
-                assertEquals(lines(view), 'mb:chat 1.0.0 by mb, mb:chat 1.1.0 by mb', 'only upstream\'s entries are live');
+                assertEquals(lines(view), 'mb/chat 1.0.0 by mb, mb/chat 1.1.0 by mb', 'only upstream\'s entries are live');
                 assertTrue(view.isOwnLine(), 'so the version is on the schema\'s own line again');
 
                 // upstream moves on, and the catalog needs no entry of its own
@@ -201,17 +201,17 @@ export const rschemaForkTests = {
                 const { schema, sb, v100, fork, mergeBack, refused } = await chat();
 
                 // a dropped column
-                const dropped = await fork(sb, 'sb:chat', [DROP_SUBTITLE], v100);
+                const dropped = await fork(sb, 'sb/chat', [DROP_SUBTITLE], v100);
                 assertTrue((await refused(() => mergeBack(sb, dropped, v100)))?.includes("brings back column 'messages.subtitle'") ?? false,
                     'a merge back that would return a dropped column is refused');
-                const still = await fork(sb, 'sb:chat', [DROP_SUBTITLE, FLAGGED], dropped, v100);
+                const still = await fork(sb, 'sb/chat', [DROP_SUBTITLE, FLAGGED], dropped, v100);
                 assertEquals(columnsOf(await schema.getView(still, still), 'messages'), 'body,flagged,kind,thread',
                     'the fork can be written again on its base while it keeps the drop');
-                assertTrue((await refused(() => fork(sb, 'sb:chat', [FLAGGED], still, v100)))?.includes('restore them by name') ?? false,
+                assertTrue((await refused(() => fork(sb, 'sb/chat', [FLAGGED], still, v100)))?.includes('restore them by name') ?? false,
                     'a fork entry that merely stops dropping is refused');
 
                 // the fork restores it, and then it can merge
-                const restored = await fork(sb, 'sb:chat', [RESTORE_SUBTITLE, FLAGGED], still, v100);
+                const restored = await fork(sb, 'sb/chat', [RESTORE_SUBTITLE, FLAGGED], still, v100);
                 const view = await schema.getView(restored, restored);
                 assertEquals(view.getColumnIncarnation('messages', 'subtitle'), (await schema.getView(v100, v100)).getColumnIncarnation('messages', 'subtitle'),
                     'the restored column is upstream\'s own, so the values it held are visible again');
@@ -220,13 +220,13 @@ export const rschemaForkTests = {
                 assertEquals(shape(await schema.getView(merged, merged)), shape(await schema.getView(v100, v100)), 'the merge is then valid');
 
                 // a reset column, and a dropped table
-                const reset = await fork(sb, 'sb:chat', [DROP_KIND, KIND_AS_NUMBER], v100);
+                const reset = await fork(sb, 'sb/chat', [DROP_KIND, KIND_AS_NUMBER], v100);
                 assertTrue((await refused(() => mergeBack(sb, reset, v100)))?.includes("brings back column 'messages.kind'") ?? false,
                     'a merge back that would return upstream\'s column in place of the fork\'s is refused');
-                const noThreads = await fork(sb, 'sb:chat', DROP_THREADS, v100);
+                const noThreads = await fork(sb, 'sb/chat', DROP_THREADS, v100);
                 assertTrue((await refused(() => mergeBack(sb, noThreads, v100)))?.includes("brings back table 'threads'") ?? false,
                     'a merge back that would return a dropped table is refused');
-                const withThreads = await fork(sb, 'sb:chat', [{ rule: 'restore-table', table: 'threads' }, FLAGGED], noThreads, v100);
+                const withThreads = await fork(sb, 'sb/chat', [{ rule: 'restore-table', table: 'threads' }, FLAGGED], noThreads, v100);
                 const threadsBack = await schema.getView(withThreads, withThreads);
                 assertTrue(threadsBack.hasReturned('threads') && threadsBack.getTableIncarnation('threads') === (await schema.getView(v100, v100)).getTableIncarnation('threads'),
                     'a restored table is upstream\'s own');
@@ -238,17 +238,17 @@ export const rschemaForkTests = {
                 const { schema, sb, v100, fork, mergeBack, refused } = await chat();
                 const upstream = await schema.getView(v100, v100);
 
-                const dropped = await fork(sb, 'sb:chat', [DROP_KIND], v100);
+                const dropped = await fork(sb, 'sb/chat', [DROP_KIND], v100);
                 const bare: MigrationRule = { rule: 'restore-column', table: 'messages', column: 'kind' };
-                assertTrue((await refused(() => fork(sb, 'sb:chat', [bare], dropped, v100)))?.includes('without a backfill') ?? false,
+                assertTrue((await refused(() => fork(sb, 'sb/chat', [bare], dropped, v100)))?.includes('without a backfill') ?? false,
                     'a column that is not nullable and has no default is not restored without a backfill');
-                assertTrue((await refused(() => fork(sb, 'sb:chat', [{ ...bare, backfill: 7 }], dropped, v100)))?.includes('does not satisfy its type') ?? false,
+                assertTrue((await refused(() => fork(sb, 'sb/chat', [{ ...bare, backfill: 7 }], dropped, v100)))?.includes('does not satisfy its type') ?? false,
                     'the backfill has to be a value of the column');
-                assertTrue((await refused(() => fork(sb, 'sb:chat', [DROP_SUBTITLE], v100)
-                    .then((at) => fork(sb, 'sb:chat', [{ ...RESTORE_SUBTITLE, backfill: 'x' }], at, v100))))?.includes('takes none') ?? false,
+                assertTrue((await refused(() => fork(sb, 'sb/chat', [DROP_SUBTITLE], v100)
+                    .then((at) => fork(sb, 'sb/chat', [{ ...RESTORE_SUBTITLE, backfill: 'x' }], at, v100))))?.includes('takes none') ?? false,
                     'a nullable column takes no backfill');
 
-                const restored = await fork(sb, 'sb:chat', [RESTORE_KIND], dropped, v100);
+                const restored = await fork(sb, 'sb/chat', [RESTORE_KIND], dropped, v100);
                 const view = await schema.getView(restored, restored);
                 const kind = view.getTable('messages')!.columns['kind'];
                 assertEquals(kind.backfill, 'text', 'the resolved column carries the backfill');
@@ -263,8 +263,8 @@ export const rschemaForkTests = {
                 assertEquals(back.getColumnIncarnation('messages', 'kind'), upstream.getColumnIncarnation('messages', 'kind'), 'on the same column');
 
                 // a fork that had reset the column gets upstream's back the same way
-                const reset = await fork(sb, 'sb:chat', [DROP_KIND, KIND_AS_NUMBER], v100);
-                const unreset = await fork(sb, 'sb:chat', [RESTORE_KIND], reset, v100);
+                const reset = await fork(sb, 'sb/chat', [DROP_KIND, KIND_AS_NUMBER], v100);
+                const unreset = await fork(sb, 'sb/chat', [RESTORE_KIND], reset, v100);
                 assertEquals((await schema.getView(unreset, unreset)).getColumnIncarnation('messages', 'kind'), upstream.getColumnIncarnation('messages', 'kind'),
                     'restoring over a reset brings upstream\'s column back');
             }
@@ -318,12 +318,12 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, fork, mergeBack, refused } = await chat();
 
-                const loose = await fork(sb, 'sb:chat', [{ rule: 'set-fks', table: 'messages', fks: {} }, FLAGGED], v100);
+                const loose = await fork(sb, 'sb/chat', [{ rule: 'set-fks', table: 'messages', fks: {} }, FLAGGED], v100);
                 assertTrue((await refused(() => mergeBack(sb, loose, v100)))?.includes('foreign keys of messages') ?? false,
                     'a merge back that would bring a foreign key back is refused');
 
                 // the fork's next entry no longer changes the foreign key, so upstream's is back
-                const tight = await fork(sb, 'sb:chat', [FLAGGED], loose, v100);
+                const tight = await fork(sb, 'sb/chat', [FLAGGED], loose, v100);
                 assertEquals(json.toStringNormalized((await schema.getView(tight, tight)).getFKs('messages')),
                     json.toStringNormalized({ thread: 'threads' }), 'a fork entry may adopt a foreign key');
 
@@ -337,20 +337,20 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, tc, v100, fork, mergeBack, lines } = await chat();
 
-                const ours = await fork(sb, 'sb:chat', [FLAGGED], v100);
-                const theirs = await fork(tc, 'tc:chat', [STARRED], v100);
+                const ours = await fork(sb, 'sb/chat', [FLAGGED], v100);
+                const theirs = await fork(tc, 'tc/chat', [STARRED], v100);
                 const both = union(ours, theirs);
 
                 const together = await schema.getView(both, both);
                 assertEquals(columnsOf(together, 'messages'), 'body,flagged,kind,starred,subtitle,thread', 'both forks apply');
-                assertEquals(lines(together), 'mb:chat 1.0.0 by mb, sb:chat 1.0.1 by sb, tc:chat 1.0.1 by tc',
+                assertEquals(lines(together), 'mb/chat 1.0.0 by mb, sb/chat 1.0.1 by sb, tc/chat 1.0.1 by tc',
                     'and both are in the provenance, with the same number under two names');
 
                 // back to sb's fork alone: its version is the base, and tc's entry is left out
                 const alone = await mergeBack(sb, both, ours);
                 const view = await schema.getView(alone, alone);
                 assertEquals(columnsOf(view, 'messages'), 'body,flagged,kind,subtitle,thread', 'the fork left out of the base is gone');
-                assertEquals(lines(view), 'mb:chat 1.0.0 by mb, sb:chat 1.0.1 by sb', 'and so is its entry');
+                assertEquals(lines(view), 'mb/chat 1.0.0 by mb, sb/chat 1.0.1 by sb', 'and so is its entry');
             }
         },
         {
@@ -358,7 +358,7 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, fork, mergeBack } = await chat();
 
-                const f1 = await fork(sb, 'sb:chat', [FLAGGED], v100);
+                const f1 = await fork(sb, 'sb/chat', [FLAGGED], v100);
                 const merged = await mergeBack(sb, f1, v100);
 
                 const slots = slotsWrittenBetween(await schema.loadEntries(), f1, merged);
@@ -372,7 +372,7 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, fork, mergeBack } = await chat();
 
-                const f1 = await fork(sb, 'sb:chat', [FLAGGED], v100);
+                const f1 = await fork(sb, 'sb/chat', [FLAGGED], v100);
                 const merged = await mergeBack(sb, f1, v100);
 
                 const delta = await schema.computeDelta(f1, merged);
@@ -388,7 +388,7 @@ export const rschemaForkTests = {
             invoke: async () => {
                 const { schema, sb, v100, fork } = await chat();
                 const upstream = await schema.getView(v100, v100);
-                const dropped = await fork(sb, 'sb:chat', [DROP_KIND, DROP_SUBTITLE, FLAGGED], v100);
+                const dropped = await fork(sb, 'sb/chat', [DROP_KIND, DROP_SUBTITLE, FLAGGED], v100);
                 const before = (await schema.loadEntries()).length;
 
                 // the fork written again on its base, with no rule for what it had dropped
@@ -415,5 +415,45 @@ export const rschemaForkTests = {
                 assertEquals((await schema.loadEntries()).length, before, 'nothing was written');
             }
         },
+        {
+            name: "[RFORK13] A schema's names: its own, and each fork's by its key and path; the latest of a name is that name's",
+            invoke: async () => {
+                const { schema, mb, sb, tc, v100, upstream, fork, mergeBack } = await chat();
+                const names = async () => (await schema.getLines())
+                    .map((l) => `${l.author === mb.keyId ? 'mb' : l.author === sb.keyId ? 'sb' : 'tc'}:${l.name}`).join(', ');
+                const latest = async (author: OwnIdentity, name: string) => [...(await schema.getLineVersion({ author: author.keyId, name })) ?? []].sort().join(',');
+                const key = (v: Version) => [...v].sort().join(',');
+
+                assertEquals(schema.getAuthor(), mb.keyId, 'the author is the key that signed the create');
+                assertEquals(await names(), 'mb:mb/chat', 'a new schema has its own name');
+                assertEquals(await latest(mb, 'mb/chat'), key(v100), 'which is at its create');
+                assertEquals(await schema.getLineVersion({ author: sb.keyId, name: 'mb/chat' }), undefined, 'a name with no entry has no version');
+
+                // a fork that keeps the path: the same path under another key, with no name stored
+                const kept = await write(schema, sb, [FLAGGED], v100);
+                const moved = await fork(tc, 'tc/chat', [STARRED], v100);
+                assertEquals(await names(), 'mb:mb/chat, sb:mb/chat, tc:tc/chat', 'each fork is a name: a key and a path');
+                const stored = (await schema.loadEntries()).find((e) => kept.has(e.hash))!.payload as { name?: string };
+                assertEquals(stored.name, undefined, 'an entry that keeps the path does not store it');
+
+                // the names move apart, and the frontier holds all of them
+                const v110 = await upstream([PINNED], v100, '1.1.0');
+                assertEquals(await latest(mb, 'mb/chat'), key(v110), "upstream's latest is its own entry");
+                assertEquals(await latest(sb, 'mb/chat'), key(kept), "sb's is sb's");
+                assertEquals(await latest(tc, 'tc/chat'), key(moved), "tc's is tc's");
+                assertEquals((await (await schema.getScopedDag()).getFrontier()).size, 3, 'the frontier is all three, which no name is at');
+
+                // two heads under one name, and an entry above them
+                const branch = await upstream([ARCHIVED], v100, '1.0.1');
+                assertEquals(await latest(mb, 'mb/chat'), [...v110, ...branch].sort().join(','), 'a name may have two heads');
+                const back = await mergeBack(sb, new Set([...kept, ...v110]), v110);
+                assertEquals(await latest(sb, 'mb/chat'), key(back), "a merge back is the latest of the fork's name");
+            }
+        },
     ],
 };
+
+// An entry by `author` with no name of its own: under the schema's path.
+async function write(schema: RSchemaImpl, author: OwnIdentity, rules: MigrationRule[], at: Version): Promise<Version> {
+    return new Set([await schema.updateSchema(rules, author, { at })]);
+}

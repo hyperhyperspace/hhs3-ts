@@ -29,7 +29,6 @@ async function testDecimalParamsRejected() {
     const admin = await makeIdentity();
     const payload = await RCatalogImpl.create({
         name: 'cat',
-        creators: [{ keyId: admin.keyId, publicKey: admin.publicKey }],
         author: admin,
         version: '1.0.0',
         params: [{ name: 'rate', type: 'decimal' }],
@@ -71,7 +70,7 @@ async function testExistsMatchingMissingTable() {
     ctx.getRegistry().register(RTableGroupImpl.typeId, rTableGroupFactory);
     const admin = await makeIdentity();
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'posts:schema',
+        name: 'posts/schema',
         version: '1.0.0',
         author: admin,
         tables: [{ name: 'posts', columns: { title: { type: 'string', pub: true } } }],
@@ -95,7 +94,7 @@ async function testDeployParamType() {
     ctx.getRegistry().register(RCatalogImpl.typeId, rCatalogFactory);
     const admin = await makeIdentity();
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'dep:schema',
+        name: 'dep/schema',
         version: '1.0.0',
         author: admin,
         params: [{ name: 'max_qty', type: 'integer' }],

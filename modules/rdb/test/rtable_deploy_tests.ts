@@ -39,7 +39,7 @@ async function createEnv(tables: TableDef[]) {
 
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: 'deploy:test_schema',
+        name: 'deploy/test_schema',
         author: admin,
         tables,
     });
@@ -153,7 +153,7 @@ async function createAuthEnv(tables: TableDef[], group: {
     initialRows?: { [t: string]: json.Literal[] };
 }, admin: OwnIdentity, ctx: RContext = newCtx()) {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'deploy:auth_schema',
+        name: 'deploy/auth_schema',
         author: admin,
         tables,
     }))) as RSchemaImpl;
@@ -827,7 +827,7 @@ export const rtableDeployTests = {
 
                 const admin = await makeIdentity();
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'dep19:schema',
+                    name: 'dep19/schema',
                     version: '1.0.0',
                     author: admin,
                     params: [
@@ -1183,7 +1183,7 @@ export const rtableDeployTests = {
                 await messages.insert('m1', { body: 'one', kind: 'text' });
 
                 // the fork: another key adds a column on top of upstream
-                const fork1 = version(await schema.updateSchema([column('flagged')], sb, { name: 'sb:test_schema', at: v1 }));
+                const fork1 = version(await schema.updateSchema([column('flagged')], sb, { name: 'sb/test_schema', at: v1 }));
                 await group.deploy(fork1);
                 await messages.insert('m2', { body: 'two', kind: 'text', flagged: true });
                 assertEquals(await valuesOf('m1'), json.toStringNormalized({ body: 'one', kind: 'text', flagged: false }),
@@ -1192,7 +1192,7 @@ export const rtableDeployTests = {
                 // upstream moves, and the fork is written again on the new version
                 const v2 = version(await schema.updateSchema([column('edited')], mb, { at: v1 }));
                 const fork2 = version(await schema.updateSchema([column('flagged')], sb,
-                    { name: 'sb:test_schema', at: version(...fork1, ...v2), base: v2 }));
+                    { name: 'sb/test_schema', at: version(...fork1, ...v2), base: v2 }));
                 await group.deploy(fork2);
                 assertEquals(await valuesOf('m2'), json.toStringNormalized({ body: 'two', kind: 'text', flagged: true, edited: false }),
                     'the value written to the fork\'s column carries over to the fork on its new base');
@@ -1233,7 +1233,7 @@ export const rtableDeployTests = {
                     return row === undefined ? 'no row' : json.toStringNormalized(row.values as json.Literal);
                 };
                 const forkEntry = async (rules: MigrationRule[], at: Version, base?: Version): Promise<Version> =>
-                    version(await schema.updateSchema(rules, sb, { name: 'sb:test_schema', at, ...(base !== undefined ? { base } : {}) }));
+                    version(await schema.updateSchema(rules, sb, { name: 'sb/test_schema', at, ...(base !== undefined ? { base } : {}) }));
 
                 await messages.insert('m1', { body: 'one', kind: 'note' });
                 await (await group.getTable('tags')).insert('t1', { name: 'urgent' });
@@ -1305,14 +1305,14 @@ export const rtableDeployTests = {
                 const dropped = version(await schema.updateSchema([
                     { rule: 'set-fks', table: 'messages', fks: {} },
                     { rule: 'drop-table', table: 'tags' },
-                ], sb, { name: 'sb:test_schema', at: v1 }));
+                ], sb, { name: 'sb/test_schema', at: v1 }));
                 await group.deploy(dropped);
                 await messages.insert('m2', { body: 'two', tag: deriveRowId('t1') });
                 await messages.insert('m3', { body: 'three', tag: deriveRowId('no such tag') });
 
                 // the fork restores the table, and the foreign key is upstream's again
                 const restored = version(await schema.updateSchema([{ rule: 'restore-table', table: 'tags' }], sb,
-                    { name: 'sb:test_schema', at: dropped, base: v1 }));
+                    { name: 'sb/test_schema', at: dropped, base: v1 }));
                 await group.deploy(restored);
 
                 assertTrue(await liveRow('tags', 't1'), 'the restored table has its row');

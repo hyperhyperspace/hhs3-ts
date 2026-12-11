@@ -100,7 +100,7 @@ async function schemaVersionOn(replica: Replica, groupId: B64Hash): Promise<stri
 // A group added by a later release, with a schema of its own.
 async function laterGroup(dev: OwnIdentity, catalogName: string, name: string) {
     const schemaPayload = await RSchemaImpl.create({
-        name: `${catalogName}:${name}`,
+        name: `${catalogName}/${name}`,
         author: dev,
         tables: [openTable('t', { name: { type: 'string' } })],
     });
@@ -441,7 +441,7 @@ async function testHashOnlyJoinDiscoveryNotPreseeded() {
 async function testPostGenesisSchemaPinMaterializes() {
     const dev = await makeIdentity();
     const schemaPayload = await RSchemaImpl.create({
-        name: 'full11:main',
+        name: 'full11/main',
         author: dev,
         tables: [openTable('t', { name: { type: 'string' } })],
     });

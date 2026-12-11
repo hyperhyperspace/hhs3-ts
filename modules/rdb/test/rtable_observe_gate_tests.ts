@@ -115,7 +115,7 @@ async function makeApp(ctx: RContext, seed: string, usersGroupId: B64Hash, opts?
         ...(opts?.extraTables ?? []),
     ];
     const schemaInit = await RSchemaImpl.create({
-        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:schema`,
+        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}/schema`,
         author: creator,
         tables,
     });
@@ -465,7 +465,7 @@ export const rtableObserveGateTests = {
                 await grantCap(b.group, admin, bob.keyId, 'target_sync');
 
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'og10:follows',
+                    name: 'og10/follows',
                     author: admin,
                     tables: [{
                         name: 'follows',

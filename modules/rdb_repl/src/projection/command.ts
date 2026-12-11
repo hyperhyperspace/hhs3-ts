@@ -16,6 +16,7 @@
 //   \project files <id> <name> to <path>          mount FILES <name> as a folder,
 //                                                 until the projection stops
 
+import { parseRef } from "@hhs3/rdb_lang";
 import type { B64Hash } from "@hhs3/crypto";
 import { formatOpVoidDetail } from "@hhs3/rdb";
 import type { RDb } from "@hhs3/rdb";
@@ -43,12 +44,7 @@ export type ProjectCommandResult = {
     needsUnlock?: { label: string };
 };
 
-function ref(text = '') {
-    const span = { start: 0, end: text.length, line: 1, column: 1 };
-    return text.startsWith('#')
-        ? { kind: 'hash' as const, prefix: text.slice(1), span }
-        : { kind: 'name' as const, text, parts: text.split('.'), span };
-}
+const ref = (text = '') => parseRef(text);
 
 async function resolveDatabase(session: ReplSession, name: string): Promise<{ id: B64Hash; db: RDb; name: string }> {
     const root = await session.workspace.roots.resolveDatabase(ref(name), { aliases: session.aliases });

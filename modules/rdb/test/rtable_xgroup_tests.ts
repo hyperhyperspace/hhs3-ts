@@ -40,7 +40,7 @@ async function makeSchemaGroup(ctx: RContext, seed: string, tables: TableDef[], 
 }): Promise<{ schema: RSchemaImpl; group: RTableGroupImpl; creator: OwnIdentity }> {
     const creator = opts?.creator ?? await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:schema`,
+        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}/schema`,
         author: creator,
         tables,
     });
@@ -284,7 +284,7 @@ export const rtableXGroupTests = {
                 // with NO binding for 'users' -> the create is invalid
                 const creator = await makeIdentity();
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'xg07:a_schema',
+                    name: 'xg07/a_schema',
                     author: creator,
                     tables: [open('orders', { customer: { type: 'string' } }, { fks: { customer: 'users.identities' } })],
                 });
@@ -312,7 +312,7 @@ export const rtableXGroupTests = {
                 const ctx = newCtx();
                 const creator = await makeIdentity();
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'xg08:a_schema',
+                    name: 'xg08/a_schema',
                     author: creator,
                     tables: [open('orders', { customer: { type: 'string' } }, { fks: { customer: 'users.identities' } })],
                 });
@@ -489,7 +489,7 @@ export const rtableXGroupTests = {
                 const creators = [{ keyId: dev.keyId, publicKey: dev.publicKey }];
 
                 const blogSchema = (await ctx.createObject(await RSchemaImpl.create({
-                    name: 'xg13:blog',
+                    name: 'xg13/blog',
                     author: dev,
                     tables: [
                         open('posts', { title: { type: 'string', pub: true } }),
@@ -506,7 +506,7 @@ export const rtableXGroupTests = {
 
                 // One reusable comments schema referencing symbolic target.subject and target.gate
                 const commentsSchema = (await ctx.createObject(await RSchemaImpl.create({
-                    name: 'xg13:comments',
+                    name: 'xg13/comments',
                     author: dev,
                     tables: [{
                         name: 'comments',

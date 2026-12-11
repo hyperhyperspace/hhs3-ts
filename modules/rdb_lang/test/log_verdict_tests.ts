@@ -18,7 +18,7 @@ async function voidedInsertEnv(): Promise<LangEnv> {
     const admin = await newIdentity();
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA shop BY $admin AS (
+        CREATE SCHEMA $admin:shop AS (
           TABLE caps (
             label string PUB
           ) ALLOW all IF true,
@@ -26,8 +26,8 @@ async function voidedInsertEnv(): Promise<LangEnv> {
             name string
           ) ALLOW insert IF EXISTS (caps WHERE label = 'grant')
         );
-        CREATE CATALOG shop_catalog VERSION '1.0.0' AS (TABLEGROUP shop_prod USING SCHEMA shop);
-        CREATE DATABASE shop_db USING CATALOG shop_catalog;
+        CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (TABLEGROUP shop_prod USING SCHEMA $me:shop);
+        CREATE DATABASE shop_db USING CATALOG $me:shop_catalog;
     `);
     const group = await env.group('shop_prod');
     const caps = await group.getTable('caps');
@@ -147,20 +147,20 @@ export const logVerdictTests = {
                 const carol = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, carol, me: admin } });
                 await env.run(`
-                    CREATE SCHEMA ids BY $admin AS (
+                    CREATE SCHEMA $admin:ids AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
                     );
-                    CREATE SCHEMA docs BY $admin AS (
+                    CREATE SCHEMA $admin:docs AS (
                       TABLE admins (key string PUB) CONCURRENT DELETES ALLOW all IF true
                     );
-                    CREATE CATALOG cat VERSION '1.0.0' AS (
-                      TABLEGROUP users USING SCHEMA ids USING IDENTITIES identities
+                    CREATE CATALOG $me:cat VERSION '1.0.0' AS (
+                      TABLEGROUP users USING SCHEMA $admin:ids USING IDENTITIES identities
                         WITH ROWS (identities (keyId = $admin, publicKey = publicKey($admin)), identities (keyId = $carol, publicKey = publicKey($carol))),
-                      TABLEGROUP doc USING SCHEMA docs BIND users => users USING IDENTITIES users.identities
+                      TABLEGROUP doc USING SCHEMA $me:docs BIND users => users USING IDENTITIES users.identities
                         WITH ROWS (admins (key = $admin), admins (key = $carol))
                         ALLOW UPDATE REF users IF EXISTS (admins WHERE key = $author)
                     );
-                    CREATE DATABASE db USING CATALOG cat;
+                    CREATE DATABASE db USING CATALOG $me:cat;
                 `);
                 const doc = await env.group('doc');
                 const users = await env.group('users');
@@ -183,7 +183,7 @@ export const logVerdictTests = {
                 const admin = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, me: admin } });
                 await env.run(`
-                    CREATE SCHEMA users_schema BY $admin AS (
+                    CREATE SCHEMA $admin:users_schema AS (
                       TABLE identities (
                         keyId string PUB READONLY,
                         publicKey string PUB READONLY,
@@ -197,25 +197,25 @@ export const logVerdictTests = {
                         ALLOW insert IF EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
                         ALLOW delete IF grantee = $author OR EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
                     );
-                    CREATE CATALOG users_catalog VERSION '1.0.0' AS (
-                      TABLEGROUP users USING SCHEMA users_schema
+                    CREATE CATALOG $me:users_catalog VERSION '1.0.0' AS (
+                      TABLEGROUP users USING SCHEMA $me:users_schema
                         USING IDENTITIES identities
                         WITH ROWS (
                           identities (keyId = $admin, publicKey = publicKey($admin), name = 'Admin'),
                           caps (label = 'manager', grantee = $admin)
                         )
                     );
-                    CREATE DATABASE users_db USING CATALOG users_catalog CREATORS ($admin);
+                    CREATE DATABASE users_db USING CATALOG $me:users_catalog CREATORS ($admin);
                 `);
 
                 const [pickaxerInsert] = await env.run("INSERT INTO users.caps (label, grantee) VALUES ('pickaxer', $admin) BY $admin;");
                 if (pickaxerInsert.kind !== 'insert') throw new Error('pickaxer cap insert');
 
                 await env.run(`
-                    ALTER SCHEMA users_schema AS (ADD COLUMN caps.reason string NULL);
-                    ALTER CATALOG users_catalog VERSION '1.1.0' AS (UPDATE SCHEMA users_schema TO LATEST ON users);
+                    ALTER SCHEMA $me:users_schema AS (ADD COLUMN caps.reason string NULL);
+                    ALTER CATALOG $me:users_catalog VERSION '1.1.0' AS (UPDATE SCHEMA $me:users_schema TO LATEST ON users);
                 `);
-                const [deploy] = await env.run("UPDATE CATALOG users_catalog TO '1.1.0' ON users_db BY $admin;");
+                const [deploy] = await env.run("UPDATE CATALOG $me:users_catalog TO '1.1.0' ON users_db BY $admin;");
                 assertTrue(deploy.kind === 'update-catalog' && deploy.update.deployed.length === 1, 'the reason column is deployed');
 
                 const [reasonUpdate] = await env.run(
@@ -253,16 +253,16 @@ export const logVerdictTests = {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA shop BY $dev AS (TABLE products (sku string) ALLOW all IF true);
-                    CREATE SCHEMA notes BY $dev AS (TABLE notes (text string) ALLOW all IF true);
-                    CREATE CATALOG shop_catalog VERSION '1.0.0' AS (TABLEGROUP shop_prod USING SCHEMA shop);
-                    CREATE DATABASE shop_db USING CATALOG shop_catalog;
-                    ALTER SCHEMA shop AS (ADD COLUMN products.price integer DEFAULT 0);
-                    ALTER CATALOG shop_catalog VERSION '1.1.0' AS (
-                      UPDATE SCHEMA shop TO LATEST ON shop_prod,
-                      ADD TABLEGROUP notes USING SCHEMA notes
+                    CREATE SCHEMA $dev:shop AS (TABLE products (sku string) ALLOW all IF true);
+                    CREATE SCHEMA $dev:notes AS (TABLE notes (text string) ALLOW all IF true);
+                    CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (TABLEGROUP shop_prod USING SCHEMA $me:shop);
+                    CREATE DATABASE shop_db USING CATALOG $me:shop_catalog;
+                    ALTER SCHEMA $me:shop AS (ADD COLUMN products.price integer DEFAULT 0);
+                    ALTER CATALOG $me:shop_catalog VERSION '1.1.0' AS (
+                      UPDATE SCHEMA $me:shop TO LATEST ON shop_prod,
+                      ADD TABLEGROUP notes USING SCHEMA $me:notes
                     );
-                    UPDATE CATALOG shop_catalog TO LATEST ON shop_db;
+                    UPDATE CATALOG $me:shop_catalog TO LATEST ON shop_db;
                 `);
                 const db = await env.database('shop_db');
                 env.lang.resolveDeployLabels = (groupId) => deployLabelsFor(db, groupId);
@@ -272,8 +272,8 @@ export const logVerdictTests = {
                 assertTrue(group.some((l) => l.startsWith('-- deploy shop TO {') && l.endsWith('(shop_catalog 1.1.0)')),
                     `the deploy names its release: ${group.join(' | ')}`);
 
-                const catalog = opLines(await runLog(env, 'LOG shop_catalog;'));
-                assertTrue(catalog[0]!.startsWith('CREATE CATALOG shop_catalog'), catalog[0]!);
+                const catalog = opLines(await runLog(env, 'LOG $me:shop_catalog;'));
+                assertTrue(/^CREATE CATALOG #\S+:shop_catalog /.test(catalog[0]!), catalog[0]!);
                 assertTrue(catalog.some((l) => l.startsWith('-- declare schemas {')), 'the implied declare is a comment');
                 assertTrue(catalog.some((l) => l.startsWith("ALTER CATALOG #") && l.includes("VERSION '1.1.0'")), 'the release is an ALTER CATALOG');
 

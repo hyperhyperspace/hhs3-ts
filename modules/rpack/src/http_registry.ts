@@ -13,7 +13,7 @@ import { isSchemaReleaseFile, parseAnyReleaseFile, releaseTag, type AnyReleaseFi
 import type { RegistryReader, RpackKind } from "./project.js";
 import {
     REGISTRY_INDEX_FILE, parseRegistryIndex,
-    type RegistryIndex, type RegistryIndexPackage, type RegistryIndexRelease,
+    type RegistryIndex, type RegistryIndexPackage, type RegistryIndexRelease, type RegistryName,
 } from "./registry.js";
 
 // The part of fetch this uses, so a test can stand in for it.
@@ -123,7 +123,7 @@ export class HttpRegistry implements RegistryReader {
         const index = await this.index();
         const prefix = dir === '' ? '' : `${dir}/`;
         const names = new Set<string>(dir === '' ? [REGISTRY_INDEX_FILE] : []);
-        for (const pkg of Object.values(index.packages)) {
+        for (const pkg of index.packages) {
             for (const release of pkg.releases) {
                 if (release.file.startsWith(prefix)) names.add(release.file.slice(prefix.length).split('/')[0]);
             }
@@ -131,13 +131,19 @@ export class HttpRegistry implements RegistryReader {
         return [...names].sort();
     }
 
-    // The index entry of a release. `version` is a version, or a version and
-    // the start of a tag (1.0.0-6e43) when several releases share it; without
-    // it, the highest version.
-    async resolve(name: string, version?: string): Promise<{ name: string; pkg: RegistryIndexPackage; entry: RegistryIndexRelease }> {
+    // The index entry of a release of the package a name refers to. `version`
+    // is a version, or a version and the start of a tag (1.0.0-6e43) when
+    // several releases share it; without it, the highest version.
+    async resolve(name: RegistryName, version?: string): Promise<{ name: string; pkg: RegistryIndexPackage; entry: RegistryIndexRelease }> {
         const index = await this.index();
-        const pkg = Object.prototype.hasOwnProperty.call(index.packages, name) ? index.packages[name] : undefined;
-        if (pkg === undefined || pkg.releases.length === 0) throw new Error(`'${name}' is not in the registry`);
+        const found = index.packages.filter((pkg) => pkg.key === name.key && pkg.name === name.path && pkg.releases.length > 0
+            && (name.object === undefined || pkg.object.startsWith(name.object)));
+        if (found.length === 0) throw new Error(`'${name.text}' is not in the registry`);
+        if (found.length > 1) {
+            throw new Error(`'${name.text}' names ${found.length} packages in the registry: ${found.map((pkg) => `#${pkg.object.slice(0, 8)}`).join(', ')}; `
+                + `add the start of an id, as in ${name.text}#${found[0]!.object.slice(0, 8)}`);
+        }
+        const pkg = found[0]!;
 
         let matches: RegistryIndexRelease[];
         let wanted: string;
@@ -153,20 +159,20 @@ export class HttpRegistry implements RegistryReader {
                 const tag = version.slice(dash + 1);
                 matches = pkg.releases.filter((r) => r.version === version.slice(0, dash) && tag !== '' && releaseTag(r.release).startsWith(tag));
             }
-            if (matches.length === 0) throw new Error(`the registry has no ${name} ${version}`);
+            if (matches.length === 0) throw new Error(`the registry has no ${name.text} ${version}`);
         }
         if (matches.length > 1) {
-            throw new Error(`several releases of '${name}' have version ${wanted}: ${matches.map((r) => `${r.version}-${releaseTag(r.release)}`).join(', ')}; add the tag`);
+            throw new Error(`several releases of '${name.text}' have version ${wanted}: ${matches.map((r) => `${r.version}-${releaseTag(r.release)}`).join(', ')}; add the tag`);
         }
-        return { name, pkg, entry: matches[0] };
+        return { name: name.text, pkg, entry: matches[0]! };
     }
 
     // Fetches a release and checks that the file is the one the index names:
     // the same package, kind, version and release hash.
-    async readRelease(name: string, version?: string): Promise<FetchedRelease> {
+    async readRelease(name: RegistryName, version?: string): Promise<FetchedRelease> {
         const { pkg, entry } = await this.resolve(name, version);
         const text = await this.read(entry.file);
-        if (text === undefined) throw new Error(`${this.urlOf(entry.file)}: the index lists ${name} ${entry.version}, but its file is missing`);
+        if (text === undefined) throw new Error(`${this.urlOf(entry.file)}: the index lists ${name.text} ${entry.version}, but its file is missing`);
         let file: AnyReleaseFile;
         try {
             file = parseAnyReleaseFile(text);
@@ -175,10 +181,10 @@ export class HttpRegistry implements RegistryReader {
         }
         const m = file.manifest;
         const kind: RpackKind = isSchemaReleaseFile(file) ? 'schema' : 'catalog';
-        if (m.name !== name || m.version !== entry.version || m.release !== entry.release || kind !== pkg.kind) {
+        if (m.name !== name.path || m.version !== entry.version || m.release !== entry.release || kind !== pkg.kind) {
             throw new Error(`${this.urlOf(entry.file)}: the file holds ${kind} ${m.name} ${m.version} (#${releaseTag(m.release)}), `
-                + `not the ${pkg.kind} ${name} ${entry.version} (#${releaseTag(entry.release)}) the index lists`);
+                + `not the ${pkg.kind} ${name.text} ${entry.version} (#${releaseTag(entry.release)}) the index lists`);
         }
-        return { name, kind, entry, fileName: entry.file.slice(entry.file.lastIndexOf('/') + 1), text, file };
+        return { name: name.text, kind, entry, fileName: entry.file.slice(entry.file.lastIndexOf('/') + 1), text, file };
     }
 }

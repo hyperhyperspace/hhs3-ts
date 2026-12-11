@@ -31,7 +31,7 @@ async function frontierOf(obj: { getScopedDag(): Promise<{ getFrontier(): Promis
 // A schema with two concurrent updates on its genesis (a, b) and a merge (m).
 async function branchySchema(ctx: RContext, dev: OwnIdentity) {
     const init = await RSchemaImpl.create({
-        name: 'gate:schema',
+        name: 'gate/schema',
         author: dev,
         tables: [{ name: 'items', columns: { name: { type: 'string' } } }],
     });

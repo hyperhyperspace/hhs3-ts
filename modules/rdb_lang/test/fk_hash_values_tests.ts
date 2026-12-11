@@ -34,12 +34,12 @@ async function createLocalFkEnv() {
     const admin = await createIdentity(SIGNING_ED25519, crypto.hash(HASH_SHA256));
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA local_fk BY $admin AS (
+        CREATE SCHEMA $admin:local_fk AS (
           TABLE orders (id string PUB) ALLOW all IF true,
           TABLE lines (orderRef string REFERENCES orders, qty integer) ALLOW all IF true
         );
-        CREATE CATALOG local_fk_catalog VERSION '1.0.0' AS (TABLEGROUP local_fk_group USING SCHEMA local_fk);
-        CREATE DATABASE local_fk_db USING CATALOG local_fk_catalog;
+        CREATE CATALOG $me:local_fk_catalog VERSION '1.0.0' AS (TABLEGROUP local_fk_group USING SCHEMA $me:local_fk);
+        CREATE DATABASE local_fk_db USING CATALOG $me:local_fk_catalog;
     `);
     return { ctx: env.ctx, lang: env.lang, group: await env.group('local_fk_group') };
 }
@@ -48,20 +48,20 @@ async function createCrossGroupFkEnv() {
     const admin = await createIdentity(SIGNING_ED25519, crypto.hash(HASH_SHA256));
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA users_schema BY $admin AS (
+        CREATE SCHEMA $admin:users_schema AS (
           TABLE identities (name string) ALLOW all IF true
         );
-        CREATE SCHEMA app_schema BY $admin AS (
+        CREATE SCHEMA $admin:app_schema AS (
           TABLE profiles (
             ownerId string REFERENCES users.identities,
             label string
           ) ALLOW all IF true
         );
-        CREATE CATALOG app_catalog VERSION '1.0.0' AS (
-          TABLEGROUP users USING SCHEMA users_schema,
-          TABLEGROUP app USING SCHEMA app_schema BIND users => users
+        CREATE CATALOG $me:app_catalog VERSION '1.0.0' AS (
+          TABLEGROUP users USING SCHEMA $me:users_schema,
+          TABLEGROUP app USING SCHEMA $me:app_schema BIND users => users
         );
-        CREATE DATABASE app_db USING CATALOG app_catalog;
+        CREATE DATABASE app_db USING CATALOG $me:app_catalog;
     `);
     return { ctx: env.ctx, lang: env.lang, usersGroup: await env.group('users'), appGroup: await env.group('app') };
 }

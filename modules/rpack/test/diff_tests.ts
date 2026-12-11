@@ -2,7 +2,7 @@ import { applyMigrationRules, type MigrationRule, type TableDef } from "@hhs3/rd
 import { parseScript, type SourceKeyLabels } from "@hhs3/rdb_lang";
 import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
-import type { ReleaseDraft } from "../src/draft.js";
+import { draftRelease, type ReleaseDraft } from "../src/draft.js";
 import { formatDraft, formatDraftSql, statusSummary } from "../src/format_draft.js";
 import type { KeyDirectory } from "../src/keys.js";
 import { tableDifferences } from "../src/model.js";
@@ -19,16 +19,16 @@ function assertParses(draft: ReleaseDraft, labels?: SourceKeyLabels): void {
 
 // The tables of schema `s` as C-SQL describes them.
 async function tablesOf(keys: KeyDirectory, body: string, schema = 's'): Promise<Map<string, TableDef>> {
-    const source = `CREATE SCHEMA ${schema} BY $dev AS (\n${body}\n);\nCREATE CATALOG c CREATORS ($dev) AS (TABLEGROUP g USING SCHEMA ${schema});`;
-    return (await readSource(source, keys, 'dev')).model.schemas.get(schema)!.tables;
+    const source = `CREATE SCHEMA $dev:${schema} AS (\n${body}\n);\nCREATE CATALOG $dev:c AS (TABLEGROUP g USING SCHEMA $dev:${schema});`;
+    return (await readSource(source, keys, 'dev')).model.schemas.get(`$dev:${schema}`)!.tables;
 }
 
 async function schemaTables(keys: KeyDirectory, sql: string, name: string, extra = ''): Promise<Map<string, TableDef>> {
-    const users = name === 'hhs:doc' ? `${USER_SCHEMA}\n` : '';
-    const groups = name === 'hhs:doc'
-        ? 'TABLEGROUP user USING SCHEMA hhs:user USING IDENTITIES identities, TABLEGROUP doc USING SCHEMA hhs:doc BIND user => user USING IDENTITIES user.identities'
-        : 'TABLEGROUP user USING SCHEMA hhs:user USING IDENTITIES identities';
-    const source = `${users}${sql}\n${extra}\nCREATE CATALOG c CREATORS ($dev) AS (${groups});`;
+    const users = name === '$dev:hhs/doc' ? `${USER_SCHEMA}\n` : '';
+    const groups = name === '$dev:hhs/doc'
+        ? 'TABLEGROUP user USING SCHEMA $dev:hhs/user USING IDENTITIES identities, TABLEGROUP doc USING SCHEMA $dev:hhs/doc BIND user => user USING IDENTITIES user.identities'
+        : 'TABLEGROUP user USING SCHEMA $dev:hhs/user USING IDENTITIES identities';
+    const source = `${users}${sql}\n${extra}\nCREATE CATALOG $dev:c AS (${groups});`;
     return (await readSource(source, keys, 'dev')).model.schemas.get(name)!.tables;
 }
 
@@ -109,11 +109,11 @@ export const diffTests = [
                 await tablesOf(keys, 'TABLE ids (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER'));
             assertTrue(provider.refusals.some((r) => r.hint!.includes('DROP TABLE ids')), 'an identity-provider change is refused, with the reset');
 
-            const doc = await schemaTables(keys, DOC_SCHEMA, 'hhs:doc');
-            const user = await schemaTables(keys, USER_SCHEMA, 'hhs:user');
+            const doc = await schemaTables(keys, DOC_SCHEMA, '$dev:hhs/doc');
+            const user = await schemaTables(keys, USER_SCHEMA, '$dev:hhs/user');
             const edits: [string, string, Map<string, TableDef>][] = [];
-            const docEdit = async (what: string, sql: string) => edits.push([what, 'hhs:doc', await schemaTables(keys, sql, 'hhs:doc')]);
-            const userEdit = async (what: string, sql: string) => edits.push([what, 'hhs:user', await schemaTables(keys, sql, 'hhs:user')]);
+            const docEdit = async (what: string, sql: string) => edits.push([what, '$dev:hhs/doc', await schemaTables(keys, sql, '$dev:hhs/doc')]);
+            const userEdit = async (what: string, sql: string) => edits.push([what, '$dev:hhs/user', await schemaTables(keys, sql, '$dev:hhs/user')]);
             await docEdit('a tag column', DOC_SCHEMA.replace('deleted boolean', 'deleted boolean,\n    tag string NULL PUB'));
             await docEdit('no blocks', DOC_SCHEMA.replace(/,\n\n  TABLE blocks[\s\S]*\$author\)\n/, '\n'));
             await docEdit('comments on blocks', DOC_SCHEMA.replace(/\n\);$/, ",\n\n  TABLE comments (\n    blockId string REFERENCES blocks,\n    text string\n  ) ALLOW all IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author)\n);"));
@@ -122,7 +122,7 @@ export const diffTests = [
             await userEdit('no concurrent deletes', USER_SCHEMA.replace(') CONCURRENT DELETES', ') NO CONCURRENT DELETES'));
             await userEdit('a profiles table', USER_SCHEMA.replace(/\n\);$/, ',\n\n  TABLE profiles (\n    ownerId string PUB READONLY REFERENCES identities,\n    bio string NULL\n  )\n);'));
             for (const [what, schema, edited] of edits) {
-                const original = schema === 'hhs:doc' ? doc : user;
+                const original = schema === '$dev:hhs/doc' ? doc : user;
                 reach(original, edited, `${what}, forwards`);
                 reach(edited, original, `${what}, backwards`);
             }
@@ -132,23 +132,23 @@ export const diffTests = [
         name: '[RPACK07] the catalog diff: new groups after what they bind, pins and merges, params, refusals',
         invoke: async () => {
             const dev = await devKeys();
-            const released = await Released.open([]);
+            const released = await Released.open([], undefined, dev.keys.labels());
             try {
                 const first = await releaseFor(dev, released, EDITOR_SOURCE, '1.0.0', []);
                 assertTrue(first.draft.first, 'no parents: the first release');
                 assertEquals(first.draft.add.map((g) => g.name).join(','), 'user,doc', 'the first release adds every group');
                 const firstText = formatDraft(first.draft, dev.keys.labels()).join('\n');
-                assertTrue(firstText.includes("CREATE CATALOG editor CREATORS ($dev) VERSION '1.0.0' PARAMS (:admin identity) AS ("), `the genesis: ${firstText}`);
-                assertTrue(firstText.includes("TABLEGROUP user USING SCHEMA hhs:user AT LATEST"), 'groups pin the new schemas');
+                assertTrue(firstText.includes("CREATE CATALOG $dev:editor VERSION '1.0.0' PARAMS (:admin identity) AS ("), `the genesis: ${firstText}`);
+                assertTrue(firstText.includes("TABLEGROUP user USING SCHEMA $dev:hhs/user AT LATEST"), 'groups pin the new schemas');
                 assertParses(first.draft, dev.keys.labels());
                 const r100 = released.resolve('1.0.0');
 
-                const tags = 'CREATE SCHEMA hhs:tags BY $dev AS (\n  TABLE tags (label string PUB)\n);';
+                const tags = 'CREATE SCHEMA $dev:hhs/tags AS (\n  TABLE tags (label string PUB)\n);';
                 const v110 = EDITOR_SOURCE
                     .replace('deleted boolean', 'deleted boolean,\n    summary string NULL')
                     .replace('-- :admin', `${tags}\n\n-- :admin`)
                     .replace('PARAMS (:admin identity)', 'PARAMS (:admin identity, :moderator identity)')
-                    .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA hhs:tags BIND doc => doc,\n  TABLEGROUP notes USING SCHEMA hhs:tags BIND tags => tags\n);\n');
+                    .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA $dev:hhs/tags BIND doc => doc,\n  TABLEGROUP notes USING SCHEMA $dev:hhs/tags BIND tags => tags\n);\n');
                 const second = await releaseFor(dev, released, v110, '1.1.0', [r100]);
                 assertEquals(second.draft.add.map((g) => g.name).join(','), 'tags,notes', 'a new group comes after the new group it binds');
                 assertEquals(second.draft.changes.map((c) => c.group).join(','), 'doc', "the group whose schema moved gets a change");
@@ -156,12 +156,12 @@ export const diffTests = [
                 assertTrue(second.draft.warnings.some((w) => w.startsWith(':moderator is new')), 'with a warning');
                 const secondText = formatDraft(second.draft, dev.keys.labels()).join('\n');
                 for (const line of [
-                    "ALTER SCHEMA hhs:doc VERSION '1.1.0' AS (",
+                    "ALTER SCHEMA $dev:hhs/doc VERSION '1.1.0' AS (",
                     'ADD COLUMN pages.summary string NULL',
-                    "CREATE SCHEMA hhs:tags BY $dev VERSION '1.1.0' AS (",
-                    "ALTER CATALOG editor VERSION '1.1.0' PARAMS (:moderator identity) AS (",
-                    "UPDATE SCHEMA hhs:doc TO LATEST ON doc",
-                    "ADD TABLEGROUP tags USING SCHEMA hhs:tags AT LATEST",
+                    "CREATE SCHEMA $dev:hhs/tags VERSION '1.1.0' AS (",
+                    "ALTER CATALOG $dev:editor VERSION '1.1.0' PARAMS (:moderator identity) AS (",
+                    "UPDATE SCHEMA $dev:hhs/doc TO LATEST ON doc",
+                    "ADD TABLEGROUP tags USING SCHEMA $dev:hhs/tags AT LATEST",
                 ]) assertTrue(secondText.includes(line), `the draft shows '${line}':\n${secondText}`);
                 assertParses(second.draft, dev.keys.labels());
                 const r110 = released.resolve('1.1.0');
@@ -172,19 +172,22 @@ export const diffTests = [
                 const merge = await releaseFor(dev, released, v120, '1.2.0', [r110, r101]);
                 assertEquals(merge.draft.schemas.length, 0, "the parents' merge already has both columns");
                 assertEquals(merge.draft.changes.map((c) => c.group).join(','), 'doc', 'the group the parents disagree on is set');
-                const mergeLine = formatDraft(merge.draft).find((l) => l.includes('UPDATE SCHEMA hhs:doc'))!;
-                assertEquals(mergeLine.trim(), 'UPDATE SCHEMA hhs:doc TO LATEST ON doc', 'the merge sets the group at LATEST');
-                const mergePin = merge.draft.pins.get('hhs:doc');
+                const mergeLine = formatDraft(merge.draft, dev.keys.labels()).find((l) => l.includes('UPDATE SCHEMA $dev:hhs/doc'))!;
+                assertEquals(mergeLine.trim(), 'UPDATE SCHEMA $dev:hhs/doc TO LATEST ON doc', 'the merge sets the group at LATEST');
+                const mergePin = merge.draft.pins.get('$dev:hhs/doc');
                 assertTrue(mergePin?.kind === 'entries' && mergePin.entries.length === 2, 'pinned at both parents\' versions');
                 assertParses(merge.draft, dev.keys.labels());
                 const r120 = released.resolve('1.2.0');
 
                 const refusals = async (source: string, version = '1.3.0', parents = [r120]) => (await draftFor(dev, released, source, version, parents)).refusals.map((r) => r.message).join('\n');
-                assertTrue((await refusals(v120.replace(',\n  TABLEGROUP notes USING SCHEMA hhs:tags BIND tags => tags', ''))).includes('group notes is missing from target-catalog.sql'), 'a removed group is refused');
+                assertTrue((await refusals(v120.replace(',\n  TABLEGROUP notes USING SCHEMA $dev:hhs/tags BIND tags => tags', ''))).includes('group notes is missing from target-catalog.sql'), 'a removed group is refused');
                 assertTrue((await refusals(v120.replace("name = 'Admin'", "name = 'Root'"))).includes('group user: its rows change'), 'a changed group is refused, naming the field');
                 assertTrue((await refusals(v120.replace(', :moderator identity', ''))).includes('param :moderator is missing'), 'a removed param is refused');
                 assertTrue((await refusals(v120.replace(':moderator identity', ':moderator string'))).includes('param :moderator changes type'), 'a retyped param is refused');
-                assertTrue((await refusals(v120.replace('CREATE CATALOG editor CREATORS ($dev)', 'CREATE CATALOG editor CREATORS ($dev, $alice)'))).includes("catalog's CREATORS differ"), 'changed creators are refused');
+                // only the catalog's author releases it: another key's repository is refused
+                const byAlice = await readSource(v120.replace(/\$dev:/g, '$alice:'), dev.keys, 'alice');
+                const otherKey = await draftRelease({ catalog: 'editor', version: '1.3.0', parents: [r120], released, source: byAlice, nextText: '', signer: dev.keys.get('alice')! });
+                assertTrue(otherKey.refusals.some((r) => r.message.includes('only its author releases a catalog')), "a release of the catalog by another key is refused");
                 assertTrue((await refusals(v120, '1.1.5')).includes('1.1.5 is not above its parent 1.2.0'), 'a version below a parent is refused');
                 assertTrue((await refusals(v120, '1.0.1', [r100])).includes('release 1.0.1 already exists'), 'an existing version is refused');
                 assertTrue((await refusals(v120, '1.2.1')).includes('nothing to release'), 'an unchanged release is refused');
@@ -200,44 +203,44 @@ export const diffTests = [
         name: '[RPACK11] a stated schema VERSION is the version the release gives it, on its own numbering',
         invoke: async () => {
             const dev = await devKeys();
-            const released = await Released.open([]);
-            const docAt = (source: string, v: string) => source.replace('CREATE SCHEMA hhs:doc BY $dev', `CREATE SCHEMA hhs:doc BY $dev VERSION '${v}'`);
+            const released = await Released.open([], undefined, dev.keys.labels());
+            const docAt = (source: string, v: string) => source.replace('CREATE SCHEMA $dev:hhs/doc', `CREATE SCHEMA $dev:hhs/doc VERSION '${v}'`);
             const versionsAt = async (hash: string, schema: string) => (await released.base([hash])).schemas.get(schema)!.view.getVersions().join(',');
             const refusalsOf = async (source: string, version: string, parents: Parameters<typeof draftFor>[4]) =>
                 (await draftFor(dev, released, source, version, parents)).refusals.map((r) => `${r.where?.line ?? ''}:${r.message}`).join('\n');
             try {
                 const first = await releaseFor(dev, released, docAt(EDITOR_SOURCE, '3.0.0'), '1.0.0', []);
                 const firstText = formatDraft(first.draft, dev.keys.labels()).join('\n');
-                assertTrue(firstText.includes("CREATE SCHEMA hhs:doc BY $dev VERSION '3.0.0' AS ("), `a stated version is created at: ${firstText}`);
-                assertTrue(firstText.includes("CREATE SCHEMA hhs:user BY $dev VERSION '1.0.0' AS ("), 'an omitted one takes the release version');
-                assertTrue(firstText.includes("TABLEGROUP doc USING SCHEMA hhs:doc AT LATEST"), `the group pins it: ${firstText}`);
+                assertTrue(firstText.includes("CREATE SCHEMA $dev:hhs/doc VERSION '3.0.0' AS ("), `a stated version is created at: ${firstText}`);
+                assertTrue(firstText.includes("CREATE SCHEMA $dev:hhs/user VERSION '1.0.0' AS ("), 'an omitted one takes the release version');
+                assertTrue(firstText.includes("TABLEGROUP doc USING SCHEMA $dev:hhs/doc AT LATEST"), `the group pins it: ${firstText}`);
                 assertParses(first.draft, dev.keys.labels());
-                assertEquals(await versionsAt(first.produced.hash, 'hhs:doc'), '3.0.0', 'the signed schema is at its stated version');
-                assertEquals(await versionsAt(first.produced.hash, 'hhs:user'), '1.0.0', 'and the other at the release version');
+                assertEquals(await versionsAt(first.produced.hash, '$dev:hhs/doc'), '3.0.0', 'the signed schema is at its stated version');
+                assertEquals(await versionsAt(first.produced.hash, '$dev:hhs/user'), '1.0.0', 'and the other at the release version');
                 const r100 = released.resolve('1.0.0');
 
                 const summary = (source: string) => source.replace('deleted boolean', 'deleted boolean,\n    summary string NULL');
                 const stale = await refusalsOf(summary(docAt(EDITOR_SOURCE, '3.0.0')), '1.1.0', [r100]);
-                assertTrue(stale.includes("schema hhs:doc: VERSION '3.0.0' is not above 3.0.0; raise it"), `a changed schema must raise its stated version: ${stale}`);
-                assertTrue(/^\d+:schema hhs:doc/m.test(stale), `the refusal has a location: ${stale}`);
+                assertTrue(stale.includes("schema $dev:hhs/doc: VERSION '3.0.0' is not above 3.0.0; raise it"), `a changed schema must raise its stated version: ${stale}`);
+                assertTrue(/^\d+:schema \$dev:hhs\/doc/m.test(stale), `the refusal has a location: ${stale}`);
                 const lower = await refusalsOf(summary(docAt(EDITOR_SOURCE, '1.1.0')), '1.1.0', [r100]);
                 assertTrue(lower.includes("VERSION '1.1.0' is not above 3.0.0"), `a stated version below the schema's is refused, whatever the release version: ${lower}`);
 
                 const v110 = summary(docAt(EDITOR_SOURCE, '7.0.0'));
                 const second = await releaseFor(dev, released, v110, '1.1.0', [r100]);
                 const secondText = formatDraft(second.draft, dev.keys.labels()).join('\n');
-                assertTrue(secondText.includes("ALTER SCHEMA hhs:doc VERSION '7.0.0' AS ("), `the update is at the stated version: ${secondText}`);
-                assertTrue(secondText.includes("UPDATE SCHEMA hhs:doc TO LATEST ON doc"), `and the group moves to it: ${secondText}`);
+                assertTrue(secondText.includes("ALTER SCHEMA $dev:hhs/doc VERSION '7.0.0' AS ("), `the update is at the stated version: ${secondText}`);
+                assertTrue(secondText.includes("UPDATE SCHEMA $dev:hhs/doc TO LATEST ON doc"), `and the group moves to it: ${secondText}`);
                 assertParses(second.draft, dev.keys.labels());
-                assertEquals(await versionsAt(second.produced.hash, 'hhs:doc'), '7.0.0', 'the signed update is at 7.0.0');
+                assertEquals(await versionsAt(second.produced.hash, '$dev:hhs/doc'), '7.0.0', 'the signed update is at 7.0.0');
                 const r110 = released.resolve('1.1.0');
 
                 const userChange = (source: string) => source.replace('grantee identity PUB READONLY', 'grantee identity PUB READONLY,\n    memo string NULL');
                 const unchanged = await draftFor(dev, released, userChange(v110), '1.2.0', [r110]);
                 assertEquals(unchanged.refusals.length, 0, `an unchanged schema may state the version it has: ${unchanged.refusals.map((r) => r.message).join('; ')}`);
-                assertTrue(formatDraft(unchanged, dev.keys.labels()).join('\n').includes("ALTER SCHEMA hhs:user VERSION '1.2.0' AS ("), 'a changed schema with no VERSION takes the release version');
+                assertTrue(formatDraft(unchanged, dev.keys.labels()).join('\n').includes("ALTER SCHEMA $dev:hhs/user VERSION '1.2.0' AS ("), 'a changed schema with no VERSION takes the release version');
                 const bumped = await refusalsOf(userChange(v110.replace("VERSION '7.0.0'", "VERSION '8.0.0'")), '1.2.0', [r110]);
-                assertTrue(bumped.includes("schema hhs:doc: VERSION '8.0.0' but nothing in it changes (it is at 7.0.0); a version needs a change"), `a bump without a change is refused: ${bumped}`);
+                assertTrue(bumped.includes("schema $dev:hhs/doc: VERSION '8.0.0' but nothing in it changes (it is at 7.0.0); a version needs a change"), `a bump without a change is refused: ${bumped}`);
             } finally {
                 await released.close();
             }
@@ -248,7 +251,7 @@ export const diffTests = [
         invoke: async () => {
             const dev = await devKeys();
             const labels = dev.keys.labels();
-            const released = await Released.open([]);
+            const released = await Released.open([], undefined, dev.keys.labels());
             const withFiles = (source: string, item: string) => source.replace(/\n\);\n$/, `,\n  ${item}\n);\n`);
             const media = withFiles(EDITOR_SOURCE,
                 "FILES media\n    USING IDENTITIES user.identities\n    ALLOW WRITE IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author)");
@@ -266,7 +269,7 @@ export const diffTests = [
                 assertEquals(second.draft.addFiles.map((f) => f.name).join(','), 'attachments', 'a new FILES is added');
                 assertEquals(second.draft.add.length + second.draft.changes.length + second.draft.schemas.length, 0, 'and nothing else');
                 const secondText = formatDraft(second.draft, labels).join('\n');
-                assertTrue(secondText.includes("ALTER CATALOG editor VERSION '1.1.0' AS (\n  ADD FILES attachments\n    USING IDENTITIES user.identities\n    ALLOW WRITE IF true\n);"),
+                assertTrue(secondText.includes("ALTER CATALOG $dev:editor VERSION '1.1.0' AS (\n  ADD FILES attachments\n    USING IDENTITIES user.identities\n    ALLOW WRITE IF true\n);"),
                     `the draft adds it: ${secondText}`);
                 assertParses(second.draft, labels);
                 assertEquals(statusSummary(second.draft), 'added 1 FILES', 'the summary counts it');
@@ -289,14 +292,14 @@ export const diffTests = [
         invoke: async () => {
             const dev = await devKeys();
             const labels = dev.keys.labels();
-            const released = await Released.open([]);
+            const released = await Released.open([], undefined, dev.keys.labels());
             const withFiles = (source: string, item: string) => source.replace(/\n\);\n$/, `,\n  ${item}\n);\n`);
             const withUploaders = (source: string) => source.replace('  TABLE caps (', '  TABLE uploaders (\n    grantee identity PUB READONLY\n  ),\n\n  TABLE caps (');
             const withMemo = (source: string) => source.replace('grantee identity PUB READONLY\n  ) CONCURRENT DELETES', 'grantee identity PUB READONLY,\n    memo string NULL\n  ) CONCURRENT DELETES');
             const media = withUploaders(withFiles(EDITOR_SOURCE,
                 'FILES media\n    USING IDENTITIES user.identities\n    ALLOW WRITE IF EXISTS (user.uploaders WHERE user.uploaders.grantee = $author)'));
             const readOnly = 'FILES media becomes read-only in 1.1.0: ALLOW WRITE IF reads user.uploaders: '
-                + 'schema hhs:user has no table uploaders; it stays in the catalog, and a new FILES can take its place';
+                + 'schema $dev:hhs/user has no table uploaders; it stays in the catalog, and a new FILES can take its place';
             const filesWarnings = (draft: ReleaseDraft) => draft.warnings.filter((w) => w.startsWith('FILES '));
             const refusalsOf = (draft: ReleaseDraft) => draft.refusals.map((r) => r.message).join('\n');
             try {

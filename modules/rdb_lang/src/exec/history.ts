@@ -79,6 +79,7 @@ async function buildLogRenderContext(target: ResolvedLogTarget): Promise<LogRend
             return {
                 schemaRef: schema.getId(),
                 schemaName,
+                schemaLine: { author: schema.getAuthor(), name: schemaName },
                 versionScope: { objectId: schema.getId(), objectName: schemaName },
             };
         }

@@ -22,7 +22,7 @@ async function rewrite(keys: KeyDirectory, from: string, target: string): Promis
     return written;
 }
 
-const TAGS = 'CREATE SCHEMA hhs:tags BY $dev AS (\n  TABLE tags (label string PUB)\n);';
+const TAGS = 'CREATE SCHEMA $dev:hhs/tags AS (\n  TABLE tags (label string PUB)\n);';
 
 export const writeSourceTests = [
     {
@@ -42,7 +42,7 @@ export const writeSourceTests = [
                 edited('options on a table without them', EDITOR_SOURCE.replace(/\n  \) IDENTITY PROVIDER,/, '\n  ) IDENTITY PROVIDER NO CONCURRENT DELETES,')),
                 edited('a new table', EDITOR_SOURCE.replace(/\$author\)\n\);\n\n-- :admin/, "$author),\n\n  TABLE comments (\n    blockId string REFERENCES blocks,\n    text string\n  )\n);\n\n-- :admin")),
                 edited('a new schema and group', EDITOR_SOURCE.replace('-- :admin', `${TAGS}\n\n-- :admin`)
-                    .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA hhs:tags BIND doc => doc\n);\n')),
+                    .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA $dev:hhs/tags BIND doc => doc\n);\n')),
                 edited('a new param', EDITOR_SOURCE.replace('PARAMS (:admin identity)', 'PARAMS (:admin identity, :moderator identity)')),
             ];
             for (const { what, source } of cases) {
@@ -55,12 +55,12 @@ export const writeSourceTests = [
             const param = await rewrite(keys, EDITOR_SOURCE, cases[8]!.source);
             assertTrue(param.includes('PARAMS (:admin identity, :moderator identity)'), 'a new param joins PARAMS');
             const schema = await rewrite(keys, EDITOR_SOURCE, cases[7]!.source);
-            assertTrue(schema.indexOf('CREATE SCHEMA hhs:tags') < schema.indexOf('-- :admin becomes the first manager.'), 'a new schema goes before the catalog and its comments');
-            assertTrue(schema.includes('    USING IDENTITIES user.identities,\n  TABLEGROUP tags USING SCHEMA hhs:tags\n    BIND doc => doc\n);'), `a new group goes last:\n${schema}`);
+            assertTrue(schema.indexOf('CREATE SCHEMA $dev:hhs/tags') < schema.indexOf('-- :admin becomes the first manager.'), 'a new schema goes before the catalog and its comments');
+            assertTrue(schema.includes('    USING IDENTITIES user.identities,\n  TABLEGROUP tags USING SCHEMA $dev:hhs/tags\n    BIND doc => doc\n);'), `a new group goes last:\n${schema}`);
 
-            const bare = 'CREATE SCHEMA s BY $dev AS (\n  TABLE t (v string)\n);\n\nCREATE CATALOG editor CREATORS ($dev) AS (\n  TABLEGROUP g USING SCHEMA s\n);\n';
-            const withParam = await rewrite(keys, bare, bare.replace('CREATORS ($dev) AS (\n  TABLEGROUP', 'CREATORS ($dev) PARAMS (:admin identity) AS (\n  TABLEGROUP'));
-            assertTrue(withParam.includes('CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity) AS ('), `a new PARAMS clause:\n${withParam}`);
+            const bare = 'CREATE SCHEMA $dev:s AS (\n  TABLE t (v string)\n);\n\nCREATE CATALOG $dev:editor AS (\n  TABLEGROUP g USING SCHEMA $dev:s\n);\n';
+            const withParam = await rewrite(keys, bare, bare.replace('AS (\n  TABLEGROUP', 'PARAMS (:admin identity) AS (\n  TABLEGROUP'));
+            assertTrue(withParam.includes('CREATE CATALOG $dev:editor PARAMS (:admin identity) AS ('), `a new PARAMS clause:\n${withParam}`);
 
             const drafts = EDITOR_SOURCE.replace('  TABLE blocks (', '  -- drafts, soon gone\n  TABLE drafts (body string),\n\n  TABLE blocks (');
             const removed = await rewrite(keys, drafts, EDITOR_SOURCE);
@@ -73,12 +73,12 @@ export const writeSourceTests = [
                 .replace('ALLOW delete IF false', 'ALLOW delete IF true')
                 .replace('-- :admin', `${TAGS}\n\n-- :admin`)
                 .replace('PARAMS (:admin identity)', 'PARAMS (:admin identity, :moderator identity)')
-                .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA hhs:tags BIND doc => doc\n);\n');
+                .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA $dev:hhs/tags BIND doc => doc\n);\n');
             const merged = await rewrite(keys, EDITOR_SOURCE, all);
             for (const comment of COMMENTS) assertTrue(merged.includes(comment), `several edits at once keep '${comment}'`);
 
             const full = await writeSource('', await modelOf(keys, all), keys, 'dev');
-            assertTrue(full.includes('CREATE SCHEMA hhs:tags BY $dev AS (') && full.includes('CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity, :moderator identity) AS ('),
+            assertTrue(full.includes('CREATE SCHEMA $dev:hhs/tags AS (') && full.includes('CREATE CATALOG $dev:editor PARAMS (:admin identity, :moderator identity) AS ('),
                 `from empty text, the whole target is rendered:\n${full}`);
         },
     },
@@ -97,7 +97,7 @@ export const writeSourceTests = [
             assertTrue(replaced.includes('-- uploads\n  FILES media\n    USING IDENTITIES user.identities\n    ALLOW WRITE IF false'), `a changed FILES is replaced in place:\n${replaced}`);
             const removed = await rewrite(keys, media, EDITOR_SOURCE);
             assertEquals(removed, EDITOR_SOURCE, 'a removed FILES takes its comment and the comma before it');
-            const group = await rewrite(keys, media, withFiles(media, 'TABLEGROUP more USING SCHEMA hhs:doc BIND user => user USING IDENTITIES user.identities'));
+            const group = await rewrite(keys, media, withFiles(media, 'TABLEGROUP more USING SCHEMA $dev:hhs/doc BIND user => user USING IDENTITIES user.identities'));
             assertTrue(group.indexOf('TABLEGROUP more') > group.indexOf('FILES media'), `a new group goes after the last item, a FILES here:\n${group}`);
             const full = await writeSource('', await modelOf(keys, media), keys, 'dev');
             assertTrue(full.includes('  FILES media\n    USING IDENTITIES user.identities\n    ALLOW WRITE IF true\n);'), `a full render includes the FILES:\n${full}`);
@@ -108,12 +108,18 @@ export const writeSourceTests = [
         invoke: async () => {
             const upstreamNotes: TableDef = { name: 'notes', columns: { body: { type: 'string' } } };
             const patchedNotes: TableDef = { name: 'notes', columns: { body: { type: 'string' }, extra: { type: 'string', nullable: true } } };
+            // The import, and the catalog's fork of it: two names of one schema.
             const notes: SchemaModel = {
-                name: 'hhs:notes',
-                fork: 'blog:notes',
+                name: '$alice:hhs/notes',
+                tables: new Map<string, TableDef>([['notes', upstreamNotes]]),
+                origin: { kind: 'imported', versions: ['1.0.0'], packs: [] },
+            };
+            const fork: SchemaModel = {
+                name: '$dev:blog/notes',
+                of: notes.name,
                 tables: new Map<string, TableDef>([['notes', patchedNotes]]),
                 origin: {
-                    kind: 'imported',
+                    kind: 'fork',
                     versions: ['1.0.0'],
                     packs: [],
                     rules: [],
@@ -125,17 +131,20 @@ export const writeSourceTests = [
             };
             const model: CatalogModel = {
                 name: 'blog',
-                creators: [],
+                author: 'a-key-id',
                 params: new Map(),
-                schemas: new Map([[notes.name, notes]]),
+                schemas: new Map([[fork.name, fork], [notes.name, notes]]),
                 groups: new Map(),
                 files: new Map(),
             };
             const text = renderSource(model);
-            assertTrue(text.includes("IMPORT SCHEMA hhs:notes VERSION '1.0.0';"), `renders the import:\n${text}`);
-            assertTrue(text.includes('ALTER SCHEMA hhs:notes FORK TO blog:notes AS (') && text.includes('ADD COLUMN notes.extra'), `renders the fork, by its name:\n${text}`);
-            notes.fork = undefined;
-            await expectThrows(async () => renderSource(model), 'nothing names the fork', 'a schema that differs from its import with no fork name');
+            assertTrue(text.includes("IMPORT SCHEMA $alice:hhs/notes VERSION '1.0.0';"), `renders the import:\n${text}`);
+            assertTrue(text.includes('ALTER SCHEMA $alice:hhs/notes FORK TO $dev:blog/notes AS (') && text.includes('ADD COLUMN notes.extra'), `renders the fork, by its name:\n${text}`);
+            assertTrue(text.indexOf('IMPORT SCHEMA') < text.indexOf('ALTER SCHEMA'), `a fork is stated after the import it is of:\n${text}`);
+            fork.tables = new Map<string, TableDef>([['notes', upstreamNotes]]);
+            await expectThrows(async () => renderSource(model), 'is a fork of $alice:hhs/notes that no longer differs from it', 'a fork that is its import again');
+            model.schemas.delete(notes.name);
+            await expectThrows(async () => renderSource(model), 'is a fork of $alice:hhs/notes, which the target does not have', 'a fork with no import');
         },
     },
 ];

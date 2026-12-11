@@ -256,8 +256,9 @@ export function releaseTag(hash: B64Hash): string {
     return [...raw.slice(0, 4)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// A name as the start of a file name: its path, with '_' for '/'.
 export function sanitizedReleasePrefix(name: string): string {
-    return name.replace(/:/g, '_');
+    return name.split('/').join('_');
 }
 
 export function releaseName(name: string, version: string, hash: B64Hash): string {

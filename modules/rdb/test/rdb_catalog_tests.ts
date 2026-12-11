@@ -551,10 +551,9 @@ export const rdbCatalogTests = {
                 const ctx = newCtx();
                 const dev = await makeIdentity();
                 const admin = await makeIdentity();
-                const creators = [{ keyId: dev.keyId, publicKey: dev.publicKey }];
 
                 const commentsSchema = (await ctx.createObject(await RSchemaImpl.create({
-                    name: 'hhs:comments',
+                    name: 'hhs/comments',
                     version: '1.0.0',
                     author: dev,
                     params: [{ name: 'max_len', type: 'integer' }],
@@ -578,7 +577,7 @@ export const rdbCatalogTests = {
                 };
                 const defHash = catalogGroupHash(groupDef);
                 const catalog = (await ctx.createObject(await RCatalogImpl.create({
-                    name: 'blog_app', creators, author: dev, version: '1.0.0', add: [groupDef],
+                    name: 'blog_app', author: dev, version: '1.0.0', add: [groupDef],
                 }))) as RCatalogImpl;
 
                 const rdb = (await ctx.createObject(await RDbImpl.create({

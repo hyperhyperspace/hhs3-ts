@@ -165,7 +165,7 @@ export async function compileCatalogGroup(
     if (schema.schema === undefined) throw new Error(`${label}: schema '${schema.id}' is not loaded`);
     const pin = await context.resolveVersion(
         expr.schemaVersion ?? { kind: 'latest', span: expr.span },
-        { kind: 'schema', id: schema.id, schema: schema.schema },
+        { kind: 'schema', id: schema.id, schema: schema.schema, ...(schema.line !== undefined ? { line: schema.line } : {}) },
     );
     const view = await schema.schema.getView(pin, pin);
 
@@ -427,7 +427,9 @@ export async function compileReleaseChanges(
         if (schema.id !== def.schemaRef) {
             throw new Error(`UPDATE SCHEMA ... ON ${def.name}: the group uses schema '${def.schemaRef}', not '${schema.id}'`);
         }
-        const version: Version = await context.resolveVersion(change.version, { kind: 'schema', id: schema.id, schema: schema.schema });
+        const version: Version = await context.resolveVersion(change.version, {
+            kind: 'schema', id: schema.id, schema: schema.schema, ...(schema.line !== undefined ? { line: schema.line } : {}),
+        });
         let changeParams: { [name: string]: json.Literal } | undefined;
         if (schema.schema !== undefined) {
             const view = await schema.schema.getView(version, version);

@@ -12,11 +12,11 @@ import { verifyRelease } from "../src/verify.js";
 import { stripCatalogVersion } from "../src/write_source.js";
 import { EDITOR_SOURCE, PASSPHRASE, devKeys, expectThrows, type DevKeys } from "./fixtures.js";
 
-const TAGS = 'CREATE SCHEMA hhs:tags BY $dev AS (\n  TABLE tags (label string PUB)\n);';
+const TAGS = 'CREATE SCHEMA $dev:hhs/tags AS (\n  TABLE tags (label string PUB)\n);';
 
 const withTags = (source: string) => source
     .replace('-- :admin', `${TAGS}\n\n-- :admin`)
-    .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA hhs:tags BIND doc => doc\n);\n');
+    .replace(/\n\);\n$/, ',\n  TABLEGROUP tags USING SCHEMA $dev:hhs/tags BIND doc => doc\n);\n');
 
 export const V110 = withTags(EDITOR_SOURCE.replace('deleted boolean', 'deleted boolean,\n    summary string NULL'));
 
@@ -24,7 +24,7 @@ export const V200 = V110
     .replace("    title string,\n", "    title string(200) DEFAULT '',\n")
     .replace(/,\n\n  TABLE blocks \([\s\S]*?\$author\)\n/, '\n');
 
-export const RESET = 'ALTER SCHEMA hhs:doc AS (\n  DROP COLUMN pages.title\n);\n';
+export const RESET = 'ALTER SCHEMA $dev:hhs/doc AS (\n  DROP COLUMN pages.title\n);\n';
 
 const withTag = (source: string) => source.replace('summary string NULL', 'summary string NULL,\n    tag string NULL');
 
@@ -107,7 +107,7 @@ export async function releaseChain(dev: DevKeys, project: MemoryProject, check =
         assertEquals(n100.parents.length, 0, 'the first release has no base');
         assertEquals(n100.lines.join('\n'), 'Created work/1.0.0/ for editor 1.0.0, the first release.', 'new prints one line');
         assertEquals(project.files.get(at('1.0.0', 'version.json')), '{\n  "base": []\n}\n', 'version.json lists no release, and no note');
-        assertTrue(project.files.get(at('1.0.0', 'target-catalog.sql'))!.includes('CREATE CATALOG editor'), 'the folder starts from the skeleton');
+        assertTrue(project.files.get(at('1.0.0', 'target-catalog.sql'))!.includes('CREATE CATALOG $dev:editor'), 'the folder starts from the skeleton');
         assertEquals(project.files.get('.gitignore'), 'work/*/build/\nwork/*/stage/\nwork/*/.stage.*/\n', 'init ignores the generated folders');
     }
     await project.write(at('1.0.0', 'target-catalog.sql'), EDITOR_SOURCE);
@@ -317,8 +317,8 @@ export const releaseTests = [
             const project = new MemoryProject();
             const ctx: RpackContext = { project, vault: dev.vault };
             const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
-            const withDoc = EDITOR_SOURCE.replace('CREATE SCHEMA hhs:doc BY $dev', "CREATE SCHEMA hhs:doc BY $dev VERSION '1.0.0'");
-            const catalogAt = (source: string, v: string) => source.replace('CREATE CATALOG editor CREATORS ($dev)', `CREATE CATALOG editor CREATORS ($dev) VERSION '${v}'`);
+            const withDoc = EDITOR_SOURCE.replace('CREATE SCHEMA $dev:hhs/doc', "CREATE SCHEMA $dev:hhs/doc VERSION '1.0.0'");
+            const catalogAt = (source: string, v: string) => source.replace('CREATE CATALOG $dev:editor', `CREATE CATALOG $dev:editor VERSION '${v}'`);
 
             await initProject(project, 'editor', 'dev');
             await newVersion(ctx, '1.0.0');
@@ -338,9 +338,9 @@ export const releaseTests = [
             assertEquals(project.files.get(at('1.0.2', 'target-catalog.sql')), withDoc, "from .released/: the parent's source without its catalog VERSION");
 
             assertEquals(stripCatalogVersion(catalogAt(withDoc, '1.0.3'), new Set(['1.0.0'])).text, catalogAt(withDoc, '1.0.3'), 'a catalog VERSION naming no parent is kept');
-            const body = ' AS (\n  TABLEGROUP g USING SCHEMA s\n);\n';
-            const ownLine = `CREATE CATALOG editor CREATORS ($dev)\n  VERSION '1.0.0'\n  PARAMS (:admin identity)${body}`;
-            assertEquals(stripCatalogVersion(ownLine, new Set(['1.0.0'])).text, `CREATE CATALOG editor CREATORS ($dev)\n  PARAMS (:admin identity)${body}`,
+            const body = ' AS (\n  TABLEGROUP g USING SCHEMA $dev:s\n);\n';
+            const ownLine = `CREATE CATALOG $dev:editor\n  VERSION '1.0.0'\n  PARAMS (:admin identity)${body}`;
+            assertEquals(stripCatalogVersion(ownLine, new Set(['1.0.0'])).text, `CREATE CATALOG $dev:editor\n  PARAMS (:admin identity)${body}`,
                 'a clause alone on its line goes with the line');
         },
     },
@@ -418,7 +418,7 @@ export const releaseTests = [
             await project.write(at('1.1.0', 'target-catalog.sql'), stillListed);
             const hint = 'media is already released: remove it from target-catalog.sql to leave it read-only, and add a new FILES in its place';
             const text = (await rpackError(() => statusOf(ctx, '1.1.0'), 'a source still listing the FILES')).lines.join('\n');
-            assertTrue(text.includes('FILES media: ALLOW WRITE IF reads user.uploaders: schema hhs:user has no table uploaders') && text.includes(hint),
+            assertTrue(text.includes('FILES media: ALLOW WRITE IF reads user.uploaders: schema hhs/user has no table uploaders') && text.includes(hint),
                 `status says how to leave the FILES read-only:\n${text}`);
 
             await project.write(at('1.1.0', 'target-catalog.sql'), EDITOR_SOURCE);
@@ -532,7 +532,7 @@ export const releaseTests = [
             const before = snapshot(project);
             const broken = await rpackError(() => releaseVersion(ctx, '1.1.0', unlock, { force: true, yes: true }), 'a dependent that does not build');
             assertEquals(broken.message, "1.2.0 doesn't build on the new 1.1.0; nothing was written", `the failure names the dependent: ${broken.message}`);
-            assertTrue(broken.lines.some((l) => l.includes('schema hhs:tags is missing')), `with its refusal:\n${broken.lines.join('\n')}`);
+            assertTrue(broken.lines.some((l) => l.includes('schema $dev:hhs/tags is missing')), `with its refusal:\n${broken.lines.join('\n')}`);
             assertEquals(snapshot(project), before, 'and nothing is written');
 
             const extra = s110.replace('summary string NULL', 'summary string NULL,\n    extra string NULL');

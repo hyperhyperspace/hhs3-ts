@@ -44,7 +44,7 @@ async function createGroup(
     ctx: RContext, admin: OwnIdentity, name: string, tables: TableDef[], bindings?: { [name: string]: B64Hash },
 ): Promise<{ group: RTableGroupImpl; schema: RSchemaImpl; pinned: Version }> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: `dbound:${name.replace(/-/g, '_')}_schema`,
+        name: `dbound/${name.replace(/-/g, '_')}_schema`,
         author: admin,
         tables,
     }))) as RSchemaImpl;

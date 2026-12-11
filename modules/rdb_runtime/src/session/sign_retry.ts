@@ -10,6 +10,7 @@ import { bind, execute } from "@hhs3/rdb_lang";
 
 import type { RdbSession } from "./session.js";
 import {
+    asKey,
     boundGroupVerifiesAuthors,
     boundWithAuthor,
     hasExplicitBy,
@@ -63,6 +64,8 @@ function formatBindOpKind(stmt: BindAuthorRetryStatement): string {
     }
 }
 
+// The context a statement is bound in again, with `author` as the identity
+// the session had not selected: `$me` is that key, in a value and in a name.
 export function bindContextWithAuthor(context: LangBindContext, author: OwnIdentity): LangBindContext {
     return {
         ...context,
@@ -71,6 +74,10 @@ export function bindContextWithAuthor(context: LangBindContext, author: OwnIdent
             name === 'me' || name === 'author'
                 ? Promise.resolve(author)
                 : context.resolveVariable(name),
+        // the context's own lookups know only the session's identity
+        resolveSchema: (ref) => context.resolveSchema(asKey(ref, author.keyId)),
+        resolveCatalog: (ref) => context.resolveCatalog(asKey(ref, author.keyId)),
+        resolveLogTarget: (ref) => context.resolveLogTarget(asKey(ref, author.keyId)),
     };
 }
 

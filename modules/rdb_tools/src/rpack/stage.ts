@@ -97,7 +97,8 @@ export async function stage(project: NodeProject, devVault: KeyVault, folder: st
             const vault = first ? await KeyStore.open(join(building, KEYS_FILE), hashSuite) : devVault;
             const unlock = first ? (label: string) => vault.unlock(label, '') : options.unlock;
             if (unlock === undefined) throw new Error(`rpack stage needs the passphrase of '${config.key}'`);
-            const produced = await produceVersion({ project, vault }, folder, unlock);
+            // A first release is signed by a stand-in for the repository's key: its name means the stand-in here
+            const produced = await produceVersion({ project, vault, ...(first ? { standIns: true } : {}) }, folder, unlock);
             const samplesPath = workPath(folder, TEST_DATA_FILE);
             steps.push(plannedStep(produced.draft, produced.produced.name, produced.produced.text, samplesPath, (await project.read(samplesPath)) ?? ''));
             clash(steps);

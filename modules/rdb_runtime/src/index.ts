@@ -32,6 +32,7 @@ export {
     KeyPassphraseRequiredError,
     type RefAutoUpdateMode,
     type SessionView,
+    type KeyNames,
     type RdbSessionOptions,
 } from "./session/session.js";
 export {

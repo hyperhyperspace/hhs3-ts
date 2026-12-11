@@ -3,7 +3,7 @@
 // states them; the signed release pins exact entries.
 
 import {
-    renderGroupParams, renderIdent, renderLiteral, renderMigrationRule, renderSchemaParamDecls, renderSourceCreators, renderSourceFiles, renderSourceGroup, renderSourceParams, renderSourceSchema,
+    renderGroupParams, renderIdent, renderLiteral, renderMigrationRule, renderSchemaParamDecls, renderSourceFiles, renderSourceGroup, renderSourceParams, renderSourceSchema,
     type SourceKeyLabels,
 } from "@hhs3/rdb_lang";
 
@@ -33,10 +33,12 @@ function quote(version: string): string {
 export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): string[] {
     if (plan.refusals.length > 0) return [];
     const lines: string[] = [];
+    // the release key, as names write it
+    const signer = `$${plan.signer.label}`;
     for (const schema of plan.desired.schemas.values()) {
         if (schema.origin?.kind !== 'imported') continue;
         const { versions, packs } = schema.origin;
-        lines.push(`IMPORT SCHEMA ${renderIdent(schema.name)} VERSION ${versions.map(quote).join(', ')};   -- ${packs.map((p) => `#${releaseTag(p.manifest.release)}`).join(', ')}`);
+        lines.push(`IMPORT SCHEMA ${schema.name} VERSION ${versions.map(quote).join(', ')};   -- ${packs.map((p) => `#${releaseTag(p.manifest.release)}`).join(', ')}`);
     }
     for (const step of plan.schemas) {
         if (lines.length > 0) lines.push('');
@@ -46,11 +48,10 @@ export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): st
                 : undefined;
             const rendered = renderSourceSchema({
                 name: step.schema.name,
-                ...(step.schema.author !== undefined ? { author: step.schema.author } : {}),
                 ...(params !== undefined ? { params } : {}),
                 ...(step.schema.hashAlgorithm !== undefined ? { hashAlgorithm: step.schema.hashAlgorithm } : {}),
                 tables: [...step.schema.tables.values()],
-            }, labels);
+            });
             const versionClause = ` VERSION ${quote(step.version)}`;
             const withVer = rendered.includes(' PARAMS (')
                 ? rendered.replace(' PARAMS (', `${versionClause} PARAMS (`)
@@ -66,15 +67,18 @@ export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): st
         // An entry on an imported schema is written on the imported versions:
         // the fork's entry, or with no rules, the one that puts the schema back
         // on them alone. BASE names them when the entry sits on more than them.
+        // The fork's entry alters the import and names the fork, whose key signs
+        // it. A merge back alters the import too, and the release key signs it.
         const { imported } = step;
-        const fork = imported?.fork !== undefined ? ` FORK TO ${renderIdent(imported.fork)}` : '';
+        const fork = imported?.fork !== undefined ? ` FORK TO ${imported.fork}` : '';
         const base = imported?.base !== undefined ? ` BASE {${imported.base.map((hash) => `#${hash.slice(0, 8)}`).join(', ')}}` : '';
-        const head = `ALTER SCHEMA ${renderIdent(step.schema)}${fork} VERSION ${quote(step.version)}${base}${paramsClause}`;
+        const by = imported !== undefined && imported.fork === undefined ? ` BY ${signer}` : '';
+        const head = `ALTER SCHEMA ${imported?.of ?? step.schema}${fork} VERSION ${quote(step.version)}${base}${paramsClause}`;
         const on = imported === undefined ? ''
             : step.rules.length === 0 ? `   -- base: ${imported.on}, and no rules: back on it alone`
                 : `   -- ${imported.base !== undefined ? 'base' : 'on'}: ${imported.on}`;
         if (step.rules.length === 0) {
-            lines.push(`${head};${on}`);
+            lines.push(`${head}${by};${on}`);
             continue;
         }
         const rules = step.rules.map((r, i) => {
@@ -88,9 +92,7 @@ export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): st
     if (lines.length > 0) lines.push('');
     if (plan.first) {
         const desired = plan.desired;
-        const head = [`CREATE CATALOG ${renderIdent(plan.catalog)}`];
-        const creators = renderSourceCreators(desired.creators, labels);
-        if (creators.length > 0) head.push(creators);
+        const head = [`CREATE CATALOG ${signer}:${plan.catalog}`];
         head.push(`VERSION ${quote(plan.version)}`);
         const params = renderSourceParams(plan.params);
         if (params.length > 0) head.push(params);
@@ -100,13 +102,13 @@ export function formatDraftSql(plan: ReleaseDraft, labels?: SourceKeyLabels): st
         const files = plan.addFiles.map((f) => renderSourceFiles(f));
         lines.push(...`${head.join(' ')} AS (\n  ${[...groups, ...files].join(',\n  ')}\n);`.split('\n'));
     } else {
-        const head = [`ALTER CATALOG ${renderIdent(plan.catalog)}`, `VERSION ${quote(plan.version)}`];
+        const head = [`ALTER CATALOG ${signer}:${plan.catalog}`, `VERSION ${quote(plan.version)}`];
         const params = renderSourceParams(plan.params);
         if (params.length > 0) head.push(params);
         const body = [
             ...plan.changes.map((c) => {
                 const withParams = renderGroupParams(c.params);
-                return `UPDATE SCHEMA ${renderIdent(c.schema)} TO LATEST ON ${renderIdent(c.group)}${withParams.length > 0 ? ` ${withParams}` : ''}`;
+                return `UPDATE SCHEMA ${c.schema} TO LATEST ON ${renderIdent(c.group)}${withParams.length > 0 ? ` ${withParams}` : ''}`;
             }),
             ...plan.add.map((g) => renderSourceGroup(g, { ...(labels !== undefined ? { labels } : {}), keyword: 'ADD TABLEGROUP', pin: 'LATEST' })),
             ...plan.addFiles.map((f) => renderSourceFiles(f, { keyword: 'ADD FILES' })),

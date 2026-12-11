@@ -1,7 +1,7 @@
 // Semantic (position-dependent) validation for RCatalog payloads, layered on
 // top of the format checks in validate.ts.
 //
-//   create   - creators are self-certifying; the genesis is signed at the
+//   create   - the author's key is self-certifying; the genesis is signed at the
 //              empty position by one of them; its body follows the release
 //              rules with no parents.
 //   release  - signed by a creator at `at`; its version is greater than every
@@ -27,7 +27,7 @@ import {
     formatValidationFailure, validationFailure, validationOk, ValidationResult, wrapValidationFailure,
 } from "@hhs3/mvt";
 import {
-    verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId, refVersionAtOrAbove,
+    verifyPayloadSignature, deserializePublicKeyFromBase64, computeKeyId, refVersionAtOrAbove, validateKey,
 } from "@hhs3/mvt";
 
 import type { RSchema, RSchemaView } from "../rschema/interfaces.js";
@@ -42,7 +42,7 @@ import { qualifiedTargetReferences, unboundTargetReason } from "../rtable_group/
 
 import {
     CreateRCatalogPayload, CatalogReleasePayload, CatalogDeclarePayload, CatalogReleaseBody,
-    CatalogGroupChange, CatalogGroupDef, CatalogFilesDef, CatalogParamDecl, CatalogRowParam, CatalogRowTemplate, SchemaCreator,
+    CatalogGroupChange, CatalogGroupDef, CatalogFilesDef, CatalogParamDecl, CatalogRowParam, CatalogRowTemplate,
     catalogGroupHash, catalogFilesHash,
 } from "./payload.js";
 import { validateRCatalogPayloadFormat } from "./validate.js";
@@ -51,8 +51,8 @@ import { compareSemver } from "./semver.js";
 
 export type RCatalogOpHost = {
     getId(): B64Hash;
-    getCreators(): SchemaCreator[];
-    isCreator(keyId: KeyId): boolean;
+    getAuthor(): KeyId;
+    getAuthorKey(): string;
     getContext(): RContext;
     getIndex(): Promise<CatalogIndex>;
 };
@@ -89,43 +89,17 @@ export async function validateRCatalogPayload(payload: json.Literal, context: RC
     return validationFailure("create payload cannot be applied to an existing catalog", { objectHash });
 }
 
-function creatorKeyLookup(creators: SchemaCreator[]): (keyId: KeyId) => Promise<PublicKey | undefined> {
-    return async (keyId: KeyId) => {
-        const creator = creators.find((c) => c.keyId === keyId);
-        if (creator === undefined) return undefined;
-        try {
-            return deserializePublicKeyFromBase64(creator.publicKey);
-        } catch {
-            return undefined;
-        }
-    };
-}
-
-function validateCreators(creators: SchemaCreator[], hashSuite: HashSuite): ValidationResult {
-    const seen = new Set<KeyId>();
-    for (const creator of creators) {
-        if (seen.has(creator.keyId)) return validationFailure(`duplicate catalog creator '${creator.keyId}'`);
-        seen.add(creator.keyId);
-        try {
-            const pk = deserializePublicKeyFromBase64(creator.publicKey);
-            if (computeKeyId(pk, hashSuite) !== creator.keyId) {
-                return validationFailure(`catalog creator keyId '${creator.keyId}' does not match public key`);
-            }
-        } catch {
-            return validationFailure(`catalog creator '${creator.keyId}' public key is invalid`);
-        }
-    }
-    return validationOk();
+// The author's key, from its base64 form in the genesis. Undefined when the
+// key is malformed or is not the one `author` names.
+function authorKeyOf(author: KeyId, authorKey: string, hashSuite: HashSuite): PublicKey | undefined {
+    if (!validateKey(authorKey).valid) return undefined;
+    const key = deserializePublicKeyFromBase64(authorKey);
+    return computeKeyId(key, hashSuite) === author ? key : undefined;
 }
 
 async function validateCreate(create: CreateRCatalogPayload, ctx: RContext): Promise<ValidationResult> {
-    const creatorsResult = validateCreators(create.creators, ctx.getHashSuite());
-    if (!creatorsResult.valid) return creatorsResult;
-
-    if (!create.creators.some((c) => c.keyId === create.author)) {
-        return validationFailure(`catalog genesis author '${create.author}' is not one of its creators`);
-    }
-    if (!await verifyPayloadSignature(create as unknown as json.LiteralMap, version(), creatorKeyLookup(create.creators))) {
+    const key = authorKeyOf(create.author, create.authorKey, ctx.getHashSuite());
+    if (key === undefined || !await verifyPayloadSignature(create as unknown as json.LiteralMap, version(), async () => key)) {
         return validationFailure(`catalog genesis signature from '${create.author}' could not be verified`);
     }
 
@@ -137,8 +111,12 @@ async function verifyOpSignature(
     payload: CatalogReleasePayload | CatalogDeclarePayload, catalog: RCatalogOpHost, at: Version, label: string,
 ): Promise<ValidationResult> {
     if (at.size === 0) return validationFailure(`a catalog ${label} must follow the genesis`);
-    if (!catalog.isCreator(payload.author)) return validationFailure(`catalog ${label} author '${payload.author}' is not a creator`);
-    if (!await verifyPayloadSignature(payload as unknown as json.LiteralMap, at, creatorKeyLookup(catalog.getCreators()))) {
+    // only the catalog's author adds to it
+    if (payload.author !== catalog.getAuthor()) {
+        return validationFailure(`catalog ${label} author '${payload.author}' is not the catalog's author`);
+    }
+    const key = authorKeyOf(catalog.getAuthor(), catalog.getAuthorKey(), catalog.getContext().getHashSuite());
+    if (key === undefined || !await verifyPayloadSignature(payload as unknown as json.LiteralMap, at, async () => key)) {
         return validationFailure(`catalog ${label} signature from '${payload.author}' could not be verified`);
     }
     return validationOk();

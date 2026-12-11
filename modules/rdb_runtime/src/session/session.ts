@@ -13,6 +13,15 @@ export type SessionView = {
     from?: Version;
 };
 
+// Names for keys that are not the keystore's labels: a repository's
+// publishers, and the developer's own names for other people's keys. A
+// session looks a `$name` up in them after its own aliases, and before the
+// keystore.
+export type KeyNames = {
+    keyOf(name: string): KeyId | undefined;
+    nameOf(keyId: KeyId): string | undefined;
+};
+
 export type RdbSessionOptions = {
     workspace: RdbWorkspace;
     keyVault?: KeyVault;
@@ -37,6 +46,8 @@ export class RdbSession {
     private readonly createUuidFn: () => string;
 
     keyVault?: KeyVault;
+    // Unset: a `$name` is a session alias or a label of the keystore.
+    keyNames?: KeyNames;
     currentDatabase?: B64Hash;
     currentGroup?: B64Hash;
     defaultView?: SessionView;
@@ -150,6 +161,19 @@ export class RdbSession {
             return { keyId: record.keyId, publicKey: record.publicKey };
         }
 
+        // A name for someone's key: the key id is all that is known of it,
+        // unless the keystore holds the key too.
+        const named = this.keyNames?.keyOf(name);
+        if (named !== undefined) {
+            try {
+                const record = this.keyVault?.resolvePublic(named);
+                if (record !== undefined && record.keyId === named) return { keyId: record.keyId, publicKey: record.publicKey };
+            } catch (_e) {
+                // not a key of the keystore
+            }
+            return { keyId: named };
+        }
+
         if (this.keyVault !== undefined) {
             try {
                 const publicKey = this.keyVault.resolvePublic(name);
@@ -171,7 +195,7 @@ export class RdbSession {
     resolveKeyRef(labelOrPrefix: string): string {
         if (labelOrPrefix.startsWith('#')) return labelOrPrefix;
         const aliased = this.aliases.get('key', labelOrPrefix);
-        return aliased ?? labelOrPrefix;
+        return aliased ?? this.keyNames?.keyOf(labelOrPrefix) ?? labelOrPrefix;
     }
 
     createUuid(): string {

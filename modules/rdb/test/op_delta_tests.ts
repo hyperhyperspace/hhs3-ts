@@ -33,7 +33,7 @@ async function createEnv(tables: TableDef[]) {
 
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: 'opdelta:test_schema',
+        name: 'opdelta/test_schema',
         author: admin,
         tables,
     });
@@ -222,7 +222,7 @@ export const opDeltaTests = {
                 const users = (await ctx.createObject(usersInit)) as RTableGroupImpl;
 
                 const appSchemaInit = await RSchemaImpl.create({
-                    name: 'opdelta:app',
+                    name: 'opdelta/app',
                     author: admin,
                     tables: [open('notes', { body: { type: 'string' } })],
                 });

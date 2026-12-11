@@ -127,7 +127,6 @@ function defOf(group: FixtureGroup, schemaId: B64Hash, pin: Version, hashes: Map
 // at its schema's genesis).
 export async function buildCatalog(spec: FixtureSpec): Promise<BuiltCatalog> {
     const name = spec.name ?? 'fixture';
-    const creators = [{ keyId: spec.dev.keyId, publicKey: spec.dev.publicKey }];
     const schemaPayloads = new Map<string, CreateRSchemaPayload>();
     const schemaIds = new Map<string, B64Hash>();
     const defs = new Map<string, CatalogGroupDef>();
@@ -140,7 +139,7 @@ export async function buildCatalog(spec: FixtureSpec): Promise<BuiltCatalog> {
             if (reused === undefined) throw new Error(`fixture group '${group.name}' reuses the schema of unknown '${group.schemaOf}'`);
             schemaId = reused;
         } else {
-            const payload = await RSchemaImpl.create({ name: `${name}:${group.name}`, author: spec.dev, tables: group.tables ?? [] });
+            const payload = await RSchemaImpl.create({ name: `${name}/${group.name}`, author: spec.dev, tables: group.tables ?? [] });
             schemaPayloads.set(group.name, payload);
             schemaId = rootIdOf(payload);
         }
@@ -164,7 +163,6 @@ export async function buildCatalog(spec: FixtureSpec): Promise<BuiltCatalog> {
 
     const catalogPayload = await RCatalogImpl.create({
         name,
-        creators,
         author: spec.dev,
         version: spec.version ?? '1.0.0',
         add: [...defs.values()],

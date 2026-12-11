@@ -17,7 +17,7 @@ import type { json } from "@hhs3/json";
 import { collectExistsAtoms, filesSchemaReason, splitTableRef, versionKey, type CatalogParamDecl, type TableDef } from "@hhs3/rdb";
 
 import {
-    creatorsKey, filesDifferences, filesKey, groupDifferences, literalKey, orderByBindings, type CatalogModel, type FilesModel, type GroupModel,
+    filesDifferences, filesKey, groupDifferences, literalKey, orderByBindings, type CatalogModel, type FilesModel, type GroupModel,
 } from "./model.js";
 import { SOURCE_FILE } from "./project.js";
 import type { BaseState } from "./released.js";
@@ -50,14 +50,23 @@ function at(where: Where | undefined): { where?: Where } {
     return where === undefined ? {} : { where };
 }
 
-export function diffCatalog(base: BaseState, desired: CatalogModel, pins: Map<string, Pin>, locate: Locator, version: string): CatalogDiff {
+// `objectOf` gives the schema object a name of the source is a name of. A
+// group's schema can't change, and it may still move from one name of its
+// schema to another: from an import to the catalog's fork of it, or back.
+export function diffCatalog(
+    base: BaseState, desired: CatalogModel, pins: Map<string, Pin>, locate: Locator, version: string,
+    objectOf: (name: string) => B64Hash | undefined = () => undefined,
+): CatalogDiff {
     const refusals: Refusal[] = [];
     const catalogAt = at(locate(unitKey.catalog()));
     const current = base.model;
 
     if (desired.name !== current.name) refusals.push({ message: `${SOURCE_FILE} creates catalog '${desired.name}', but the releases are of '${current.name}'`, ...catalogAt });
-    if (creatorsKey(desired.creators) !== creatorsKey(current.creators)) {
-        refusals.push({ message: "the catalog's CREATORS differ from its first release's, and a catalog's creators can't change", ...catalogAt });
+    if (desired.author !== current.author) {
+        refusals.push({
+            message: `the releases are of a catalog that key #${current.author.slice(0, 8)} created, and only its author releases a catalog: rpack.json's key is another one`,
+            ...catalogAt,
+        });
     }
     if (desired.seed !== current.seed) refusals.push({ message: "the catalog's SEED differs from its first release's", ...catalogAt });
     if (desired.hashAlgorithm !== current.hashAlgorithm) refusals.push({ message: "the catalog's HASH ALGORITHM differs from its first release's", ...catalogAt });
@@ -83,7 +92,8 @@ export function diffCatalog(base: BaseState, desired: CatalogModel, pins: Map<st
             });
             continue;
         }
-        const fields = groupDifferences(group, wanted);
+        const sameObject = base.schemas.get(group.schema)?.id !== undefined && base.schemas.get(group.schema)?.id === objectOf(wanted.schema);
+        const fields = groupDifferences(group, wanted).filter((field) => !(field === 'schema' && sameObject));
         if (fields.length > 0) {
             refusals.push({
                 message: `group ${name}: its ${fields.join(', ')} change, and a group's definition can't`,
@@ -120,6 +130,8 @@ export function diffCatalog(base: BaseState, desired: CatalogModel, pins: Map<st
     }
 
     const used = new Set([...desired.groups.values()].map((g) => g.schema));
+    // an import that only the catalog's fork of it is written on needs no group
+    for (const schema of desired.schemas.values()) if (schema.of !== undefined) used.add(schema.of);
     for (const name of desired.schemas.keys()) {
         if (!used.has(name)) refusals.push({ message: `schema ${name} is used by no group, so no release can ship it`, ...at(locate(unitKey.schema(name))) });
     }
@@ -142,11 +154,13 @@ export function diffCatalog(base: BaseState, desired: CatalogModel, pins: Map<st
 
     const changes: CatalogChange[] = [];
     for (const [name, group] of [...base.groups].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-        const pin = pins.get(group.model.schema);
+        // the name the group runs now, which may be another name of its schema
+        const schemaName = desired.groups.get(name)?.schema ?? group.model.schema;
+        const pin = pins.get(schemaName);
         if (pin === undefined) continue;
         const moves = pin.kind !== 'entries' || group.pins.some((p) => versionKey(p.version) !== versionKey(pin.entries));
         const wanted = desired.groups.get(name);
-        const wantedSchema = desired.schemas.get(group.model.schema);
+        const wantedSchema = desired.schemas.get(schemaName);
         const baseSchema = base.schemas.get(group.model.schema);
         const groupAt = at(locate(unitKey.group(name)));
 
@@ -188,7 +202,7 @@ export function diffCatalog(base: BaseState, desired: CatalogModel, pins: Map<st
         if (moves) {
             changes.push({
                 group: name,
-                schema: group.model.schema,
+                schema: schemaName,
                 ...(hasParamChanges ? { params: changeParams } : {}),
             });
             if (wanted !== undefined && wantedSchema !== undefined && baseSchema !== undefined) {

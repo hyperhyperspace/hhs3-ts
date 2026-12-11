@@ -22,20 +22,24 @@ import { formatFilesMount } from "@hhs3/rdb_repl";
 import { isHostStatus, type ClientEvent, type ClientParam } from "@hhs3/rhost_client";
 import { hostKey, openClient } from "@hhs3/rhost_client_node";
 import {
-    APP_CONFIG_FILE, HOST_FILE, LOG_FILE, NON_INTERACTIVE, NodePlatform,
-    askParam, checkHostName, chooseKey, chooseScope, hostDir, initApp, nodePlatform, openApp, readAppConfig, readLock,
+    APP_CONFIG_FILE, HOST_FILE, KeyStore, LOG_FILE, NON_INTERACTIVE, NodePlatform,
+    askParam, checkHostName, chooseKey, chooseScope, defaultKeystorePath, hostDir, initApp, nodePlatform, openApp, readAppConfig, readLock,
     type Prompter,
 } from "@hhs3/rhost_node";
-import { parseReleaseFile, releaseTag, resolveCatalogInRegistry, type RegistryReader } from "@hhs3/rpack";
+import { createBasicCrypto, HASH_SHA256 } from "@hhs3/crypto";
+import {
+    KeyDirectory, nameOfRelease, parseReleaseFile, registryKeys, registryName, releaseTag, resolveCatalogInRegistry, type RegistryReader,
+} from "@hhs3/rpack";
 
 import { ttyPrompter } from "../src/host/tty_prompter.js";
+import { namesAt } from "../src/rpack/publishers_file.js";
 import { registryReader, resolveRegistryLocation } from "../src/rpack/registry_location.js";
 
 const CATALOGS_DIR = 'catalogs';
 
 const USAGE = [
     'Usage: rhost [--app <dir>] <command>',
-    '  init (--release <file>... | --catalog <name> [--version <v>] [--registry <dir|url>]) [--param <name>=<value>]...',
+    '  init (--release <file>... | --catalog <key>:<name> [--version <v>] [--registry <dir|url>]) [--param <name>=<value>]...',
     '  create [<host>] [--catalog <name>] [--name <name>] [<host options>]',
     '  join <database-id> [<host>] [<host options>]',
     '  remove <host>',
@@ -178,6 +182,29 @@ function openRegistry(explicitFlag: string | undefined): RegistryReader {
     return registryReader(resolveRegistryLocation(explicitFlag), (line) => { stderr.write(line + '\n'); });
 }
 
+// A catalog's name is a key and a path. The key is written by a name,
+// `mb:editor`, or by the start of its id, `#9c1f:editor`, which needs no
+// name: it is looked up among the keys the registry has. A name is one of the
+// publishers of the repository the app folder is in, when it is in one (a
+// staged app is), then one of the developer's own, or a label of their
+// keystore.
+async function catalogInRegistry(registry: RegistryReader, text: string, dir: string) {
+    let vault: KeyStore | undefined;
+    try {
+        vault = await KeyStore.open(defaultKeystorePath(), createBasicCrypto().hash(HASH_SHA256));
+    } catch {
+        vault = undefined;     // no developer keystore here
+    }
+    let keys: KeyDirectory;
+    try {
+        keys = await namesAt(dir, defaultKeystorePath(), vault);
+    } catch {
+        keys = new KeyDirectory([]);
+    }
+    for (const warning of keys.warnings) stderr.write(`Warning: ${warning}\n`);
+    return registryName(text, keys, undefined, await registryKeys(registry));
+}
+
 async function initCommand(dir: string, args: string[], prompter: Prompter): Promise<number> {
     const parsed = parseArgs(args, ['--release', '--catalog', '--version', '--registry', '--param'], []);
     atMost(parsed, 0);
@@ -190,9 +217,10 @@ async function initCommand(dir: string, args: string[], prompter: Prompter): Pro
     let fetched: string | undefined;
     try {
         if (catalogName !== undefined) {
+            const registry = openRegistry(registryFlag);
             const resolved = await resolveCatalogInRegistry(
-                openRegistry(registryFlag),
-                catalogName,
+                registry,
+                await catalogInRegistry(registry, catalogName, dir),
                 versionSelector !== undefined ? { version: versionSelector } : {},
             );
             if (resolved === undefined) throw new Error(`catalog '${catalogName}' is not in the registry`);
@@ -374,7 +402,8 @@ async function pullShippedCatalogs(dir: string, registryFlag: string | undefined
         const current = parseReleaseFile(text);
         const m = current.manifest;
         const major = Number(m.version.split('.')[0]);
-        const newer = await resolveCatalogInRegistry(registry, m.name, {
+        // its package is under its author's key, its path and its id, all in the file
+        const newer = await resolveCatalogInRegistry(registry, nameOfRelease(current), {
             catalogId: m.catalog,
             afterRelease: m.release,
             ...(!allowMajor && Number.isSafeInteger(major) ? { maxMajor: major } : {}),

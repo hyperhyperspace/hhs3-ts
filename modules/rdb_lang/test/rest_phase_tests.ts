@@ -33,20 +33,20 @@ async function createEnv() {
     const admin = await newIdentity();
     const env = await createLangEnv({ vars: { admin, me: admin } });
     await env.run(`
-        CREATE SCHEMA test:users_schema BY $admin AS (
+        CREATE SCHEMA $admin:test/users_schema AS (
           TABLE caps (label string PUB) ALLOW all IF true
         );
-        CREATE SCHEMA shop BY $admin AS (
+        CREATE SCHEMA $admin:shop AS (
           TABLE products (
             sku string PUB READONLY,
             name string
           ) ALLOW all IF true
         );
-        CREATE CATALOG shop_catalog VERSION '1.0.0' AS (
-          TABLEGROUP users USING SCHEMA test:users_schema,
-          TABLEGROUP shop_prod USING SCHEMA shop BIND users => users
+        CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (
+          TABLEGROUP users USING SCHEMA $me:test/users_schema,
+          TABLEGROUP shop_prod USING SCHEMA $me:shop BIND users => users
         );
-        CREATE DATABASE app SEED 'app-seed' USING CATALOG shop_catalog;
+        CREATE DATABASE app SEED 'app-seed' USING CATALOG $me:shop_catalog;
     `);
     return {
         env,
@@ -63,8 +63,8 @@ async function createEnv() {
 
 // Releases `body` as `version` and deploys it into `db`.
 async function releaseAndDeploy(env: LangEnv, version: string, body: string, db = 'app', by = ''): Promise<void> {
-    await env.run(`ALTER CATALOG shop_catalog VERSION '${version}' AS (${body}) ${by};`);
-    await env.run(`UPDATE CATALOG shop_catalog TO '${version}' ON ${db} ${by};`);
+    await env.run(`ALTER CATALOG $me:shop_catalog VERSION '${version}' AS (${body}) ${by};`);
+    await env.run(`UPDATE CATALOG $me:shop_catalog TO '${version}' ON ${db} ${by};`);
 }
 
 function dumpLoaders(env: LangEnv) {
@@ -181,7 +181,7 @@ export const restPhaseTests = {
             name: '[REST01] CREATE DATABASE returns a create plan whose afterCreate creates the member groups',
             invoke: async () => {
                 const { ctx, lang, catalog } = await createEnv();
-                const result = await execute(await parseBind('CREATE DATABASE app2 USING CATALOG shop_catalog;', lang));
+                const result = await execute(await parseBind('CREATE DATABASE app2 USING CATALOG $me:shop_catalog;', lang));
                 assertTrue(result.ok && result.value.kind === 'create-plan', 'database create returns a plan');
                 if (!result.ok || result.value.kind !== 'create-plan' || result.value.plan.kind !== 'create-database') return;
                 const plan = result.value.plan;
@@ -199,14 +199,14 @@ export const restPhaseTests = {
             name: '[REST01b] a release adding a group deploys a new member, and the database dump replays',
             invoke: async () => {
                 const { env, db, admin } = await createEnv();
-                await env.run(`CREATE SCHEMA notes BY $admin AS (TABLE notes (text string) ALLOW all IF true);`);
-                await releaseAndDeploy(env, '1.1.0', 'ADD TABLEGROUP notes USING SCHEMA notes BIND shop => shop_prod');
+                await env.run(`CREATE SCHEMA $admin:notes AS (TABLE notes (text string) ALLOW all IF true);`);
+                await releaseAndDeploy(env, '1.1.0', 'ADD TABLEGROUP notes USING SCHEMA $me:notes BIND shop => shop_prod');
                 const names = await db.getMemberGroupNames();
                 assertEquals([...names.keys()].sort().join(','), 'notes,shop_prod,users', 'the new group is a member');
                 await env.run("INSERT INTO notes.notes (text) VALUES ('hi');");
 
                 const dump = await dumpDatabase(db, dumpLoaders(env));
-                assertTrue(dump.includes('CREATE CATALOG shop_catalog'), 'dump includes CREATE CATALOG');
+                assertTrue(/CREATE CATALOG #\S+:shop_catalog/.test(dump), 'dump includes CREATE CATALOG, under its key');
                 assertTrue(dump.includes("ALTER CATALOG #") && dump.includes('ADD TABLEGROUP notes'), 'dump includes the release');
                 assertTrue(dump.indexOf('CREATE CATALOG') < dump.indexOf('CREATE DATABASE app'), 'the catalog comes first');
                 assertTrue(dump.includes('UPDATE CATALOG #') && dump.includes(`ON #${db.getId()}`), 'dump includes the deploy');
@@ -227,13 +227,13 @@ export const restPhaseTests = {
             name: '[REST01c] a database with creators requires BY on UPDATE CATALOG; the dump carries CREATORS and BY',
             invoke: async () => {
                 const { env, admin } = await createEnv();
-                await env.run('CREATE DATABASE gated USING CATALOG shop_catalog CREATORS ($admin) BY $admin;');
-                await env.run("ALTER SCHEMA shop AS (ADD COLUMN products.price integer DEFAULT 0);");
-                await env.run("ALTER CATALOG shop_catalog VERSION '1.1.0' AS (UPDATE SCHEMA shop TO LATEST ON shop_prod);");
+                await env.run('CREATE DATABASE gated USING CATALOG $admin:shop_catalog CREATORS ($admin) BY $admin;');
+                await env.run("ALTER SCHEMA $me:shop AS (ADD COLUMN products.price integer DEFAULT 0);");
+                await env.run("ALTER CATALOG $me:shop_catalog VERSION '1.1.0' AS (UPDATE SCHEMA $me:shop TO LATEST ON shop_prod);");
 
-                const unsigned = await env.fail("UPDATE CATALOG shop_catalog TO '1.1.0' ON gated BY NOBODY;");
+                const unsigned = await env.fail("UPDATE CATALOG $me:shop_catalog TO '1.1.0' ON gated BY NOBODY;");
                 assertTrue(unsigned.includes('requires an author'), unsigned);
-                const [deployed] = await env.run("UPDATE CATALOG shop_catalog TO '1.1.0' ON gated BY $admin;");
+                const [deployed] = await env.run("UPDATE CATALOG $me:shop_catalog TO '1.1.0' ON gated BY $admin;");
                 assertTrue(deployed.kind === 'update-catalog' && deployed.update.deployed.length === 1, 'the signed deploy succeeds');
 
                 const gated = await env.database('gated');
@@ -261,13 +261,13 @@ export const restPhaseTests = {
                 );`, lang));
                 assertTrue(bundle.ok && bundle.value.kind === 'bundle', 'bundle succeeds');
 
-                const alter = await execute(await parseBind("ALTER SCHEMA shop AS (ADD COLUMN products.price integer DEFAULT 0);", lang));
+                const alter = await execute(await parseBind("ALTER SCHEMA $me:shop AS (ADD COLUMN products.price integer DEFAULT 0);", lang));
                 assertTrue(alter.ok && alter.value.kind === 'alter-schema', 'alter succeeds');
 
-                const allowAlter = await execute(await parseBind("ALTER SCHEMA shop AS (SET ALLOW RULES products (ALLOW all IF true));", lang));
+                const allowAlter = await execute(await parseBind("ALTER SCHEMA $me:shop AS (SET ALLOW RULES products (ALLOW all IF true));", lang));
                 assertTrue(allowAlter.ok && allowAlter.value.kind === 'alter-schema', 'allow rules alter succeeds');
 
-                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA shop TO LATEST ON shop_prod');
+                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA $me:shop TO LATEST ON shop_prod');
 
                 const select = await execute(await parseBind("SELECT sku, price FROM shop_prod.products WHERE sku = 'A';", lang));
                 assertTrue(select.ok && select.value.kind === 'select', 'select after deploy succeeds');
@@ -293,8 +293,8 @@ export const restPhaseTests = {
                 assertTrue(insert.ok && insert.value.kind === 'insert', 'insert succeeds');
                 if (!insert.ok || insert.value.kind !== 'insert') return;
 
-                await env.run('ALTER SCHEMA shop AS (ADD COLUMN products.tag string NULL);');
-                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA shop TO LATEST ON shop_prod');
+                await env.run('ALTER SCHEMA $me:shop AS (ADD COLUMN products.tag string NULL);');
+                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA $me:shop TO LATEST ON shop_prod');
 
                 const select = await execute(await parseBind("SELECT * FROM shop_prod.products WHERE sku = 'A';", lang));
                 assertTrue(select.ok && select.value.kind === 'select', 'select succeeds');
@@ -395,14 +395,14 @@ export const restPhaseTests = {
                 assertTrue(renderedMigration.includes('SET ALLOW RULES products'), 'rendered migration uses SET ALLOW RULES syntax');
                 assertTrue(parseStatement(renderedMigration).ok, 'rendered migration parses');
 
-                const alter = await execute(await parseBind('ALTER SCHEMA shop AS (ADD COLUMN products.note string NULL);', lang));
+                const alter = await execute(await parseBind('ALTER SCHEMA $me:shop AS (ADD COLUMN products.note string NULL);', lang));
                 assertTrue(alter.ok && alter.value.kind === 'alter-schema', 'alter for schema dump succeeds');
                 const schemaDump = await dumpSchema(schema);
                 assertTrue(!schemaDump.includes('#unknown'), 'schema dump does not use unknown schema ref');
                 assertTrue(schemaDump.includes('-- shop\n'), 'schema dump includes schema name comment');
                 assertTrue(schemaDump.includes(`ALTER SCHEMA #${schema.getId()} VERSION '0.0.2' AS (`), 'schema dump uses schema hash ref and the default next-patch version');
                 assertTrue(schemaDump.includes('ADD COLUMN products."note" string NULL'), 'schema dump includes alter migration');
-                const noted = await execute(await parseBind("ALTER SCHEMA shop AS (ADD COLUMN products.memo string NULL) NOTE 'v3: it''s a memo';", lang));
+                const noted = await execute(await parseBind("ALTER SCHEMA $me:shop AS (ADD COLUMN products.memo string NULL) NOTE 'v3: it''s a memo';", lang));
                 assertTrue(noted.ok && noted.value.kind === 'alter-schema', 'alter with NOTE succeeds');
                 assertTrue((await dumpSchema(schema)).includes(") NOTE 'v3: it''s a memo'"),
                     'the executed NOTE is stored on the update and dumped');
@@ -460,15 +460,15 @@ export const restPhaseTests = {
                 assertTrue(hasLine(`DELETE FROM products WHERE rowId = #${insert.value.rowId}`), 'dumped anonymous delete includes causal AT');
 
                 await env.run(`
-                    CREATE SCHEMA test:members BY $admin AS (
+                    CREATE SCHEMA $admin:test/members AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE notes (body string)
                     );
-                    CREATE CATALOG members_catalog VERSION '1.0.0' AS (
-                      TABLEGROUP members USING SCHEMA test:members USING IDENTITIES identities
+                    CREATE CATALOG $me:members_catalog VERSION '1.0.0' AS (
+                      TABLEGROUP members USING SCHEMA $me:test/members USING IDENTITIES identities
                         WITH ROWS (identities (keyId = $admin, publicKey = publicKey($admin)))
                     );
-                    CREATE DATABASE members_db USING CATALOG members_catalog;
+                    CREATE DATABASE members_db USING CATALOG $me:members_catalog;
                     INSERT INTO members.notes (body) VALUES ('hi');
                 `);
                 const signedLines = (await dumpGroup(await env.group('members'))).split('\n');
@@ -486,7 +486,7 @@ export const restPhaseTests = {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA users_schema BY $dev AS (
+                    CREATE SCHEMA $dev:users_schema AS (
                       TABLE identities (
                         keyId string PUB READONLY,
                         publicKey string PUB READONLY,
@@ -517,8 +517,8 @@ export const restPhaseTests = {
                 assertTrue(!renderedSchema.includes("grantee = '$author'"), 'rendered schema does not quote $author');
 
                 await env.run(`
-                    CREATE CATALOG users_catalog VERSION '1.0.0' PARAMS (:owner identity) AS (
-                      TABLEGROUP users USING SCHEMA users_schema
+                    CREATE CATALOG $me:users_catalog VERSION '1.0.0' PARAMS (:owner identity) AS (
+                      TABLEGROUP users USING SCHEMA $me:users_schema
                         USING IDENTITIES identities
                         WITH ROWS (
                           identities (keyId = $admin, publicKey = publicKey($admin), name = 'Admin'),
@@ -526,7 +526,7 @@ export const restPhaseTests = {
                           caps (label = 'owner', grantee = :owner)
                         )
                     );
-                    CREATE DATABASE users_db USING CATALOG users_catalog WITH PARAMS (:owner = $admin);
+                    CREATE DATABASE users_db USING CATALOG $me:users_catalog WITH PARAMS (:owner = $admin);
                 `);
                 const catalog = await env.catalog('users_catalog');
                 const def = catalog.createOp.add![0];
@@ -572,7 +572,7 @@ export const restPhaseTests = {
                 const env = await createLangEnv({ vars: { admin, me: admin, bare: { kind: 'key-id', keyId: admin.keyId } } });
 
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'test:bare_schema',
+                    name: 'test/bare_schema',
                     author: admin,
                     tables: [{
                         name: 'identities',
@@ -585,14 +585,14 @@ export const restPhaseTests = {
                 });
                 env.lang.registerSchema('bare_schema', await env.ctx.createObject(schemaInit) as RSchemaImpl);
 
-                const bare = await env.fail(`CREATE CATALOG c VERSION '1.0.0' AS (
-                    TABLEGROUP bad_users USING SCHEMA bare_schema
+                const bare = await env.fail(`CREATE CATALOG $me:c VERSION '1.0.0' AS (
+                    TABLEGROUP bad_users USING SCHEMA $me:test/bare_schema
                       WITH ROWS (identities (keyId = $bare, publicKey = publicKey($bare)))
                 );`);
                 assertTrue(bare.includes('publicKey() requires'), bare);
 
-                const undeclared = await env.fail(`CREATE CATALOG c VERSION '1.0.0' AS (
-                    TABLEGROUP users USING SCHEMA bare_schema WITH ROWS (identities (keyId = :who))
+                const undeclared = await env.fail(`CREATE CATALOG $me:c VERSION '1.0.0' AS (
+                    TABLEGROUP users USING SCHEMA $me:test/bare_schema WITH ROWS (identities (keyId = :who))
                 );`);
                 assertTrue(undeclared.includes("param ':who' is not declared"), undeclared);
 
@@ -605,7 +605,7 @@ export const restPhaseTests = {
             invoke: async () => {
                 const { lang } = await createEnv();
                 const plan = async () => {
-                    const result = await execute(await parseBind("CREATE DATABASE app2 SEED 'db-seed-fixed' USING CATALOG shop_catalog;", lang));
+                    const result = await execute(await parseBind("CREATE DATABASE app2 SEED 'db-seed-fixed' USING CATALOG $me:shop_catalog;", lang));
                     if (!result.ok || result.value.kind !== 'create-plan') throw new Error('database create failed');
                     return json.toStringNormalized(result.value.plan.payload as unknown as json.Literal);
                 };
@@ -625,12 +625,12 @@ export const restPhaseTests = {
             invoke: async () => {
                 const { env, db, lang } = await createEnv();
                 await execute(await parseBind("INSERT INTO shop_prod.products (sku, name) VALUES ('A', 'Widget');", lang));
-                await execute(await parseBind('ALTER SCHEMA shop AS (ADD COLUMN products.note string NULL);', lang));
+                await execute(await parseBind('ALTER SCHEMA $me:shop AS (ADD COLUMN products.note string NULL);', lang));
 
                 const loaders = dumpLoaders(env);
                 const fullDump = await dumpDatabase(db, { ...loaders, mode: 'full' });
                 assertTrue(fullDump.includes("SEED 'app-seed'"), 'full dump includes database SEED');
-                assertTrue(fullDump.indexOf('CREATE SCHEMA shop') < fullDump.indexOf('CREATE CATALOG'), 'schemas before the catalog');
+                assertTrue(fullDump.indexOf('CREATE SCHEMA $me:shop') < fullDump.indexOf('CREATE CATALOG'), 'schemas before the catalog');
                 assertTrue(fullDump.indexOf('TABLEGROUP users') < fullDump.indexOf('TABLEGROUP shop_prod'), 'users before shop_prod');
                 assertTrue(fullDump.includes('BIND users => users'), 'full BIND by definition name');
                 assertTrue(fullDump.indexOf('CREATE DATABASE app') < fullDump.indexOf('USE DATABASE'), 'USE DATABASE follows CREATE DATABASE');
@@ -638,10 +638,12 @@ export const restPhaseTests = {
 
                 const schemaDump = await dumpDatabase(db, { ...loaders, mode: 'schema' });
                 assertTrue(!schemaDump.includes("SEED 'app-seed'"), 'schema dump omits database SEED');
-                assertTrue(schemaDump.includes('CREATE DATABASE app USING CATALOG shop_catalog'), 'schema dump names the catalog');
-                assertTrue(schemaDump.includes('TABLEGROUP shop_prod USING SCHEMA shop'), 'schema dump names the schema');
+                // a database's create is not signed, so the dump says whose catalog it is
+                const catalogKey = (await env.catalog('shop_catalog')).getAuthor();
+                assertTrue(schemaDump.includes(`CREATE DATABASE app USING CATALOG #${catalogKey}:shop_catalog`), `schema dump names the catalog, with its key:\n${schemaDump}`);
+                assertTrue(schemaDump.includes(`TABLEGROUP shop_prod USING SCHEMA #${catalogKey}:shop`), 'schema dump names the schema, with its key');
                 assertTrue(!schemaDump.includes('INSERT INTO'), 'schema dump omits row ops');
-                assertTrue(schemaDump.includes('CREATE SCHEMA shop'), 'schema dump includes schema DDL');
+                assertTrue(schemaDump.includes(`CREATE SCHEMA #${catalogKey}:shop`), 'schema dump includes schema DDL');
                 const alterStmt = schemaDump.split('\n\n').find((s) =>
                     s.includes('ALTER SCHEMA #') && s.includes('ADD COLUMN products."note" string NULL'));
                 assertTrue(alterStmt !== undefined && alterStmt.includes(' AT {#'), 'schema dump alter keeps causal AT');
@@ -661,8 +663,8 @@ export const restPhaseTests = {
                 );`, lang));
                 assertTrue(bundle.ok && bundle.value.kind === 'bundle', 'bundle succeeds');
 
-                await env.run('ALTER SCHEMA shop AS (ADD COLUMN products.note string NULL);');
-                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA shop TO LATEST ON shop_prod');
+                await env.run('ALTER SCHEMA $me:shop AS (ADD COLUMN products.note string NULL);');
+                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA $me:shop TO LATEST ON shop_prod');
 
                 await env.run("INSERT INTO users.caps (label) VALUES ('x');");
                 const updateRef = await execute(await parseBind('UPDATE REF users TO LATEST ON shop_prod;', lang));
@@ -695,8 +697,8 @@ export const restPhaseTests = {
             invoke: async () => {
                 const { env, db, admin, schema, group, usersGroup, catalog } = await createEnv();
                 await env.run("INSERT INTO shop_prod.products (sku, name) VALUES ('A', 'Widget');");
-                await env.run('ALTER SCHEMA shop AS (ADD COLUMN products.note string NULL) BY $admin;');
-                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA shop TO LATEST ON shop_prod', 'app', 'BY $admin');
+                await env.run('ALTER SCHEMA $admin:shop AS (ADD COLUMN products.note string NULL) BY $admin;');
+                await releaseAndDeploy(env, '1.1.0', 'UPDATE SCHEMA $me:shop TO LATEST ON shop_prod', 'app', 'BY $admin');
 
                 const aliases = new TestAliasContext(new Map([[admin.keyId, 'admin']]));
                 const dump = await dumpDatabase(db, {
@@ -732,7 +734,7 @@ export const restPhaseTests = {
                 const { env, lang } = await createEnv();
 
                 await env.run(`
-                    CREATE SCHEMA finance BY $admin AS (
+                    CREATE SCHEMA $admin:finance AS (
                       TABLE ledger (
                         seq bigint PUB READONLY,
                         memo string(8),
@@ -753,8 +755,8 @@ export const restPhaseTests = {
                 assertTrue(parseStatement(rendered).ok, 'rendered precise schema re-parses');
 
                 await env.run(`
-                    CREATE CATALOG fin VERSION '1.0.0' AS (TABLEGROUP fin_prod USING SCHEMA finance);
-                    CREATE DATABASE fin_db USING CATALOG fin;
+                    CREATE CATALOG $me:fin VERSION '1.0.0' AS (TABLEGROUP fin_prod USING SCHEMA $me:finance);
+                    CREATE DATABASE fin_db USING CATALOG $me:fin;
                 `);
 
                 // canonical string carriers survive a full insert -> select round-trip exactly
@@ -813,14 +815,14 @@ export const restPhaseTests = {
                 const { env, lang } = await createEnv();
 
                 await env.run(`
-                    CREATE SCHEMA docs BY $admin AS (
+                    CREATE SCHEMA $admin:docs AS (
                       TABLE notes (
                         slug string PUB READONLY,
                         body json DEFAULT JSON '{"tags":[],"v":0}'
                       ) ALLOW all IF true
                     );
-                    CREATE CATALOG docs_catalog VERSION '1.0.0' AS (TABLEGROUP docs_prod USING SCHEMA docs);
-                    CREATE DATABASE docs_db USING CATALOG docs_catalog;
+                    CREATE CATALOG $me:docs_catalog VERSION '1.0.0' AS (TABLEGROUP docs_prod USING SCHEMA $me:docs);
+                    CREATE DATABASE docs_db USING CATALOG $me:docs_catalog;
                 `);
                 const group = await env.group('docs_prod');
 
@@ -908,15 +910,15 @@ export const restPhaseTests = {
             invoke: async () => {
                 const { env, lang } = await createEnv();
                 await env.run(`
-                    CREATE SCHEMA docs BY $admin AS (
+                    CREATE SCHEMA $admin:docs AS (
                       TABLE notes (
                         title string NULL,
                         memo string NULL,
                         tag string NULL DEFAULT 'none'
                       ) ALLOW all IF true
                     );
-                    CREATE CATALOG docs_catalog VERSION '1.0.0' AS (TABLEGROUP docs_prod USING SCHEMA docs);
-                    CREATE DATABASE docs_db USING CATALOG docs_catalog;
+                    CREATE CATALOG $me:docs_catalog VERSION '1.0.0' AS (TABLEGROUP docs_prod USING SCHEMA $me:docs);
+                    CREATE DATABASE docs_db USING CATALOG $me:docs_catalog;
                 `);
                 const group = await env.group('docs_prod');
 
@@ -995,15 +997,15 @@ export const restPhaseTests = {
             invoke: async () => {
                 const { env, lang } = await createEnv();
                 await env.run(`
-                    CREATE SCHEMA docs BY $admin AS (
+                    CREATE SCHEMA $admin:docs AS (
                       TABLE notes (
                         title string PUB,
                         memo string NULL,
                         tag string NULL DEFAULT 'none'
                       ) ALLOW all IF true
                     );
-                    CREATE CATALOG docs_catalog VERSION '1.0.0' AS (TABLEGROUP docs_prod USING SCHEMA docs);
-                    CREATE DATABASE docs_db USING CATALOG docs_catalog;
+                    CREATE CATALOG $me:docs_catalog VERSION '1.0.0' AS (TABLEGROUP docs_prod USING SCHEMA $me:docs);
+                    CREATE DATABASE docs_db USING CATALOG $me:docs_catalog;
                     INSERT INTO docs_prod.notes (title, memo, tag) VALUES ('value', 'm', 'x');
                     INSERT INTO docs_prod.notes (title) VALUES ('never');
                     INSERT INTO docs_prod.notes (title, memo, tag) VALUES ('nulled', NULL, NULL);
@@ -1028,7 +1030,7 @@ export const restPhaseTests = {
 
                 // an allow rule: one error for both forms
                 const inRule = (condition: string) => env.fail(`
-                    CREATE SCHEMA ruled BY $admin AS (
+                    CREATE SCHEMA $admin:ruled AS (
                       TABLE t (a string NULL READONLY) ALLOW insert IF ${condition}
                     );`);
                 const isNullError = await inRule('a IS NULL');
@@ -1037,7 +1039,7 @@ export const restPhaseTests = {
 
                 // an EXISTS filter takes neither
                 const inExists = (filter: string) => env.fail(`
-                    CREATE SCHEMA gated BY $admin AS (
+                    CREATE SCHEMA $admin:gated AS (
                       TABLE caps (label string PUB, memo string NULL PUB) ALLOW all IF true,
                       TABLE t (a string) ALLOW insert IF EXISTS (caps WHERE ${filter})
                     );`);

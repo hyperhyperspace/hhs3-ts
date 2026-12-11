@@ -15,21 +15,18 @@ export type SourceKeyLabels = {
     publicKey?(publicKey: string): string | undefined;
 };
 
-export type SourceCreator = { keyId: string; publicKey: string };
-
+// A source writes every schema and catalog by its name: a key and a path, as
+// sourceName gives it. The key in a name is the key that signs, so a source
+// has no BY.
 export type SourceSchema = {
     name: string;
-    // The schema's author, by key id. It is written as `BY $label` when the
-    // labels know the key. A source that names nobody is signed by whoever
-    // releases it.
-    author?: string;
     params?: SchemaParamDecl[];
     hashAlgorithm?: string;
     tables: TableDef[];
 };
 
-// A catalog group by name: its schema by name, and each binding's alias to the
-// name of the group it binds.
+// A catalog group by name: its schema by its name (a key and a path), and each
+// binding's alias to the name of the group it binds.
 export type SourceGroup = {
     name: string;
     schema: string;
@@ -54,7 +51,6 @@ export type SourceFiles = {
 
 export type SourceCatalog = {
     name: string;
-    creators: SourceCreator[];
     seed?: string;
     hashAlgorithm?: string;
     params: CatalogParamDecl[];
@@ -69,19 +65,15 @@ export type SourceGroupOptions = {
     pin?: string;
 };
 
-export function renderSourceCreators(creators: SourceCreator[], labels?: SourceKeyLabels): string {
-    if (creators.length === 0) return '';
-    const names = creators.map((c) => {
-        const label = labels?.keyId?.(c.keyId) ?? labels?.publicKey?.(c.publicKey);
-        return label !== undefined ? `$${label}` : `publicKey(${renderLiteral(c.publicKey)})`;
-    });
-    return `CREATORS (${names.join(', ')})`;
+// The name `path` under the key `owner`, as a source writes it: the key by
+// its label when the labels know it, and by its id otherwise.
+export function sourceName(path: string, owner: string, labels?: SourceKeyLabels): string {
+    const label = labels?.keyId?.(owner);
+    return `${label !== undefined ? `$${label}` : `#${owner}`}:${path}`;
 }
 
-export function renderSourceSchema(schema: SourceSchema, labels?: SourceKeyLabels): string {
-    const head = [`CREATE SCHEMA ${renderIdent(schema.name)}`];
-    const author = schema.author === undefined ? undefined : labels?.keyId?.(schema.author);
-    if (author !== undefined) head.push(`BY $${author}`);
+export function renderSourceSchema(schema: SourceSchema): string {
+    const head = [`CREATE SCHEMA ${schema.name}`];
     const params = renderSchemaParamDecls(schema.params);
     if (params.length > 0) head.push(params);
     if (schema.hashAlgorithm !== undefined) head.push(`HASH ALGORITHM ${renderLiteral(schema.hashAlgorithm)}`);
@@ -102,7 +94,7 @@ export function renderSourceParams(params: CatalogParamDecl[]): string {
 
 export function renderSourceGroup(group: SourceGroup, options?: SourceGroupOptions): string {
     const at = options?.pin !== undefined ? ` AT ${options.pin}` : '';
-    const parts = [`${options?.keyword ?? 'TABLEGROUP'} ${renderIdent(group.name)} USING SCHEMA ${renderIdent(group.schema)}${at}`];
+    const parts = [`${options?.keyword ?? 'TABLEGROUP'} ${renderIdent(group.name)} USING SCHEMA ${group.schema}${at}`];
     const bindings = Object.entries(group.bindings ?? {});
     if (bindings.length > 0) {
         parts.push(`BIND ${bindings.map(([alias, name]) => `${renderIdent(alias)} => ${renderIdent(name)}${renderBindingTableMap(group.tableMaps?.[alias])}`).join(', ')}`);
@@ -123,9 +115,7 @@ export function renderSourceGroup(group: SourceGroup, options?: SourceGroupOptio
 }
 
 export function renderSourceCatalog(catalog: SourceCatalog, labels?: SourceKeyLabels): string {
-    const head = [`CREATE CATALOG ${renderIdent(catalog.name)}`];
-    const creators = renderSourceCreators(catalog.creators, labels);
-    if (creators.length > 0) head.push(creators);
+    const head = [`CREATE CATALOG ${catalog.name}`];
     const params = renderSourceParams(catalog.params);
     if (params.length > 0) head.push(params);
     if (catalog.seed !== undefined) head.push(`SEED ${renderLiteral(catalog.seed)}`);

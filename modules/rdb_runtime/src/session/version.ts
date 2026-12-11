@@ -51,7 +51,12 @@ export async function assertHashInScopedDag(
     }
 }
 
+// LATEST in a scope. For a schema referred to by name, it is the latest of that
+// name: the schema's frontier also holds the entries of every other key's fork.
 export async function frontierForScope(scope: VersionScope): Promise<Version> {
+    if (scope.kind === 'schema' && scope.schema !== undefined && scope.line !== undefined) {
+        return (await scope.schema.getLineVersion(scope.line)) ?? version();
+    }
     const object = scope.kind === 'schema'
         ? scope.schema
         : scope.kind === 'group'

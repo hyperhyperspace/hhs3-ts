@@ -11,12 +11,12 @@ import {
 
 import { diffCatalog, type CatalogChange, type Pin } from "./catalog_diff.js";
 import { planImport, type ForkReport } from "./fork.js";
-import type { DevKey } from "./keys.js";
+import type { DevKey, KeyDirectory } from "./keys.js";
 import { tableDifferences, tablesOf, type CatalogModel, type FilesModel, type GroupModel, type SchemaModel, type SourceRule } from "./model.js";
 import { describeRelease, type BaseState, type Released, type ReleaseInfo } from "./released.js";
 import { SOURCE_FILE, UPGRADE_MANUAL_FILE, type RpackImportsLock } from "./project.js";
 import { diffSchemaParams, diffTables, isBreaking, type Refusal } from "./schema_diff.js";
-import { isBlankSql, readNext, SourceError, unitKey, type ReadSource, type Where } from "./source.js";
+import { isBlankSql, namerOf, readNext, SourceError, unitKey, type ReadSource, type Where } from "./source.js";
 
 export type DraftRule = SourceRule;
 
@@ -30,10 +30,12 @@ export type SchemaStep =
         rules: DraftRule[];
         params?: SchemaParamDecl[];
         version: string;
-        // An entry on an imported schema (see fork.ts): the fork's name, absent
-        // for a merge back, where the entry is written, its base, and what
-        // that base is, for showing.
-        imported?: { fork?: string; at: B64Hash[]; base?: B64Hash[]; on: string };
+        // An entry on an imported schema (see fork.ts). `schema` is the name
+        // it is planned for: the fork's, or for a merge back the import's.
+        // `of` is the import, `fork` the fork's name (absent for a merge
+        // back), then where the entry is written, its base, and what that
+        // base is, for showing.
+        imported?: { of: string; fork?: string; at: B64Hash[]; base?: B64Hash[]; on: string };
     };
 
 export type ReleaseDraft = {
@@ -69,6 +71,9 @@ export type DraftInputs = {
     nextText: string | undefined;
     signer: DevKey;
     imports?: RpackImportsLock;
+    // For the names upgrade-manual.sql writes. Without it, a name's key is
+    // the release key or one given by its id.
+    keys?: KeyDirectory;
 };
 
 export class DraftError extends Error {
@@ -78,32 +83,29 @@ export class DraftError extends Error {
     }
 }
 
-// A schema the parents don't have: an import is installed as it is and
-// planned, and any other is created, signed by the release key.
-async function addNewSchema(plan: ReleaseDraft, released: Released, schema: SchemaModel, version: string, breaking: Map<string, string[]>): Promise<void> {
-    if (schema.origin?.kind === 'imported') {
-        await placeImport(plan, released, schema, [], breaking);
-        return;
-    }
-    // A release signs the schemas it creates, so the release key is their author.
+// A schema of the catalog's own that the parents don't have: it is created,
+// signed by the release key.
+function addNewSchema(plan: ReleaseDraft, schema: SchemaModel, version: string): void {
+    // A release signs the schemas it creates, so their names are under its key.
     if (schema.author !== undefined && schema.author !== plan.signer.keyId) {
-        plan.refusals.push({ message: `schema ${schema.name}: it names another author (BY) than the release key '${plan.signer.label}', which signs the schemas a release creates` });
+        plan.refusals.push({ message: `schema ${schema.name}: its name is under another key than the release key '${plan.signer.label}', which signs the schemas a release creates` });
         return;
     }
     plan.schemas.push({ kind: 'create', schema, version });
     plan.pins.set(schema.name, { kind: 'create' });
 }
 
-// Plans an imported schema: its entries are installed in the released replica
-// as their author signed them, and the release pins them, or writes the
-// fork's entry on them (see fork.ts). `pinned` is the parents' pin.
+// Plans one name of an imported schema: the import, or the catalog's fork of
+// it. Its entries are installed in the released replica as their author
+// signed them, and the release pins them, or writes an entry on them (see
+// fork.ts). `pinned` is where the parents have the groups that run the name.
 async function placeImport(plan: ReleaseDraft, released: Released, wanted: SchemaModel, pinned: B64Hash[], breaking: Map<string, string[]>): Promise<void> {
-    if (wanted.origin?.kind !== 'imported') return;
+    if (wanted.origin === undefined || wanted.origin.kind === 'inline') return;
     const name = wanted.name;
     await released.import(wanted.origin.packs);
     const object = (await released.ctx.getObject(wanted.origin.packs[0]!.manifest.schema)) as unknown as RSchemaImpl;
 
-    const placed = await planImport(object, wanted, pinned);
+    const placed = await planImport(object, wanted, pinned, released.keyLabels());
     plan.refusals.push(...placed.refusals);
     plan.warnings.push(...placed.warnings);
     if (placed.report !== undefined) plan.forks.push(placed.report);
@@ -115,7 +117,7 @@ async function placeImport(plan: ReleaseDraft, released: Released, wanted: Schem
         return;
     }
     const { rules, version, ...imported } = placed.entry;
-    plan.schemas.push({ kind: 'update', schema: name, rules, version, imported });
+    plan.schemas.push({ kind: 'update', schema: name, rules, version, imported: { of: wanted.of ?? name, ...imported } });
     plan.pins.set(name, { kind: 'update' });
 }
 
@@ -163,13 +165,15 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
 
     if (plan.first) {
         if (!isBlankSql(inputs.nextText)) refuse(`${UPGRADE_MANUAL_FILE} alters the parents, and the first release has none: leave it empty`);
-        const used = new Set([...desired.groups.values()].map((g) => g.schema));
+        const used = usedNames(desired);
         for (const schema of desired.schemas.values()) {
-            if (!used.has(schema.name)) {
-                refuse(`schema ${schema.name} is used by no group, so no release can ship it`, { ...at(source.locate(unitKey.schema(schema.name))) });
+            if (!used.groups.has(schema.name)) {
+                // an import that only the catalog's fork of it is written on needs no pin
+                if (!used.forked.has(schema.name)) refuse(`schema ${schema.name} is used by no group, so no release can ship it`, { ...at(source.locate(unitKey.schema(schema.name))) });
                 continue;
             }
-            await addNewSchema(plan, released, schema, schemaVersion(schema.name), breaking);
+            if (schema.origin === undefined || schema.origin.kind === 'inline') addNewSchema(plan, schema, schemaVersion(schema.name));
+            else await placeImport(plan, released, schema, [], breaking);
         }
         plan.add = [...desired.groups.values()];
         plan.addFiles = [...desired.files.values()];
@@ -184,6 +188,11 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     const restorable = new Map<string, Awaited<ReturnType<RSchemaImpl['getRestorable']>>>();
     for (const [name, schema] of base.schemas) restorable.set(name, await schema.object.getRestorable(versionOf(...schema.at)));
 
+    // upgrade-manual.sql names schemas as target-catalog.sql does
+    const named = inputs.keys !== undefined
+        ? namerOf({ keys: inputs.keys, me: signer.keyId, known: knownKeys(inputs.imports) }, UPGRADE_MANUAL_FILE)
+        : (() => { throw new DraftError('a release after the first needs the keystore, to read the names in upgrade-manual.sql'); });
+
     let hand;
     try {
         hand = readNext(
@@ -192,6 +201,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
                 const schema = base.schemas.get(name);
                 return schema === undefined ? undefined : { view: schema.view, restorable: restorable.get(name)! };
             },
+            named,
             UPGRADE_MANUAL_FILE,
             (name) => {
                 const p = desired.schemas.get(name)?.params;
@@ -204,31 +214,62 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         return plan;
     }
 
+    // The parents' pin of the groups that run `name` in the source: where its
+    // release starts from. A group that moves from one name of a schema to
+    // another brings the pin it had, so that its schema never moves back.
+    const objectOf = (schema: SchemaModel): B64Hash | undefined =>
+        schema.origin !== undefined && schema.origin.kind !== 'inline' ? schema.origin.packs[0]!.manifest.schema : base.schemas.get(schema.name)?.id;
+    const pinnedFor = (name: string): B64Hash[] => {
+        const object = objectOf(desired.schemas.get(name)!);
+        const hashes = new Set<B64Hash>();
+        for (const group of desired.groups.values()) {
+            if (group.schema !== name) continue;
+            const before = base.groups.get(group.name);
+            // A group the parents have on another schema brings no pin: its
+            // entries are another object's, and the catalog diff refuses the move.
+            if (before === undefined || base.schemas.get(before.model.schema)?.id !== object) continue;
+            for (const pin of before.pins) for (const hash of pin.version) hashes.add(hash);
+        }
+        return [...hashes].sort();
+    };
+    const used = usedNames(desired);
+
+    // The imports, and the catalog's forks of them: each name is planned on its own.
+    for (const wanted of [...desired.schemas.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+        if (wanted.origin === undefined || wanted.origin.kind === 'inline') continue;
+        const name = wanted.name;
+        const where = at(source.locate(unitKey.schema(name)));
+        const importName = wanted.of ?? name;
+        const before = base.schemas.get(name);
+        const handRules = hand.rules.get(name) ?? [];
+        if (inputs.imports?.[importName] === undefined) {
+            refuse(`schema ${importName} is imported in ${SOURCE_FILE} but is not locked in rpack.json`, where);
+        } else if (before !== undefined && wanted.origin.packs[0]!.manifest.schema !== before.id) {
+            refuse(`schema ${name}: the import is another schema (#${wanted.origin.packs[0]!.manifest.schema.slice(0, 8)}) than the one the parents have under that name `
+                + `(#${before.id.slice(0, 8)}), and a schema can't be replaced`, where);
+        } else if (handRules.length > 0) {
+            refuse(`schema ${name} is imported: what the catalog changes in it is stated in ${SOURCE_FILE}, in ALTER SCHEMA ${importName} FORK TO <name>`, { ...at(handRules[0]!.where) });
+        } else if (used.groups.has(name)) {
+            await placeImport(plan, released, wanted, pinnedFor(name), breaking);
+        }
+    }
+
     for (const [name, baseSchema] of [...base.schemas].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-        if (!desired.schemas.has(name)) {
+        const wanted = desired.schemas.get(name);
+        if (wanted === undefined) {
+            // A name may go while its schema stays under another: a fork that
+            // merged back, or an import that only a fork was written on.
+            if ([...desired.schemas.values()].some((other) => objectOf(other) === baseSchema.id)) continue;
             const users = [...base.groups.values()].filter((g) => g.model.schema === name).map((g) => g.model.name);
             refuse(`schema ${name} is missing from ${SOURCE_FILE}${users.length > 0 ? ` (group ${users.join(', ')} uses it)` : ''}; schemas can't be removed`);
             continue;
         }
-        const wanted = desired.schemas.get(name)!;
+        if (wanted.origin !== undefined && wanted.origin.kind !== 'inline') continue;
         const where = at(source.locate(unitKey.schema(name)));
         const handRules = hand.rules.get(name) ?? [];
 
-        if (wanted.origin?.kind === 'imported') {
-            if (inputs.imports?.[name] === undefined) {
-                refuse(`schema ${name} is imported in ${SOURCE_FILE} but is not locked in rpack.json`, where);
-            } else if (wanted.origin.packs[0]!.manifest.schema !== baseSchema.id) {
-                refuse(`schema ${name}: the import is another schema (#${wanted.origin.packs[0]!.manifest.schema.slice(0, 8)}) than the one the parents have under that name `
-                    + `(#${baseSchema.id.slice(0, 8)}), and a schema can't be replaced`, where);
-            } else if (handRules.length > 0) {
-                refuse(`schema ${name} is imported: what the catalog changes in it is stated in ${SOURCE_FILE}, in ALTER SCHEMA ${name} FORK TO <name>`, { ...at(handRules[0]!.where) });
-            } else {
-                await placeImport(plan, released, wanted, baseSchema.at, breaking);
-            }
-            continue;
-        }
-        if (inputs.imports?.[name] !== undefined) {
-            refuse(`schema ${name} was imported; keep IMPORT SCHEMA, and state what the catalog changes in it with ALTER SCHEMA ${name} FORK TO <name> in ${SOURCE_FILE}`, where);
+        if (inputs.imports?.[name] !== undefined || baseSchema.of !== undefined) {
+            refuse(`schema ${name} was imported; keep IMPORT SCHEMA, and state what the catalog changes in it with ALTER SCHEMA ${baseSchema.of ?? name} FORK TO <name> in ${SOURCE_FILE}`, where);
             continue;
         }
         if (wanted.author !== undefined && wanted.author !== baseSchema.author) {
@@ -293,9 +334,11 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         }
         const left = tableDifferences(name, tablesOf(preview.view), wanted.tables);
         if (left.length > 0) throw new DraftError(`the generated rules for ${name} don't reach ${SOURCE_FILE} (a bug in rpack): ${left.join('; ')}`);
-        // Any key may sign an update. One that is not the author's makes a fork.
+        // An update signed by another key than the schema's author would be a
+        // fork, under another name: the source states those with FORK TO.
         if (baseSchema.view.getAuthor() !== signer.keyId) {
-            plan.warnings.push(`schema ${name}: the release key '${signer.label}' is not its author, so its update is a fork that keeps the name`);
+            refuse(`schema ${name}: the release key '${signer.label}' is not its author, so it cannot extend that name`, where);
+            continue;
         }
         plan.schemas.push({
             kind: 'update',
@@ -310,11 +353,14 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     }
 
     for (const schema of desired.schemas.values()) {
-        if (base.schemas.has(schema.name)) continue;
-        await addNewSchema(plan, released, schema, schemaVersion(schema.name), breaking);
+        if (base.schemas.has(schema.name) || (schema.origin !== undefined && schema.origin.kind !== 'inline')) continue;
+        addNewSchema(plan, schema, schemaVersion(schema.name));
     }
 
-    const catalogDiff = diffCatalog(base, desired, plan.pins, source.locate, version);
+    const catalogDiff = diffCatalog(base, desired, plan.pins, source.locate, version, (name) => {
+        const schema = desired.schemas.get(name);
+        return schema === undefined ? undefined : objectOf(schema);
+    });
     plan.refusals.push(...catalogDiff.refusals);
     plan.add = catalogDiff.add;
     plan.addFiles = catalogDiff.addFiles;
@@ -343,6 +389,21 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         refuse(`nothing to release: ${SOURCE_FILE} and ${UPGRADE_MANUAL_FILE} describe ${describeRelease(parents[0])} as it is`);
     }
     return plan;
+}
+
+// The names the groups of a catalog run, and the imports a fork of the
+// catalog's is written on.
+function usedNames(model: CatalogModel): { groups: Set<string>; forked: Set<string> } {
+    return {
+        groups: new Set([...model.groups.values()].map((g) => g.schema)),
+        forked: new Set([...model.schemas.values()].flatMap((s) => (s.of !== undefined ? [s.of] : []))),
+    };
+}
+
+// The keys rpack.json's lock gives by their id: an import locked as
+// `#<key id>:path` is under a key the keystore need not have.
+export function knownKeys(imports: RpackImportsLock | undefined): string[] {
+    return Object.keys(imports ?? {}).filter((name) => name.startsWith('#')).map((name) => name.slice(1, name.indexOf(':')));
 }
 
 function at(where: Where | undefined): { where?: Where } {

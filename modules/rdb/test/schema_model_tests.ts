@@ -62,11 +62,14 @@ async function testNames() {
     assertFalse(isValidName('a.b'), 'qualified name should not be a plain name');
 
     assertTrue(isValidSchemaName('shop'), 'plain schema name should be valid');
-    assertTrue(isValidSchemaName('hhs:users'), 'colon-qualified schema name should be valid');
-    assertTrue(isValidSchemaName('acme:shop_v2'), 'multi-segment schema name should allow underscores and digits');
-    assertFalse(isValidSchemaName('hhs:'), 'trailing colon should be invalid');
-    assertFalse(isValidSchemaName(':users'), 'leading colon should be invalid');
-    assertFalse(isValidSchemaName('hhs:2users'), 'colon segment must start with identifier start');
+    // a name is a path: the key it is under is the key that signs, and is not in it
+    assertTrue(isValidSchemaName('hhs/users'), 'a path with two segments should be valid');
+    assertTrue(isValidSchemaName('acme/shop_v2'), 'a segment should allow underscores and digits');
+    assertTrue(isValidSchemaName('acme/deep/things'), 'a path may have more segments');
+    assertFalse(isValidSchemaName('hhs/'), 'a trailing slash should be invalid');
+    assertFalse(isValidSchemaName('/users'), 'a leading slash should be invalid');
+    assertFalse(isValidSchemaName('hhs/2users'), 'a segment must start with an identifier start');
+    assertFalse(isValidSchemaName('hhs:users'), 'a colon should be invalid: an owner is a key, not a part of the name');
     assertFalse(isValidSchemaName('hhs.users'), 'dot-qualified schema name should be invalid');
 
     assertTrue(isValidTableRef('orders'), 'local ref should be valid');

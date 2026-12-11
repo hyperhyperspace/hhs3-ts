@@ -73,7 +73,7 @@ export async function generateSingleGroupHistory(seed: number, ops: number): Pro
 
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: `parity:schema_${seed}`,
+        name: `parity/schema_${seed}`,
         author: admin,
         tables: [
             open('orders', { customer: { type: 'string' } }),
@@ -221,7 +221,7 @@ export async function generateCrossGroupHistory(seed: number, ops: number): Prom
 
     // foreign schema/group B: orders
     const schemaBInit = await RSchemaImpl.create({
-        name: `parity:xschemaB_${seed}`,
+        name: `parity/xschemaB_${seed}`,
         author: admin,
         tables: [open('orders', { customer: { type: 'string' } })],
     });
@@ -234,7 +234,7 @@ export async function generateCrossGroupHistory(seed: number, ops: number): Prom
 
     // dependent schema/group A: lines with a cross-group FK to B.orders
     const schemaAInit = await RSchemaImpl.create({
-        name: `parity:xschemaA_${seed}`,
+        name: `parity/xschemaA_${seed}`,
         author: admin,
         tables: [open('lines', { order: { type: 'string' }, qty: { type: 'integer' } }, { fks: { order: 'B.orders' } })],
     });
@@ -352,7 +352,7 @@ async function createGroup(
     ctx: RContext, admin: OwnIdentity, name: string, tables: TableDef[], bindings?: { [name: string]: B64Hash },
 ): Promise<{ group: RTableGroupImpl; schema: RSchemaImpl }> {
     const schema = (await ctx.createObject(await RSchemaImpl.create({
-        name: `parity:${name.replace(/-/g, '_')}_schema`,
+        name: `parity/${name.replace(/-/g, '_')}_schema`,
         author: admin,
         tables,
     }))) as RSchemaImpl;

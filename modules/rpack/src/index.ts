@@ -37,13 +37,14 @@ export {
     type VerifyReport,
     type VerifySummary,
     type VerifiedSchema,
+    type ReportOptions,
 } from "./verify.js";
 
 export {
     modelDifferences, paramDifferences, tableDifferences, sameTable, sameParamDecl, groupDifferences, effectiveGroupParams, groupSourceKey, orderByBindings,
     type CatalogModel, type SchemaModel, type SchemaOrigin, type SourceRule, type GroupModel,
 } from "./model.js";
-export { KeyDirectory, createStandIns, replaceKeys, type DevKey, type StandIns } from "./keys.js";
+export { KeyDirectory, createStandIns, replaceKeys, type DevKey, type KeyOrigin, type StandIns } from "./keys.js";
 export {
     readSource, readNext, isBlankSql, formatWhere, SourceError, unitKey,
     type ReadSource, type ReadNext, type HandRule, type SourceIssue, type SourceExpect, type Where, type Locator,
@@ -66,10 +67,13 @@ export {
     RELEASES_DIR, IMPORTS_DIR, WORK_DIR, RELEASED_DIR, BUILD_DIR, STAGE_DIR, GITIGNORE, SCHEMA_GITIGNORE,
     folderVersion, compareFolders, workPath, releasedPath, parseVersionFile, formatVersionFile,
     parseRpackConfig, formatRpackConfig, ConfigError, MemoryProject,
+    PUBLISHERS_FILE, parsePublishers, formatPublishers, invalidPublisherName, readRepository, writeRepository, type Publishers,
     type RegistryReader, type RpackConfig, type RpackImportLock, type RpackImportsLock, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
 export {
-    importSchemaFromRegistry, publishToRegistry, readLockedImports, registryPath, resolveCatalogInRegistry,
+    importSchemaFromRegistry, publishToRegistry, readLockedImports, resolveCatalogInRegistry,
+    hexOf, idOfHex, importFileName, nameDir, nameOfRelease, packageDir, registryFileName, registryKeys, type PackageRef, type RegistryName,
+    indexOfRegistry, listRegistry, readReleaseNamed,
     buildRegistryIndex, formatRegistryIndex, parseRegistryIndex, writeRegistryIndex, REGISTRY_INDEX_FILE, REGISTRY_INDEX_FORMAT,
     type RegistryOptions, type ResolvedRegistryCatalog, type RegistryIndex, type RegistryIndexPackage, type RegistryIndexRelease,
 } from "./registry.js";
@@ -81,7 +85,9 @@ export {
 } from "./schema_pack.js";
 export {
     initProject, newVersion, setBase, statusOf, buildVersion, describeFolder, produceVersion, releaseVersion, logReleases,
-    publishRelease, importSchema, indexRegistry, RpackError,
+    publishRelease, importSchema, indexRegistry, registryName, RpackError,
+    addPublisher, removePublisher, listPublishers,
     type RpackContext, type NewResult, type DraftResult, type BuildResult, type FolderInfo, type ProducedVersion,
     type ReleaseOptions, type ReleaseResult,
 } from "./commands.js";
+export { fileStem, keyOf, keyText, nameText, parseName, pathOf, resolveKey, shownName, wholeKeyId, NameError, type Name, type NameKeys } from "./names.js";

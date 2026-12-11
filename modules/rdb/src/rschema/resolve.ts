@@ -62,8 +62,21 @@ import { SemVer, compareParsedSemver, formatSemver, parseSemver } from "../semve
 
 // The resolved, effective schema at a position.
 
+// A name a schema has entries under: the key that signs them, and their path.
+export type SchemaLine = { author: KeyId; name: string };
+
+// The name an entry is under. `schemaName` is the path in the schema's create,
+// which an entry with no name of its own takes.
+export function lineOf(payload: { author: KeyId; name?: string }, schemaName: string): SchemaLine {
+    return { author: payload.author, name: payload.name ?? schemaName };
+}
+
+export function sameLine(a: SchemaLine, b: SchemaLine): boolean {
+    return a.author === b.author && a.name === b.name;
+}
+
 // A live entry that writes something, as the provenance of a version: which
-// line it is on (its name and its signer) and its schema version.
+// name it is under (its signer and its path) and its schema version.
 export type SchemaContribution = {
     entry: B64Hash;
     name: string;

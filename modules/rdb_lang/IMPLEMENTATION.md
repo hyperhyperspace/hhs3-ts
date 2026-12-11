@@ -57,7 +57,7 @@ Reverse-rendering helpers turn Rdb payloads and DAG histories back into C-SQL te
 - **Source-form renderers (`reverse/source.ts`)** — The inverse of source mode, producing `target-catalog.sql` files for [`rpack`](../rpack): omits `VERSION`, `AT`, and `BY`, renders schemas and bindings by name, and formats keys via a label callback (`$dev`, or `publicKey('...')` when unlabeled). `renderSourceSchema`, `renderSourceTable`, `renderSourceGroup` (also supporting `keyword: 'ADD TABLEGROUP'` and a rendered `pin` for release plans), `renderSourceParam(s)`, `renderSourceCreators`, and `renderSourceCatalog` operate on plain `Source*` descriptions rather than DAG payloads. Parsing and binding the rendered source reproduces the identical schema creates and group definitions (`[CLANG10]`).
 - **Non-statement DAG entries** — Entries that have no standalone C-SQL statement render as `--` SQL comments:
   - Group genesis: `-- TABLEGROUP doc USING SCHEMA ... (created by its database)`
-  - Group schema deploy: `-- deploy hhs:doc TO {#v} (editor 1.1.0)` (annotated when `deployLabels` are provided)
+  - Group schema deploy: `-- deploy hhs/doc TO {#v} (editor 1.1.0)` (annotated when `deployLabels` are provided)
   - Implied catalog schema declaration: `-- declare schemas {#s1, #s2}`
 
 ### Whole-object dumps (`dumpSchema`, `dumpCatalog`, `dumpGroup`, `dumpDatabase`)

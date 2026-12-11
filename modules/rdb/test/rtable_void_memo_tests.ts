@@ -42,7 +42,7 @@ async function createEnv() {
 
     const author = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: 'voidmemo:schema',
+        name: 'voidmemo/schema',
         author: author,
         tables: [pagesTable(), identitiesTableDef()],
     });

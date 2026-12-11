@@ -11,7 +11,7 @@ import { runBin, type Run } from "./run_bin.js";
 
 const hashSuite = createBasicCrypto().hash(HASH_SHA256);
 
-const SOURCE = `CREATE SCHEMA hhs:user BY $dev AS (
+const SOURCE = `CREATE SCHEMA $dev:hhs/user AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -23,7 +23,7 @@ const SOURCE = `CREATE SCHEMA hhs:user BY $dev AS (
   ) CONCURRENT DELETES ALLOW all IF true
 );
 
-CREATE SCHEMA hhs:doc BY $dev AS (
+CREATE SCHEMA $dev:hhs/doc AS (
   TABLE pages (
     title string,
     deleted boolean
@@ -36,14 +36,14 @@ CREATE SCHEMA hhs:doc BY $dev AS (
   ) ALLOW all IF true
 );
 
-CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity) AS (
-  TABLEGROUP user USING SCHEMA hhs:user
+CREATE CATALOG $dev:editor PARAMS (:admin identity) AS (
+  TABLEGROUP user USING SCHEMA $dev:hhs/user
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
       caps (label = 'manager', grantee = :admin)
     ),
-  TABLEGROUP doc USING SCHEMA hhs:doc
+  TABLEGROUP doc USING SCHEMA $dev:hhs/doc
     BIND user => user
     USING IDENTITIES user.identities
 );
@@ -229,22 +229,28 @@ export const stageTests = [
                 const rpack = (at: string, args: string[], input?: string) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
                 const folder = (version: string) => join(server, 'work', version);
 
-                // mb:chat, signed by its author, with a column every message must have
-                ok(await rpack(chat, ['init', '--schema', 'mb:chat', '--key', 'lib']), 'init the schema repository');
-                ok(await rpack(chat, ['new', '1.2.2']), 'new mb:chat 1.2.2');
+                // mb/chat, signed by its author, with a column every message must have
+                ok(await rpack(chat, ['init', '--schema', 'mb/chat', '--key', 'lib']), 'init the schema repository');
+                ok(await rpack(chat, ['new', '1.2.2']), 'new mb/chat 1.2.2');
                 await fs.writeFile(join(chat, 'work', '1.2.2', 'target-schema.sql'),
-                    'CREATE SCHEMA mb:chat AS (\n  TABLE messages (\n    body string,\n    kind string\n  ) ALLOW all IF true\n);\n');
-                ok(await rpack(join(chat, 'work', '1.2.2'), ['release', '--passphrase-stdin'], 'pw\n'), 'release mb:chat 1.2.2');
-                ok(await rpack(chat, ['publish', '--registry', registry]), 'publish mb:chat');
+                    'CREATE SCHEMA $me:mb/chat AS (\n  TABLE messages (\n    body string,\n    kind string\n  ) ALLOW all IF true\n);\n');
+                ok(await rpack(join(chat, 'work', '1.2.2'), ['release', '--passphrase-stdin'], 'pw\n'), 'release mb/chat 1.2.2');
+                ok(await rpack(chat, ['publish', '--registry', registry]), 'publish mb/chat');
 
                 // The catalog: one release per step, each with a row written under it
-                const source = (rules?: string) => `IMPORT SCHEMA mb:chat VERSION '1.2.2';\n\n`
-                    + (rules === undefined ? '' : `ALTER SCHEMA mb:chat FORK TO sb:chat AS (\n  ${rules}\n);\n\n`)
-                    + 'CREATE CATALOG chat_server CREATORS ($dev) AS (\n  TABLEGROUP chat USING SCHEMA mb:chat\n);\n';
+                // The schema is its author's, `$lib:mb/chat`, and the catalog's fork of it is the catalog's own, `$dev:sb/chat`.
+                // The group runs the one it names.
+                const source = (rules?: string) => `IMPORT SCHEMA $lib:mb/chat VERSION '1.2.2';\n\n`
+                    + (rules === undefined ? '' : `ALTER SCHEMA $lib:mb/chat FORK TO $dev:sb/chat AS (\n  ${rules}\n);\n\n`)
+                    + `CREATE CATALOG $dev:chat_server AS (\n  TABLEGROUP chat USING SCHEMA ${rules === undefined ? '$lib:mb/chat' : '$dev:sb/chat'}\n);\n`;
                 const FLAGGED = 'ADD COLUMN messages.flagged boolean DEFAULT false';
                 const release = async (version: string, text: string, samples: string) => {
                     ok(await rpack(server, ['new', version]), `new ${version}`);
-                    if (version === '1.0.0') ok(await rpack(folder(version), ['import', 'mb:chat', '--registry', registry]), 'import mb:chat');
+                    if (version === '1.0.0') {
+                        // `lib` is a key of this keystore, so its label names it for the project with no key id to give
+                        ok(await rpack(server, ['publisher', 'add', 'lib']), 'rpack publisher add lib');
+                        ok(await rpack(folder(version), ['import', 'lib:mb/chat', '--registry', registry]), 'import lib:mb/chat');
+                    }
                     await fs.writeFile(join(folder(version), 'target-catalog.sql'), text);
                     await fs.writeFile(join(folder(version), 'test-data.sql'), samples);
                     const released = await rpack(folder(version), ['release', '--passphrase-stdin'], 'pw\n');
@@ -282,7 +288,7 @@ export const stageTests = [
                 assertEquals(restored.rows['second']!['kind'], 'note', 'the message written while the column was gone reads the backfill');
                 assertEquals(restored.rows['third']!['kind'], 'text', 'and a new message has its own');
 
-                // Merged back: the schema is mb:chat's again, and the backfill is still read
+                // Merged back: the schema is mb/chat's again, and the backfill is still read
                 const merged = await staged('1.3.0');
                 assertTrue(merged.columns.includes('kind') && !merged.columns.includes('flagged'), `upstream's shape: the fork's column is gone (${merged.columns.join(', ')})`);
                 assertEquals(['first', 'second', 'third', 'fourth'].map((body) => merged.rows[body]?.['kind']).join(','), 'text,note,text,text',
@@ -293,13 +299,21 @@ export const stageTests = [
                 // The release files say which line the schema is on
                 const fileOf = async (version: string) => join(server, 'releases', (await fs.readdir(join(server, 'releases'))).filter((n) => n.includes(`-${version}-`))[0]!);
                 const onFork = await rpack(server, ['verify', await fileOf('1.2.0')]);
-                assertTrue(onFork.stdout.includes('schema   sb:chat 1.2.4, on mb:chat 1.2.2 '), `verify shows the fork by its name and what it is on (${onFork.stdout}${onFork.stderr})`);
+                assertTrue(onFork.stdout.includes('schema   $dev:sb/chat 1.2.4, on $lib:mb/chat 1.2.2 ') && onFork.stdout.startsWith('release  $dev:chat_server 1.2.0 '),
+                    `verify shows the fork by its name and what it is on, each key by the keystore's label (${onFork.stdout}${onFork.stderr})`);
                 const inspected = await rpack(server, ['inspect', await fileOf('1.2.0')]);
-                assertTrue(inspected.code === 0 && /1\.2\.3\s+sb:chat\s+[0-9a-f]{8}\s+signed #\S{8}\s+discarded/.test(inspected.stdout)
-                    && /1\.2\.4\s+sb:chat\s+[0-9a-f]{8}\s+signed #\S{8}\s+base 1\.2\.2, pinned/.test(inspected.stdout),
+                assertTrue(inspected.code === 0 && /1\.2\.3\s+\$dev:sb\/chat\s+[0-9a-f]{8}\s+discarded/.test(inspected.stdout)
+                    && /1\.2\.4\s+\$dev:sb\/chat\s+[0-9a-f]{8}\s+base 1\.2\.2, pinned/.test(inspected.stdout) && /1\.2\.2\s+\$lib:mb\/chat\s+[0-9a-f]{8}/.test(inspected.stdout),
                     `rpack inspect lists the schema's entries, the fork's too (${inspected.stdout}${inspected.stderr})`);
                 const back = await rpack(server, ['verify', await fileOf('1.3.0')]);
-                assertTrue(back.stdout.includes('schema   mb:chat 1.2.2 '), `and the schema on its own line again after the merge (${back.stdout}${back.stderr})`);
+                assertTrue(back.stdout.includes('schema   $lib:mb/chat 1.2.2 '), `and the schema on its own line again after the merge (${back.stdout}${back.stderr})`);
+                // With no keystore to read, the repository's publishers still name the keys in it...
+                const noKeys = join(dir, 'missing', 'keys.json');
+                const inRepo = await runBin('rpack', ['-C', server, '--keystore', noKeys, 'verify', await fileOf('1.3.0')]);
+                assertTrue(inRepo.code === 0 && inRepo.stdout.includes('schema   $lib:mb/chat 1.2.2 '), `verify needs no keystore (${inRepo.stdout}${inRepo.stderr})`);
+                // ...and outside it, with no names at all, a key is shown by the start of its id
+                const bare = await runBin('rpack', ['-C', dir, '--keystore', noKeys, 'verify', await fileOf('1.3.0')]);
+                assertTrue(bare.code === 0 && /schema   #\S{8}:mb\/chat 1\.2\.2 /.test(bare.stdout), `nor any name (${bare.stdout}${bare.stderr})`);
             } finally {
                 await fs.rm(dir, { recursive: true, force: true });
             }

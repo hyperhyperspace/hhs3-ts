@@ -68,7 +68,7 @@ A **schema** defines tables, typed columns (`string`, `integer`, `float`, `boole
 Schemas are instantiated as **table groups** inside a **catalog**. A table group is the unit of multi-table atomicity (`BUNDLE`), consistent snapshots, and modular composition. Using **`BIND`**, one group can reference another — letting independent schemas share an identity and capability system without coupling their definitions (adapted from [`examples/editor_with_attachs.sql`](./examples/editor_with_attachs.sql)):
 
 ```tsql
-CREATE SCHEMA hhs:user BY $admin VERSION '1.0.0' AS (
+CREATE SCHEMA $admin:hhs/user VERSION '1.0.0' AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -84,7 +84,7 @@ CREATE SCHEMA hhs:user BY $admin VERSION '1.0.0' AS (
                  OR EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );
 
-CREATE SCHEMA hhs:doc BY $admin VERSION '1.0.0' AS (
+CREATE SCHEMA $admin:hhs/doc VERSION '1.0.0' AS (
   TABLE pages (
     title string,
     deleted boolean
@@ -93,16 +93,16 @@ CREATE SCHEMA hhs:doc BY $admin VERSION '1.0.0' AS (
     ALLOW DELETE IF FALSE
 );
 
-CREATE CATALOG editor CREATORS ($admin) VERSION '1.0.0'
+CREATE CATALOG $admin:editor VERSION '1.0.0'
   PARAMS (:admin identity)
 AS (
-  TABLEGROUP user USING SCHEMA hhs:user AT LATEST
+  TABLEGROUP user USING SCHEMA $admin:hhs/user AT LATEST
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
       caps (label = 'manager', grantee = :admin)
     ),
-  TABLEGROUP doc USING SCHEMA hhs:doc AT LATEST
+  TABLEGROUP doc USING SCHEMA $admin:hhs/doc AT LATEST
     BIND user => user
     USING IDENTITIES user.identities
     ALLOW UPDATE REF user IF EXISTS (user.caps WHERE user.caps.grantee = $author),

@@ -6,6 +6,9 @@ export type TokenKind =
     | 'variable'
     | 'param'
     | 'hash'
+    // `$label:path` or `#keyid:path`: the name of a schema or a catalog,
+    // with the key it is under.
+    | 'name'
     | 'string'
     | 'number'
     | 'operator'

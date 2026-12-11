@@ -11,7 +11,7 @@ import { json } from "@hhs3/json";
 import {
     DEFAULT_CONCURRENT_DELETES, defaultRestrictionRule,
     type CatalogFilesDef, type CatalogGroupDef, type CatalogParamDecl, type ColumnDef, type FKs, type MigrationRule, type Predicate,
-    type RSchemaView, type SchemaCreator, type SchemaParamDecl, type TableDef,
+    type RSchemaView, type SchemaParamDecl, type TableDef,
 } from "@hhs3/rdb";
 import type { SourceFiles, SourceGroup } from "@hhs3/rdb_lang";
 
@@ -23,25 +23,29 @@ export type SourceRule = { rule: MigrationRule; where?: Where };
 
 export type SchemaOrigin =
     | { kind: 'inline' }
+    // An import: the versions IMPORT SCHEMA lists, and the release file of
+    // each, from imports/.
+    | { kind: 'imported'; versions: string[]; packs: SchemaReleaseFile[] }
+    // The catalog's own fork of an import: the imported versions it is on, and
+    // the rules of its ALTER SCHEMA ... FORK TO, as the source has them.
     | {
-        kind: 'imported';
-        // The versions IMPORT SCHEMA lists, and the release file of each, from imports/.
+        kind: 'fork';
         versions: string[];
         packs: SchemaReleaseFile[];
         // The imported versions alone, before any rule of the catalog's.
         upstream: { tables: Map<string, TableDef>; params: Map<string, SchemaParamDecl> };
-        // The rules of its ALTER SCHEMA ... FORK TO, as the source has them:
-        // what the fork changes in the imported versions.
         rules: SourceRule[];
     };
 
+// A schema of a catalog, by its name. A name is a key and a path, kept as the
+// sources write it: `$mb:comms/chat`. An import and the catalog's fork of it
+// are two names of one schema object, and each group says which one it runs.
 export type SchemaModel = {
     name: string;
-    // The schema's author, by key id. A source may leave it out: the release
-    // key then signs the schema, and is its author.
+    // The key that created the schema, by its id.
     author?: string;
-    // The fork it is on, when it is not on the schema's own line.
-    fork?: string;
+    // The name this one is a fork of: an import of the catalog's.
+    of?: string;
     hashAlgorithm?: string;
     params?: Map<string, SchemaParamDecl>;
     tables: Map<string, TableDef>;
@@ -54,7 +58,8 @@ export type FilesModel = SourceFiles;
 
 export type CatalogModel = {
     name: string;
-    creators: SchemaCreator[];
+    // The catalog's author, by key id: the only key that releases it.
+    author: string;
     seed?: string;
     hashAlgorithm?: string;
     params: Map<string, CatalogParamDecl>;
@@ -200,10 +205,6 @@ export function effectiveGroupParams(
     return out;
 }
 
-export function creatorsKey(creators: SchemaCreator[]): string {
-    return creators.map((c) => c.keyId).sort().join(',');
-}
-
 // A group's immutable definition without its name or revisable params, for
 // comparing two groups of one name.
 export function groupKey(group: GroupModel): string {
@@ -282,7 +283,7 @@ export function filesDifferences(a: FilesModel, b: FilesModel): string[] {
 export function modelDifferences(a: CatalogModel, b: CatalogModel): string[] {
     const out: string[] = [];
     if (a.name !== b.name) out.push(`the catalog is named '${a.name}' on one side and '${b.name}' on the other`);
-    if (creatorsKey(a.creators) !== creatorsKey(b.creators)) out.push('the catalog creators differ');
+    if (a.author !== b.author) out.push("the catalog's author differs");
     if (a.seed !== b.seed) out.push('the catalog seed differs');
     if (a.hashAlgorithm !== b.hashAlgorithm) out.push('the catalog hash algorithm differs');
 
@@ -297,6 +298,8 @@ export function modelDifferences(a: CatalogModel, b: CatalogModel): string[] {
         const other = b.schemas.get(name);
         if (other === undefined) { out.push(`schema ${name} is only on the first side`); continue; }
         if (schema.author !== undefined && other.author !== undefined && schema.author !== other.author) out.push(`the author of schema ${name} differs`);
+        // What a name is a fork of is said where the catalog makes the fork. A fork it imports, as published, says nothing of it.
+        if (schema.of !== undefined && other.of !== undefined && schema.of !== other.of) out.push(`schema ${name} is a fork of ${schema.of} on one side and of ${other.of} on the other`);
         if (schema.hashAlgorithm !== other.hashAlgorithm) out.push(`the hash algorithm of schema ${name} differs`);
         out.push(...paramDifferences(name, schema.params, other.params));
         out.push(...tableDifferences(name, schema.tables, other.tables));

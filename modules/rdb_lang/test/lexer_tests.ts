@@ -80,5 +80,32 @@ export const lexerTests = {
                 if (result.ok) assertEquals(result.value[0].text, "'x\\ny'", 'token text is the raw source');
             },
         },
+        {
+            name: '[LEX06] a name is a path, with the key it is under before a colon',
+            invoke: async () => {
+                const kinds = (source: string): string => {
+                    const result = lex(source);
+                    if (!result.ok) throw new Error(`${source} should lex: ${result.diagnostics[0].message}`);
+                    return result.value.filter((t) => t.kind !== 'eof').map((t) => `${t.kind}:${t.text}`).join('|');
+                };
+                assertEquals(kinds('comms/chat'), 'identifier:comms/chat', 'a path is one identifier');
+                assertEquals(kinds('$mb:comms/chat'), 'name:$mb:comms/chat', 'a key by its label and a path are one name');
+                assertEquals(kinds('#9c1fQe2a:comms/chat'), 'name:#9c1fQe2a:comms/chat', 'and so are a key by its id and a path');
+                assertEquals(kinds('$mb:chat;'), 'name:$mb:chat|punctuation:;', 'a name ends where its path does');
+                assertEquals(kinds('BY $mb AS'), 'keyword:BY|variable:$mb|keyword:AS', 'a key on its own is still a value');
+                assertEquals(kinds('(:admin = $admin, :mod = #9c1f)'),
+                    'punctuation:(|param::admin|operator:=|variable:$admin|punctuation:,|param::mod|operator:=|hash:#9c1f|punctuation:)',
+                    'params and values around them are unchanged');
+                assertEquals(kinds('a /* note */ b'), 'identifier:a|identifier:b', "a '/' that opens a comment is not a path");
+                assertEquals(kinds('comms/"table"'), 'identifier:comms/table', 'a quoted segment');
+
+                const old = lex('CREATE SCHEMA hhs:user AS ();');
+                assertTrue(!old.ok, 'owner:name no longer lexes');
+                if (!old.ok) {
+                    assertTrue(old.diagnostics[0].message.includes("hhs/user") && old.diagnostics[0].message.includes('$hhs:user'),
+                        `the diagnostic shows both ways to write it: ${old.diagnostics[0].message}`);
+                }
+            },
+        },
     ],
 };

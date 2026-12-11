@@ -85,7 +85,7 @@ export const rschemaTests = {
                 const admin = await makeIdentity();
 
                 const init = await RSchemaImpl.create({
-                    name: 'rschema:bad_creator',
+                    name: 'rschema/bad_creator',
                     author: admin,
                     tables: [ordersTable()],
                 });
@@ -102,7 +102,7 @@ export const rschemaTests = {
                     'creation with an author that is not the id of the key should fail');
 
                 const other = await makeIdentity();
-                const byOther = await RSchemaImpl.create({ name: 'rschema:bad_creator', author: other, tables: [ordersTable()] });
+                const byOther = await RSchemaImpl.create({ name: 'rschema/bad_creator', author: other, tables: [ordersTable()] });
                 assertTrue(await rejected({ ...init, signature: byOther.signature }),
                     'creation with another key\'s signature should fail');
                 assertTrue(await rejected({ ...init, tables: [ordersTable(), capsTable()] }),
@@ -134,7 +134,7 @@ export const rschemaTests = {
 
                 await schema.updateSchema(
                     [{ rule: 'set-concurrent-deletes', table: 'orders', value: true }],
-                    alice, { name: 'alice:test_schema' });
+                    alice, { name: 'alice/test_schema' });
 
                 const view = await schema.getView();
                 assertTrue(view.getConcurrentDeletes('orders'), 'anyone may add an update');
@@ -142,7 +142,7 @@ export const rschemaTests = {
                 assertFalse(view.isOwnLine(), 'an update by another key is not on the schema\'s own line');
 
                 const lines = view.getContributions().map((c) => `${c.name} by ${c.author === admin.keyId ? 'admin' : 'alice'}`);
-                assertEquals(lines.join(', '), 'test_schema by admin, alice:test_schema by alice',
+                assertEquals(lines.join(', '), 'test_schema by admin, alice/test_schema by alice',
                     'provenance lists each live entry with its line, lowest first');
 
                 // a fork may keep the schema's name: its signer still sets it apart
@@ -605,7 +605,7 @@ export const rschemaTests = {
                 const creators = [{ keyId: admin.keyId, publicKey: admin.publicKey }];
 
                 const init = await RSchemaImpl.create({
-                    name: 's:params',
+                    name: 's/params',
                     version: '1.0.0',
                     author: admin,
                     params: [

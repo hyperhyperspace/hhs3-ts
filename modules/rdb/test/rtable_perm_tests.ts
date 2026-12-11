@@ -76,7 +76,7 @@ async function makeAppGroup(ctx: RContext, seed: string, tables: TableDef[], use
 }): Promise<{ schema: RSchemaImpl; group: RTableGroupImpl; creator: OwnIdentity }> {
     const creator = opts?.creator ?? await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}:schema`,
+        name: `${seed.replace(/[^a-zA-Z0-9_]+/g, '_')}/schema`,
         author: creator,
         tables,
     });
@@ -245,7 +245,7 @@ async function createGrantedDocsGroup(
 ): Promise<{ group: RTableGroupImpl; docId: B64Hash }> {
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: `${seed}:schema`,
+        name: `${seed}/schema`,
         author: admin,
         tables: grantedDocsTables(docsRules),
     });
@@ -474,7 +474,7 @@ export const rtablePermTests = {
                     { name: 'orders', columns: { customer: { type: 'string' } } },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm06:schema',
+                    name: 'perm06/schema',
                     author: admin,
                     tables,
                 });
@@ -587,7 +587,7 @@ export const rtablePermTests = {
                       restrictions: [{ on: 'insert', rule: { p: 'exists', table: 'wcaps', where: { label: 'writer', grantee: '$author' } } }] },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm09:schema',
+                    name: 'perm09/schema',
                     author: admin,
                     tables,
                 });
@@ -639,7 +639,7 @@ export const rtablePermTests = {
                       restrictions: [{ on: 'insert', rule: { p: 'exists', table: 'wcaps', where: { label: 'writer', grantee: '$author' } } }] },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm09c:schema',
+                    name: 'perm09c/schema',
                     author: admin,
                     tables,
                 });
@@ -689,7 +689,7 @@ export const rtablePermTests = {
                       restrictions: [{ on: 'insert', rule: { p: 'exists', table: 'wcaps', where: { label: 'writer', grantee: '$author' } } }] },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm09b:schema',
+                    name: 'perm09b/schema',
                     author: admin,
                     tables,
                 });
@@ -749,7 +749,7 @@ export const rtablePermTests = {
                       restrictions: [{ on: 'insert', rule: { p: 'exists', table: 'wcaps', where: { label: 'writer', grantee: '$author' } } }] },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm09e:schema',
+                    name: 'perm09e/schema',
                     author: admin,
                     tables,
                 });
@@ -807,7 +807,7 @@ export const rtablePermTests = {
                       ] },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm09f:schema',
+                    name: 'perm09f/schema',
                     author: admin,
                     tables,
                 });
@@ -892,7 +892,7 @@ export const rtablePermTests = {
                 // using it as its own provider: a group can't drop its own
                 // provider table, but a bound group's can go away.
                 const directorySchema = (await ctx.createObject(await RSchemaImpl.create({
-                    name: 'users02:directory',
+                    name: 'users02/directory',
                     author: admin,
                     tables: [usersSchemaTables()[0]],
                 }))) as RSchemaImpl;
@@ -941,7 +941,7 @@ export const rtablePermTests = {
                 // object is an infrastructure (defer) condition, not data
                 const creator = await makeIdentity();
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'users03:schema',
+                    name: 'users03/schema',
                     author: creator,
                     tables: [docsTable],
                 });
@@ -1116,7 +1116,7 @@ export const rtablePermTests = {
                       ] } }] },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm10:schema',
+                    name: 'perm10/schema',
                     author: admin,
                     tables,
                 });
@@ -1166,7 +1166,7 @@ export const rtablePermTests = {
                       } }] },
                 ];
                 const schemaInit = await RSchemaImpl.create({
-                    name: 'perm11:schema',
+                    name: 'perm11/schema',
                     author: admin,
                     tables,
                 });

@@ -5,7 +5,7 @@
 // the line it is on (its name and its signer), and what it is to the versions
 // the file ships: the released one, one it is built on, or one that an entry
 // with a base discards. A version alone names no entry, since two lines of a
-// schema number their entries apart: `mb:chat` 1.2.3 and `sb:chat` 1.2.3 can
+// schema number their entries apart: `mb/chat` 1.2.3 and `sb/chat` 1.2.3 can
 // be two entries of one schema. The map from versions to hashes is these rows.
 //
 // The rows are read from the file. Whether an entry is in effect needs the
@@ -20,8 +20,9 @@ import {
     type AnyReleaseFile, type ReleaseObject,
 } from "./format.js";
 import { installRelease, installSchemaRelease } from "./install.js";
+import { shownName } from "./names.js";
 import { describeSchemaAt } from "./schema_line.js";
-import { headsOf, memoryReplica } from "./verify.js";
+import { headsOf, memoryReplica, type ReportOptions } from "./verify.js";
 
 // An entry of a schema, as its payload states it.
 export type InspectedEntry = {
@@ -53,7 +54,7 @@ export type InspectedSchema = {
 };
 
 // A release of a catalog.
-export type InspectedRelease = { hash: B64Hash; version: string; signer: string; note?: string; released: boolean };
+export type InspectedRelease = { hash: B64Hash; version: string; note?: string; released: boolean };
 
 export type InspectReport = {
     ok: boolean;
@@ -62,8 +63,9 @@ export type InspectReport = {
     name?: string;
     version?: string;
     release?: B64Hash;
-    // A catalog file: the catalog's id, and its releases in the file's order.
-    catalog?: { id: B64Hash; releases: InspectedRelease[] };
+    // A catalog file: the catalog's id, its author, who signs every release,
+    // and its releases in the file's order.
+    catalog?: { id: B64Hash; author: string; releases: InspectedRelease[] };
     schemas: InspectedSchema[];
 };
 
@@ -95,7 +97,7 @@ function inspectSchema(object: ReleaseObject): InspectedSchema {
     };
 }
 
-export async function inspectRelease(input: string | AnyReleaseFile): Promise<InspectReport> {
+export async function inspectRelease(input: string | AnyReleaseFile, options: ReportOptions = {}): Promise<InspectReport> {
     let file: AnyReleaseFile;
     try {
         file = typeof input === 'string' ? parseAnyReleaseFile(input) : checkAnyReleaseFile(input);
@@ -115,12 +117,13 @@ export async function inspectRelease(input: string | AnyReleaseFile): Promise<In
     if (!schemaFile) {
         const catalog = file.objects[file.objects.length - 1]!;
         const release = (hash: B64Hash, facts: EntryFacts): InspectedRelease => ({
-            hash, version: String(facts.version), signer: String(facts.author),
+            hash, version: String(facts.version),
             ...(facts.note !== undefined ? { note: facts.note } : {}),
             released: hash === manifest.release,
         });
         report.catalog = {
             id: catalog.id,
+            author: String((catalog.create as EntryFacts).author),
             releases: [
                 release(catalog.id, catalog.create as EntryFacts),
                 ...catalog.entries.filter((e) => (e.payload as EntryFacts).action === 'release').map((e) => release(e.hash, e.payload as EntryFacts)),
@@ -138,7 +141,7 @@ export async function inspectRelease(input: string | AnyReleaseFile): Promise<In
             const at = versionOf(...headsOf(object));
             const live = liveEntryHashes(await schema.loadEntries(), at);
             const inspected = report.schemas[i]!;
-            inspected.line = await describeSchemaAt(schema, at);
+            inspected.line = await describeSchemaAt(schema, at, options.labels ?? {});
             for (const entry of inspected.entries) entry.discarded = !live.has(entry.hash);
         }
     } catch (err) {
@@ -157,23 +160,29 @@ function table(rows: string[][]): string[] {
 
 const short = (key: string) => `#${key.slice(0, 8)}`;
 
-// An inspect report as text lines, for command-line tools.
-export function formatInspectReport(report: InspectReport): string[] {
+// An inspect report as text lines, for command-line tools. Names are shown
+// with their keys: an entry's is under the key that signed it.
+export function formatInspectReport(report: InspectReport, options: ReportOptions = {}): string[] {
     if (report.release === undefined) return report.problems.map((p) => `problem: ${p}`);
-    const lines = [`release  ${report.name} ${report.version} #${report.release} (tag ${releaseTag(report.release)})`];
+    const shown = (key: string, path: string) => shownName({ key, path }, options.labels);
+    // A release's name is under the key that signed it: a catalog's author, or the signer of a schema's released entry.
+    const releaseKey = report.catalog !== undefined
+        ? report.catalog.author
+        : report.schemas[0]?.entries.find((e) => e.hash === report.release)?.signer;
+    const lines = [`release  ${releaseKey !== undefined ? shown(releaseKey, report.name ?? '') : report.name} ${report.version} #${report.release} (tag ${releaseTag(report.release)})`];
 
     if (report.catalog !== undefined) {
-        lines.push(`catalog  #${report.catalog.id}`);
+        lines.push(`catalog  #${report.catalog.id}, by ${short(report.catalog.author)}`);
         lines.push(...table(report.catalog.releases.map((r) => [
-            r.version, releaseTag(r.hash), `signed ${short(r.signer)}`,
+            r.version, releaseTag(r.hash),
             [r.released ? 'this release' : '', r.note !== undefined ? `"${r.note}"` : ''].filter((s) => s !== '').join(', '),
         ])));
     }
     for (const schema of report.schemas) {
-        lines.push('', `schema   #${schema.id}, created as ${schema.name} by ${short(schema.author)}`);
+        lines.push('', `schema   #${schema.id}, created as ${shown(schema.author, schema.name)}`);
         if (schema.line !== undefined) lines.push(`at       ${schema.line}`);
         lines.push(...table(schema.entries.map((e) => [
-            e.version, e.name, releaseTag(e.hash), `signed ${short(e.signer)}`,
+            e.version, shown(e.signer, e.name), releaseTag(e.hash),
             [
                 e.create ? 'the create' : '',
                 e.base !== undefined ? `base ${e.base.join(' + ')}` : '',

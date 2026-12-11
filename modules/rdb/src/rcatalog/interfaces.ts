@@ -4,7 +4,7 @@ import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
 import type { RObject, Version, View } from "@hhs3/mvt";
 
 import type {
-    CatalogGroupDef, CatalogFilesDef, CatalogGroupChange, CatalogParamDecl, SchemaCreator,
+    CatalogGroupDef, CatalogFilesDef, CatalogGroupChange, CatalogParamDecl,
 } from "./payload.js";
 import type { DeclareInfo, ReleaseState } from "./resolve.js";
 
@@ -26,8 +26,8 @@ export type PublishedRelease = {
 export interface RCatalog extends RObject {
     getName(): string;
     hashAlgorithm(): string | undefined;
-    getCreators(): SchemaCreator[];
-    isCreator(keyId: KeyId): boolean;
+    // The key that signed the genesis: the only one whose entries are valid.
+    getAuthor(): KeyId;
 
     // Appends a signed release at `at` (defaults to the frontier).
     release(spec: CatalogReleaseSpec, author: OwnIdentity, at?: Version): Promise<B64Hash>;
@@ -48,8 +48,7 @@ export interface RCatalogView extends View {
     getObject(): RCatalog;
 
     getName(): string;
-    getCreators(): SchemaCreator[];
-    isCreator(keyId: KeyId): boolean;
+    getAuthor(): KeyId;
 
     getGenesisHash(): B64Hash;
 

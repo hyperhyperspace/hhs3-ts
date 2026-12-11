@@ -11,6 +11,7 @@ import {
     isLangCommonHelpQuery,
     LANG_COMMAND_SECTIONS,
     LANG_COMMON_REF,
+    parseRef,
     type LangCommandRef,
     type RenderOptions,
 } from "@hhs3/rdb_lang";
@@ -421,12 +422,7 @@ function formatView(session: ReplSession): string {
     return `VIEW AT {${render(at)}}${from.length === 0 ? '' : ` FROM {${render(from)}}`}`;
 }
 
-function ref(text = '') {
-    const span = { start: 0, end: text.length, line: 1, column: 1 };
-    return text.startsWith('#')
-        ? { kind: 'hash' as const, prefix: text.slice(1), span }
-        : { kind: 'name' as const, text, parts: text.split('.'), span };
-}
+const ref = (text = '') => parseRef(text);
 
 function help(args: string[]): string {
     if (args[0] !== 'commands' && args[0] !== 'command') return [

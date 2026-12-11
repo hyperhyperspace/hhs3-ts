@@ -16,17 +16,17 @@ export const phase1VerticalTests = {
                 const env = await createLangEnv({ vars: { admin, me: admin } });
 
                 await env.run(`
-                    CREATE SCHEMA shop BY $admin AS (
+                    CREATE SCHEMA $admin:shop AS (
                       TABLE products (
                         sku string PUB READONLY,
                         name string,
                         price integer DEFAULT 0
                       ) ALLOW all IF true
                     );
-                    CREATE CATALOG shop_catalog VERSION '1.0.0' AS (
-                      TABLEGROUP shop_prod USING SCHEMA shop
+                    CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (
+                      TABLEGROUP shop_prod USING SCHEMA $me:shop
                     );
-                    CREATE DATABASE shop_db USING CATALOG shop_catalog;
+                    CREATE DATABASE shop_db USING CATALOG $me:shop_catalog;
                 `);
 
                 const [insert] = await env.run("INSERT INTO shop_prod.products (sku, name, price) VALUES ('A', 'Widget', 12);");

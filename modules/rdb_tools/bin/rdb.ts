@@ -12,6 +12,7 @@ import { createNodeSyncMeshFactory, defaultKeystorePath, KeyStore } from "@hhs3/
 import { nodeFilesDirectories } from "../src/files/folders.js";
 import { nodeLocalFiles } from "../src/files/local_files.js";
 import { startRepl } from "../src/repl/repl.js";
+import { namesAt } from "../src/rpack/publishers_file.js";
 import { runCommand } from "../src/script/run_command.js";
 import { runScriptFile, runScriptStdin } from "../src/script/run_script.js";
 import { WorkspaceSession } from "../src/session/session.js";
@@ -49,6 +50,11 @@ async function main(): Promise<void> {
     const workspace = await Workspace.open({ path: workspacePath });
     const keystore = await KeyStore.open(keystorePath, workspace.replica.getHashSuite());
     const session = new WorkspaceSession({ workspace, keystore });
+    // `$name:path` also takes a publisher's name: the repository's, when rdb
+    // is started inside one, then the developer's own, beside the keystore.
+    const names = await namesAt(process.cwd(), keystorePath, keystore);
+    for (const warning of names.warnings) stderr.write(`Warning: ${warning}\n`);
+    session.keyNames = { keyOf: (name) => names.get(name)?.keyId, nameOf: (keyId) => names.byId(keyId)?.label };
 
     // Async projection notices (reactive sync throws, ingest-reject warnings) go
     // to stderr, out of statement stdout / JSON dumps. Set once here so every

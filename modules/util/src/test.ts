@@ -60,8 +60,15 @@ function assertEquals(received: any, expected: any, msg?: string) {
     if (received !== expected) throw new Error((msg? msg + ' ': '') + 'Received ' + received + ' (expected ' + expected + ')\nFailed assertion at\n' + err.stack)
 }
 
+// A run stops at its first failure. With HHS_TEST_KEEP_GOING set it runs every
+// test and still ends in an error, so that one run shows every failure.
 function exitIfFailed(success: boolean): void {
-    if (!success) process.exit(1);
+    if (success) return;
+    if (process.env['HHS_TEST_KEEP_GOING'] !== undefined) {
+        process.exitCode = 1;
+        return;
+    }
+    process.exit(1);
 }
 
 export { run, skip, assertTrue, assertFalse, assertEquals, exitIfFailed };

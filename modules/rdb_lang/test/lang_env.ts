@@ -105,8 +105,9 @@ export async function createLangEnv(opts: {
     return {
         ctx, lang, vars, run, fail,
         database: async (name) => (await lang.resolveDatabase(nameRef(name))).db!,
-        catalog: async (name) => (await lang.resolveCatalog(nameRef(name))).catalog!,
-        schema: async (name) => (await lang.resolveSchema(nameRef(name))).schema as RSchemaImpl,
+        // a test asks for a schema or a catalog by its path alone, under whatever key
+        catalog: async (name) => lang.catalogAt(name) as RCatalogImpl,
+        schema: async (name) => (await lang.schemaAt(name)) as RSchemaImpl,
         group: async (ref) => (await lang.resolveGroup(nameRef(ref))).group as RTableGroupImpl,
     };
 }

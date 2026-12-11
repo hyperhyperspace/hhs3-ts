@@ -21,19 +21,21 @@ import type {
 const EDITOR_SQL = resolve('../rdb/examples/editor.sql');
 
 const SECOND_RELEASE = `
-    ALTER SCHEMA hhs:doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
-    ALTER CATALOG editor VERSION '1.1.0' AS (UPDATE SCHEMA hhs:doc TO LATEST ON doc) NOTE 'tags' BY $admin;
+    ALTER SCHEMA $me:hhs/doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
+    ALTER CATALOG $admin:editor VERSION '1.1.0' AS (UPDATE SCHEMA $admin:hhs/doc TO LATEST ON doc) NOTE 'tags' BY $admin;
 `;
 
 const THIRD_RELEASE = `
-    ALTER SCHEMA hhs:doc VERSION '2.0.0' AS (ADD COLUMN pages.color string NULL);
-    ALTER CATALOG editor VERSION '2.0.0' AS (UPDATE SCHEMA hhs:doc TO LATEST ON doc) NOTE 'colors' BY $admin;
+    ALTER SCHEMA $me:hhs/doc VERSION '2.0.0' AS (ADD COLUMN pages.color string NULL);
+    ALTER CATALOG $admin:editor VERSION '2.0.0' AS (UPDATE SCHEMA $admin:hhs/doc TO LATEST ON doc) NOTE 'colors' BY $admin;
 `;
 
 export type EditorReleases = { v100: ReleaseFile; v110: ReleaseFile; v200: ReleaseFile };
 
-function nameRef(text: string) {
-    return { kind: 'name' as const, text, parts: text.split('.'), span: { start: 0, end: text.length, line: 1, column: 1 } };
+// The name a statement writes as `$<label>:<path>`: `$admin:editor`.
+function nameRef(label: string, path: string) {
+    const span = { start: 0, end: 0, line: 1, column: 1 };
+    return { kind: 'name' as const, text: path, parts: [path], key: { kind: 'variable' as const, name: label, span }, span };
 }
 
 async function exportVersion(runtime: RdbRuntime, catalogId: B64Hash, version: string): Promise<ReleaseFile> {
@@ -55,7 +57,7 @@ export function editor(): Promise<EditorReleases> {
             await runtime.session.createKey('admin', 'pw');
             runtime.session.selectAuthor('admin');
             await runtime.execute(await readFile(EDITOR_SQL, 'utf8'));
-            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('editor'))).id;
+            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('admin', 'editor'))).id;
             const v100 = await exportVersion(runtime, catalogId, '1.0.0');
             await runtime.execute(SECOND_RELEASE);
             const v110 = await exportVersion(runtime, catalogId, '1.1.0');
@@ -76,9 +78,9 @@ export async function withParam(): Promise<{ v100: ReleaseFile; v110: ReleaseFil
         await runtime.session.createKey('admin', 'pw');
         runtime.session.selectAuthor('admin');
         await runtime.execute(await readFile(EDITOR_SQL, 'utf8'));
-        const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('editor'))).id;
+        const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('admin', 'editor'))).id;
         const v100 = await exportVersion(runtime, catalogId, '1.0.0');
-        await runtime.execute("ALTER CATALOG editor VERSION '1.1.0' PARAMS (:moderator identity) BY $admin;");
+        await runtime.execute("ALTER CATALOG $admin:editor VERSION '1.1.0' PARAMS (:moderator identity) BY $admin;");
         return { v100, v110: await exportVersion(runtime, catalogId, '1.1.0') };
     } finally {
         await runtime.close();
@@ -92,10 +94,10 @@ export async function withGroup(): Promise<{ v100: ReleaseFile; v110: ReleaseFil
         await runtime.session.createKey('admin', 'pw');
         runtime.session.selectAuthor('admin');
         await runtime.execute(await readFile(EDITOR_SQL, 'utf8'));
-        const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('editor'))).id;
+        const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('admin', 'editor'))).id;
         const v100 = await exportVersion(runtime, catalogId, '1.0.0');
-        await runtime.execute(`ALTER CATALOG editor VERSION '1.1.0' AS (
-            ADD TABLEGROUP notes USING SCHEMA hhs:doc AT LATEST
+        await runtime.execute(`ALTER CATALOG $admin:editor VERSION '1.1.0' AS (
+            ADD TABLEGROUP notes USING SCHEMA $admin:hhs/doc AT LATEST
               BIND user => user
               USING IDENTITIES user.identities
         ) NOTE 'notes' BY $admin;`);
@@ -112,9 +114,9 @@ export async function withFiles(): Promise<{ v100: ReleaseFile; v110: ReleaseFil
         await runtime.session.createKey('admin', 'pw');
         runtime.session.selectAuthor('admin');
         await runtime.execute(await readFile(EDITOR_SQL, 'utf8'));
-        const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('editor'))).id;
+        const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('admin', 'editor'))).id;
         const v100 = await exportVersion(runtime, catalogId, '1.0.0');
-        await runtime.execute(`ALTER CATALOG editor VERSION '1.1.0' AS (
+        await runtime.execute(`ALTER CATALOG $admin:editor VERSION '1.1.0' AS (
             ADD FILES media USING IDENTITIES user.identities
               ALLOW WRITE IF EXISTS (user.caps WHERE user.caps.label = 'manager' AND user.caps.grantee = $author)
         ) NOTE 'media' BY $admin;`);

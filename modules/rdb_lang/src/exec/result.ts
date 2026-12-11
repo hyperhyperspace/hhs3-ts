@@ -1,7 +1,7 @@
 import type { B64Hash } from "@hhs3/crypto";
 import type { json } from "@hhs3/json";
 import type { Version } from "@hhs3/mvt";
-import type { CatalogUpdateResult, Row, RowQuery } from "@hhs3/rdb";
+import type { CatalogUpdateResult, Row, RowQuery, SchemaLine } from "@hhs3/rdb";
 
 import type { CreatePlan } from "../compile/create.js";
 import type { RenderVersionScope } from "../reverse/aliases.js";
@@ -104,6 +104,8 @@ export type LogRow = {
 export type LogRenderContext = {
     schemaRef?: B64Hash;
     schemaName?: string;
+    // The schema's own name, for a schema's log: see RenderOptions.
+    schemaLine?: SchemaLine;
     groupRef?: B64Hash;
     groupName?: string;
     tableName?: string;

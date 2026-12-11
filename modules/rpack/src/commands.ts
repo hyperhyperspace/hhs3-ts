@@ -12,25 +12,27 @@ import { formatDraft, formatForks, formatStatus, formatStatusError, formatUpgrad
 import { parseReleaseFile, parseSchemaReleaseFile, releaseName, releaseTag, type ReleaseFile, type SchemaReleaseFile } from "./format.js";
 import { KeyDirectory } from "./keys.js";
 import { modelDifferences, paramDifferences, tableDifferences } from "./model.js";
-import { draftRelease, type ReleaseDraft } from "./draft.js";
+import { draftRelease, knownKeys, type ReleaseDraft } from "./draft.js";
+import { formatForkReport } from "./fork.js";
+import { NameError, nameText, parseName, resolveKey, wholeKeyId } from "./names.js";
 import { produceRelease, type ProducedRelease } from "./produce.js";
 import {
     BUILD_DIR, CONFIG_FILE, GITIGNORE, RELEASES_DIR, SCHEMA_GITIGNORE, SCHEMA_SOURCE_FILE, SOURCE_FILE, STAGING_FILE, TEST_DATA_FILE, UPDATE_FILE, UPGRADE_MANUAL_FILE, VERSION_FILE, WORK_DIR,
-    compareFolders, folderVersion, formatRpackConfig, formatVersionFile, parseRpackConfig, parseVersionFile, releasedPath, workPath,
-    type RegistryReader, type RpackConfig, type RpackKind, type RpackProject, type VersionFile,
+    PUBLISHERS_FILE, compareFolders, folderVersion, formatVersionFile, invalidPublisherName, parseVersionFile, readRepository, releasedPath, workPath, writeRepository,
+    type Publishers, type RegistryReader, type RpackConfig, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
 import {
-    REGISTRY_INDEX_FILE, importSchemaFromRegistry, publishToRegistry, readLockedImports, writeRegistryIndex, type RegistryOptions,
+    REGISTRY_INDEX_FILE, importSchemaFromRegistry, publishToRegistry, readLockedImports, registryKeys, writeRegistryIndex, type RegistryName, type RegistryOptions,
 } from "./registry.js";
 import { describeRelease, Released, sortReleases, type ReleaseInfo } from "./released.js";
 import {
-    draftSchemaRelease, formatSchemaDraft, formatSchemaReleasePreview, formatSchemaUpgrade, produceSchemaRelease, readSchemaSource, ReleasedSchemas,
+    draftForkRelease, draftSchemaRelease, formatSchemaDraft, formatSchemaReleasePreview, formatSchemaUpgrade, isForkSource, produceSchemaRelease, readForkSource, readSchemaSource, ReleasedSchemas,
     renderSchemaSource, schemaRereleaseWarning,
     type ProducedSchemaRelease, type RebuiltSchemaRelease, type SchemaReleaseDraft,
 } from "./schema_pack.js";
-import { formatWhere, isBlankSql, maximalImportedVersions, readSource, SourceError } from "./source.js";
+import { formatWhere, isBlankSql, maximalImportedVersions, namerOf, publicKeysIn, readSource, SourceError } from "./source.js";
 import { stripCatalogVersion, writeSource } from "./write_source.js";
-import { parseScript } from "@hhs3/rdb_lang";
+import { lex, parseScript } from "@hhs3/rdb_lang";
 
 export class RpackError extends Error {
     constructor(message: string, readonly lines: string[] = []) {
@@ -44,6 +46,14 @@ export type RpackContext = {
     // The developer keystore: public records by label, and the release key.
     // A schema repository reads it only to release.
     vault?: KeyVault;
+    // The developer's own names for other people's keys: the publishers file
+    // beside their keystore.
+    publishers?: Publishers;
+    // The keystore holds stand-ins: keys made for a trial run, under the
+    // labels of the keys they stand for (rpack stage signs a first release
+    // with one). A name the keystore has then means the keystore's key,
+    // whatever key the repository's publishers give it.
+    standIns?: boolean;
 };
 
 type Unlock = (label: string) => Promise<OwnIdentity>;
@@ -73,13 +83,18 @@ type Folder = {
 type Inputs = { source: string; manual: string };
 
 async function readConfig(project: RpackProject): Promise<RpackConfig> {
-    const text = await project.read(CONFIG_FILE);
-    if (text === undefined) throw new RpackError(`There is no ${CONFIG_FILE} here; start a catalog repository with rpack init`);
-    return parseRpackConfig(text);
+    let config: RpackConfig | undefined;
+    try {
+        config = await readRepository(project);
+    } catch (err) {
+        throw new RpackError(err instanceof Error ? err.message : String(err));
+    }
+    if (config === undefined) throw new RpackError(`There is no ${CONFIG_FILE} here; start a catalog repository with rpack init`);
+    return config;
 }
 
 async function writeConfig(project: RpackProject, config: RpackConfig): Promise<void> {
-    await project.write(CONFIG_FILE, formatRpackConfig(config));
+    await writeRepository(project, config);
 }
 
 async function readStored(project: RpackProject): Promise<Map<string, Stored>> {
@@ -99,6 +114,68 @@ async function readStored(project: RpackProject): Promise<Map<string, Stored>> {
     return stored;
 }
 
+// The names a repository's commands go by: the repository's publishers, then
+// the developer's own, then the keystore's labels (see keys.ts).
+function repoKeys(ctx: RpackContext, config: RpackConfig): KeyDirectory {
+    try {
+        const standIns = new Set(ctx.standIns === true ? (ctx.vault?.list() ?? []).map((record) => record.label) : []);
+        return KeyDirectory.of({
+            ...(ctx.vault !== undefined ? { vault: ctx.vault } : {}),
+            ...(ctx.publishers !== undefined ? { mine: ctx.publishers } : {}),
+            project: Object.fromEntries(Object.entries(config.publishers ?? {}).filter(([name]) => !standIns.has(name))),
+        });
+    } catch (err) {
+        throw new RpackError(err instanceof Error ? err.message : String(err));
+    }
+}
+
+// The keystore's label for the key that signs a repository's releases.
+// rpack.json names the key as the repository does, the repository's
+// publishers say which key that is, and the keystore may hold it under
+// another label.
+function signingLabel(keys: KeyDirectory, config: RpackConfig): string {
+    const key = keys.get(config.key);
+    if (key === undefined) {
+        throw new RpackError(`${CONFIG_FILE}'s key '${config.key}' is not a key in your keystore, and ${PUBLISHERS_FILE} does not say which key it is`);
+    }
+    const held = keys.held(key.keyId);
+    if (held === undefined) {
+        throw new RpackError(`${CONFIG_FILE}'s key '${config.key}' is the key #${key.keyId.slice(0, 8)}, which is not in your keystore: only whoever holds it signs this repository's releases`);
+    }
+    return held.label;
+}
+
+// What a command says of the names it went by: each one the repository gives
+// to another key than the developer does.
+function nameWarnings(keys: KeyDirectory): string[] {
+    return keys.warnings.map((warning) => `Warning: ${warning}`);
+}
+
+// A name as a command line gives it, to look for in a registry. `config` is
+// the repository the command runs in, when it runs in one: its key is `$me`.
+// `known` are keys that need no label: the ones the registry has packages
+// under (see registryKeys), so that `#9c1f:comms/chat` finds its key there.
+export function registryName(text: string, keys: KeyDirectory, config?: RpackConfig, known: string[] = []): RegistryName {
+    const colon = text.indexOf(':');
+    const hash = text.lastIndexOf('#');
+    const object = hash > colon && colon !== -1 ? text.slice(hash + 1) : undefined;
+    const written = object === undefined ? text : text.slice(0, hash);
+    const me = config === undefined ? undefined : keys.get(config.key)?.keyId;
+    let name;
+    try {
+        name = parseName(written, { keys, ...(me !== undefined ? { me } : {}), known: [...Object.values(config?.publishers ?? {}), ...knownKeys(config?.imports), ...known] });
+    } catch (err) {
+        // A name nobody gave: say how one is given. Nothing suggests which key it should be.
+        const message = err instanceof NameError ? err.message : '';
+        const unknown = /^\$([A-Za-z_][A-Za-z0-9_]*) names no key here/.exec(message);
+        if (unknown === null) throw err;
+        const label = unknown[1]!;
+        throw new NameError(`${message}. ${config !== undefined ? `rpack publisher add ${label} '#<key id>' names a key for this project, and ` : ''}`
+            + `rkeys publisher add ${label} '<key id>' names one for you; rpack list shows the keys a registry holds`);
+    }
+    return { ...name, text: nameText(name, keys.labels()), ...(object !== undefined && object !== '' ? { object } : {}) };
+}
+
 async function openRepo(ctx: RpackContext): Promise<Repo> {
     const config = await readConfig(ctx.project);
     const stored = await readStored(ctx.project);
@@ -108,9 +185,13 @@ async function openRepo(ctx: RpackContext): Promise<Repo> {
     } catch (err) {
         throw new RpackError(err instanceof Error ? err.message : String(err));
     }
-    const released = await Released.open([...stored.values()].map((s) => s.file), config.name);
     if (ctx.vault === undefined) throw new RpackError(`Catalog repository '${config.name}' requires a keystore`);
-    return { config, stored, released, imports, keys: KeyDirectory.fromVault(ctx.vault) };
+    // A key the repository names and the keystore lacks is known by its id.
+    // Its public key is in what it signed: the repository's own releases, for
+    // its own key, and the imports, for their publishers'.
+    const keys = repoKeys(ctx, config).withPublicKeys(publicKeysIn([...[...stored.values()].map((s) => s.file), ...imports.values()]));
+    const released = await Released.open([...stored.values()].map((s) => s.file), config.name, keys.labels());
+    return { config, stored, released, imports, keys };
 }
 
 async function withRepo<T>(ctx: RpackContext, run: (repo: Repo) => Promise<T>): Promise<T> {
@@ -209,39 +290,62 @@ async function checkParents(released: Released, version: string, parents: Releas
 }
 
 const skeleton = (name: string, key: string) => `-- The ${name} catalog as this version should leave it: CREATE SCHEMA
--- statements, then one CREATE CATALOG. AT LATEST may be written on a group; a
--- hash or a version set may not. A catalog VERSION, NOTE, or BY may appear
--- when it agrees with the release. A schema VERSION is the version a release
--- that changes the schema gives it; without one, the schema takes the release's.
+-- statements, then one CREATE CATALOG. Every name says whose it is: $${key} is
+-- the key in rpack.json, which signs the releases. AT LATEST may be written on
+-- a group; a hash or a version set may not. A catalog VERSION or NOTE may
+-- appear when it agrees with the release. A schema VERSION is the version a
+-- release that changes the schema gives it; without one, the schema takes the
+-- release's.
 
-CREATE SCHEMA ${name}:main BY $${key} AS (
+CREATE SCHEMA $${key}:${name}/main AS (
   TABLE items (
     name string
   )
 );
 
-CREATE CATALOG ${name} CREATORS ($${key}) AS (
-  TABLEGROUP main USING SCHEMA ${name}:main
+CREATE CATALOG $${key}:${name} AS (
+  TABLEGROUP main USING SCHEMA $${key}:${name}/main
 );
 `;
 
-const schemaSkeleton = (name: string) => `-- The ${name} reusable schema as this version should leave it: one
--- CREATE SCHEMA statement, with no BY: rpack.json's key signs its releases.
+const schemaSkeleton = (name: string, key: string) => `-- The ${name} reusable schema as this version should leave it: one
+-- CREATE SCHEMA statement. Its name says whose it is: $${key} is the key in
+-- rpack.json, which signs its releases.
 
-CREATE SCHEMA ${name} AS (
+CREATE SCHEMA $${key}:${name} AS (
   TABLE items (
     name string
   )
 );
 `;
+
+// A fork's source, as rpack import leaves it in a schema repository: the
+// import, and one rule as an example, on a table the imported schema has.
+function forkSkeleton(imported: string, fork: string, file: SchemaReleaseFile): string {
+    const tables = (file.objects[0]?.create['tables'] ?? []) as { name?: unknown }[];
+    const table = tables.find((t) => typeof t.name === 'string')?.name as string | undefined;
+    return `-- ${fork}, a fork of ${imported}: the schema it is of, and what it changes in
+-- it. Each release puts these rules on the imported version, so a later
+-- version of ${imported} is followed with rpack import.
+
+IMPORT SCHEMA ${imported} VERSION ${file.manifest.version.includes("'") ? '' : `'${file.manifest.version}'`};
+
+ALTER SCHEMA ${imported} FORK TO ${fork} AS (
+  ADD COLUMN ${table ?? '<table>'}.note string NULL
+);
+`;
+}
 
 const EMPTY_STAGING = '{}\n';
 
+// `key` is the keystore's label for the key that signs the repository's
+// releases, and `keyId` that key's id, which the repository's publishers then
+// record under the label: `$<key>` in its sources is that key for everyone.
 export async function initProject(
     project: RpackProject,
     name: string,
     key: string,
-    options: { kind?: RpackKind } = {},
+    options: { kind?: RpackKind; keyId?: string } = {},
 ): Promise<string[]> {
     if (await project.read(CONFIG_FILE) !== undefined) throw new RpackError(`There is a ${CONFIG_FILE} here already`);
     if (key.length === 0) throw new RpackError('A repository needs a key: the keystore label of the key that signs its releases');
@@ -252,8 +356,14 @@ export async function initProject(
         lines.push('Wrote .gitignore');
     }
     for (const dir of [RELEASES_DIR, WORK_DIR]) if ((await project.list(dir)).length === 0) await project.writeFolder(dir, {});
-    await writeConfig(project, { ...(kind === 'schema' ? { kind: 'schema' } : {}), name, key, released: new Map() });
-    lines.push(`Wrote ${CONFIG_FILE}; next: rpack new 1.0.0`);
+    const invalid = invalidPublisherName(key);
+    if (invalid !== undefined) throw new RpackError(`The key's label cannot be written in a name: ${invalid}`);
+    await writeConfig(project, {
+        ...(kind === 'schema' ? { kind: 'schema' } : {}), name, key,
+        ...(options.keyId !== undefined ? { publishers: { [key]: options.keyId } } : {}),
+        released: new Map(),
+    });
+    lines.push(`Wrote ${CONFIG_FILE}${options.keyId !== undefined ? ` and ${PUBLISHERS_FILE}` : ''}; next: rpack new 1.0.0`);
     return lines;
 }
 
@@ -268,7 +378,9 @@ async function collectParentImportVersions(
     config: RpackConfig,
     parents: ReleaseInfo[],
     imports: Map<string, SchemaReleaseFile>,
+    keys: KeyDirectory,
 ): Promise<Map<string, string[]>> {
+    const named = namerOf({ keys, ...(keys.get(config.key) !== undefined ? { me: keys.get(config.key)!.keyId } : {}), known: knownKeys(config.imports) }, SOURCE_FILE);
     const listed = new Map<string, string[]>();
     for (const p of parents) {
         const folder = folderOf(config, p.name);
@@ -279,9 +391,15 @@ async function collectParentImportVersions(
         if (!parsed.ok) continue;
         for (const stmt of parsed.value.statements) {
             if (stmt.kind !== 'import-schema') continue;
-            const cur = listed.get(stmt.name) ?? [];
+            let name: string;
+            try {
+                name = named(stmt.name, stmt.nameKey, stmt.span);
+            } catch {
+                continue;
+            }
+            const cur = listed.get(name) ?? [];
             for (const version of stmt.versions) if (!cur.includes(version)) cur.push(version);
-            listed.set(stmt.name, cur);
+            listed.set(name, cur);
         }
     }
     const out = new Map<string, string[]>();
@@ -309,8 +427,8 @@ async function writeFresh(project: RpackProject, repo: Repo, folder: string, par
         if (base.clashes.length > 0) throw new RpackError(`The base can't be written as one ${SOURCE_FILE}: ${base.clashes.join('; ')}`);
         const highestFolder = folderOf(config, highestOf(parents).name);
         const text = highestFolder !== undefined ? await project.read(releasedPath(highestFolder, SOURCE_FILE)) : undefined;
-        const importedVersions = await collectParentImportVersions(project, config, parents, imports);
-        const written = await writeSource(text ?? '', base.model, keys, config.key, { imports, importedVersions });
+        const importedVersions = await collectParentImportVersions(project, config, parents, imports, keys);
+        const written = await writeSource(text ?? '', base.model, keys, config.key, { imports, importedVersions, known: knownKeys(config.imports) });
         source = stripCatalogVersion(written, new Set(parents.map((p) => p.version))).text;
     }
     await project.write(at(SOURCE_FILE), source);
@@ -346,7 +464,7 @@ async function workingDifferences(project: RpackProject, repo: Repo, folder: Fol
         if (!isBlankSql(text) && text !== skeleton(config.name, config.key)) reasons.push(`${at(SOURCE_FILE)} holds work no release has`);
     } else if (!isBlankSql(text)) {
         try {
-            const model = (await readSource(text!, keys, config.key, SOURCE_FILE, { version: folder.version, imports: repo.imports })).model;
+            const model = (await readSource(text!, keys, config.key, SOURCE_FILE, { version: folder.version, imports: repo.imports, known: knownKeys(config.imports) })).model;
             const left = modelDifferences(model, (await released.base(current.map((r) => r.hash))).model);
             if (left.length > 0) {
                 reasons.push(`${at(SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}: ${left.slice(0, 3).join('; ')}${left.length > 3 ? '; ...' : ''}`);
@@ -423,7 +541,7 @@ async function surfaceFor(repo: Repo, folder: Folder): Promise<Surface> {
     const replaced = [folder.release, ...await repo.released.descendants(folder.release.hash)];
     const names = new Set(replaced.map((r) => r.name));
     const files = [...repo.stored].filter(([name]) => !names.has(name)).map(([, s]) => s.file);
-    const scratch = await Released.open(files, repo.config.name);
+    const scratch = await Released.open(files, repo.config.name, repo.keys.labels());
     return { released: scratch, replaced, close: () => scratch.close() };
 }
 
@@ -443,19 +561,48 @@ async function readInputs(project: RpackProject, folder: string): Promise<Inputs
     return { source, manual: (await project.read(workPath(folder, UPGRADE_MANUAL_FILE))) ?? '' };
 }
 
+// A source's names are the repository's own: every `$name` in it is one of
+// the repository's publishers, or its own key. A name that only the developer
+// has would mean nothing, or another key, to whoever builds the repository
+// next.
+function checkNames(config: RpackConfig, file: string, text: string): void {
+    const tokens = lex(text);
+    if (!tokens.ok) return;     // the source's reader says what does not read
+    const issues: { message: string; where: { file: string; line: number; column: number } }[] = [];
+    const seen = new Set<string>();
+    for (const token of tokens.value) {
+        let name: string;
+        if (token.kind === 'variable') name = token.text.slice(1);
+        else if (token.kind === 'name' && token.text.startsWith('$')) name = token.text.slice(1, token.text.indexOf(':'));
+        else continue;
+        if (name === 'me' || name === 'author' || name === config.key || config.publishers?.[name] !== undefined || seen.has(name)) continue;
+        seen.add(name);
+        issues.push({
+            message: `$${name} is not one of this project's publishers: rpack publisher add ${name}`,
+            where: { file, line: token.span.line, column: token.span.column },
+        });
+    }
+    if (issues.length > 0) throw new SourceError(issues);
+}
+
 async function draftOn(
     repo: Repo, released: Released, version: string, parents: ReleaseInfo[], inputs: Inputs, note: string | undefined,
 ): Promise<ReleaseDraft> {
     const { config, imports, keys } = repo;
+    checkNames(config, SOURCE_FILE, inputs.source);
+    checkNames(config, UPGRADE_MANUAL_FILE, inputs.manual);
     let source;
     try {
-        source = await readSource(inputs.source, keys, config.key, SOURCE_FILE, { version, ...(note !== undefined ? { note } : {}), imports });
+        source = await readSource(inputs.source, keys, config.key, SOURCE_FILE, { version, ...(note !== undefined ? { note } : {}), imports, known: knownKeys(config.imports) });
     } catch (err) {
         if (!(err instanceof SourceError) || parents.length === 0) throw err;
         const hinted = hintReadOnlyFiles(err.issues, await released.base(parents.map((p) => p.hash)));
         throw hinted === undefined ? err : new SourceError(hinted);
     }
-    return draftRelease({ catalog: config.name, version, parents, released, source, nextText: inputs.manual, signer: keys.get(config.key)!, imports: config.imports });
+    return draftRelease({
+        catalog: config.name, version, parents, released, source, nextText: inputs.manual, signer: keys.get(config.key)!,
+        ...(config.imports !== undefined ? { imports: config.imports } : {}), keys,
+    });
 }
 
 // A released folder's draft makes the update its release was made with: the
@@ -517,7 +664,7 @@ export async function statusOf(ctx: RpackContext, folderName: string): Promise<D
                 throw new RpackError('', formatStatusError('catalog', repo.config.name, folder.version, base, assemblyDetail(err), releasedLine(folder)));
             }
             const matches = folder.release !== undefined ? await matchesRelease(ctx.project, repo, folder, draft) : undefined;
-            return { draft, lines: formatStatus(draft, releasedLine(folder, matches)) };
+            return { draft, lines: [...formatStatus(draft, releasedLine(folder, matches)), ...nameWarnings(repo.keys)] };
         });
     });
 }
@@ -576,6 +723,7 @@ export async function buildVersion(ctx: RpackContext, folderName: string): Promi
                 lines.push('', 'warnings');
                 for (const warning of draft.warnings) lines.push(`  ${warning}`);
             }
+            lines.push(...nameWarnings(repo.keys));
             return result;
         });
     });
@@ -632,7 +780,7 @@ export async function produceVersion(ctx: RpackContext, folderName: string, unlo
             const parents = resolveBase(surface.released, folder);
             const draft = await draftOn(repo, surface.released, folder.version, parents, await readInputs(ctx.project, folder.name), folder.note);
             if (draft.refusals.length > 0) throw new RpackError('the release is refused', formatDraft(draft, repo.keys.labels()));
-            const produced = await produceRelease(draft, surface.released, await unlock(repo.config.key), noteOption(folder.note));
+            const produced = await produceRelease(draft, surface.released, await unlock(signingLabel(repo.keys, repo.config)), noteOption(folder.note));
             return { produced, draft };
         });
     });
@@ -686,7 +834,7 @@ export async function releaseVersion(ctx: RpackContext, folderName: string, unlo
         if (draft.refusals.length > 0) throw new RpackError('the release is refused', formatDraft(draft, keys.labels()));
         const confirm = options.yes === true ? undefined : options.confirm;
         if (confirm !== undefined && !await confirm({ catalog: config.name, draft, rebuilt: [], repointed: [] })) throw new RpackError('aborted');
-        const produced = await produceRelease(draft, released, await unlock(config.key), noteOption(folder.note));
+        const produced = await produceRelease(draft, released, await unlock(signingLabel(keys, config)), noteOption(folder.note));
 
         await ctx.project.write(`${RELEASES_DIR}/${produced.name}.rpack`, produced.text);
         await writeReleased(ctx.project, folder.name, inputs, formatUpgrade(draft, keys.labels()));
@@ -694,7 +842,7 @@ export async function releaseVersion(ctx: RpackContext, folderName: string, unlo
         await writeConfig(ctx.project, config);
         return {
             produced, draft, rebuilt: [],
-            lines: [`released ${produced.name}: wrote ${RELEASES_DIR}/${produced.name}.rpack and ${releasedPath(folder.name)}/`],
+            lines: [`released ${produced.name}: wrote ${RELEASES_DIR}/${produced.name}.rpack and ${releasedPath(folder.name)}/`, ...nameWarnings(keys)],
         };
     });
 }
@@ -773,7 +921,7 @@ async function rerelease(ctx: RpackContext, repo: Repo, folder: Folder, unlock: 
                 + 'run it on a terminal to review that, or pass --yes');
         }
 
-        const key = await unlock(config.key);
+        const key = await unlock(signingLabel(repo.keys, config));
         const produced = await produceRelease(draft, scratch, key, noteOption(folder.note));
         const renamed = new Map([[old.name, produced.name]]);
         const made: Made[] = [{ folder: folder.name, replaces: old, produced, draft, inputs, version: rebased(folder, folder.base) }];
@@ -899,7 +1047,16 @@ type SchemaRepo = {
     config: RpackConfig;
     stored: Map<string, StoredSchema>;
     released: ReleasedSchemas;
+    // A fork's repository: the release files of the schema it imports, as
+    // rpack.json locks them. Empty for a schema of the repository's own.
+    imports: Map<string, SchemaReleaseFile>;
+    keys: KeyDirectory;
 };
+
+// The release files a fork's repository imports, each once.
+function upstreamOf(imports: Map<string, SchemaReleaseFile>): SchemaReleaseFile[] {
+    return [...new Set(imports.values())];
+}
 
 async function readStoredSchemas(project: RpackProject): Promise<Map<string, StoredSchema>> {
     const stored = new Map<string, StoredSchema>();
@@ -918,9 +1075,9 @@ async function readStoredSchemas(project: RpackProject): Promise<Map<string, Sto
     return stored;
 }
 
-async function openReleasedSchemas(files: SchemaReleaseFile[], name: string): Promise<ReleasedSchemas> {
+async function openReleasedSchemas(files: SchemaReleaseFile[], name: string, upstream: SchemaReleaseFile[] = []): Promise<ReleasedSchemas> {
     try {
-        return await ReleasedSchemas.open(files, name);
+        return await ReleasedSchemas.open(files, name, upstream);
     } catch (err) {
         throw new RpackError(err instanceof Error ? err.message : String(err));
     }
@@ -928,9 +1085,18 @@ async function openReleasedSchemas(files: SchemaReleaseFile[], name: string): Pr
 
 async function withSchemaRepo<T>(ctx: RpackContext, config: RpackConfig, run: (repo: SchemaRepo) => Promise<T>): Promise<T> {
     const stored = await readStoredSchemas(ctx.project);
-    const released = await openReleasedSchemas([...stored.values()].map((s) => s.file), config.name);
+    let imports = new Map<string, SchemaReleaseFile>();
+    if (Object.keys(config.imports ?? {}).length > 0) {
+        try {
+            imports = await readLockedImports(ctx.project, config);
+        } catch (err) {
+            throw new RpackError(err instanceof Error ? err.message : String(err));
+        }
+    }
+    const keys = repoKeys(ctx, config).withPublicKeys(publicKeysIn([...[...stored.values()].map((s) => s.file), ...imports.values()]));
+    const released = await openReleasedSchemas([...stored.values()].map((s) => s.file), config.name, upstreamOf(imports));
     try {
-        return await run({ config, stored, released });
+        return await run({ config, stored, released, imports, keys });
     } finally {
         await released.close();
     }
@@ -996,9 +1162,16 @@ function checkSchemaParents(released: ReleasedSchemas, version: string, parents:
 async function writeSchemaFresh(project: RpackProject, repo: SchemaRepo, folder: string, parents: ReleaseInfo[]): Promise<void> {
     const { config, released } = repo;
     const at = (file: string) => workPath(folder, file);
-    const source = parents.length === 0
-        ? schemaSkeleton(config.name)
-        : renderSchemaSource((await released.base(parents.map((p) => p.hash))).model);
+    let source: string;
+    if (parents.length === 0) source = schemaSkeleton(config.name, config.key);
+    else if (released.forks) {
+        // A fork's source is its rules, and no release holds those as text:
+        // the next version starts from the source its highest parent was released with.
+        const from = folderOf(config, highestOf(parents).name);
+        const text = from !== undefined ? await project.read(releasedPath(from, SCHEMA_SOURCE_FILE)) : undefined;
+        if (text === undefined) throw new RpackError(`${describeRelease(highestOf(parents))} has no released ${SCHEMA_SOURCE_FILE} to start from: a fork's source is kept in its version folder`);
+        source = text;
+    } else source = renderSchemaSource((await released.base(parents.map((p) => p.hash))).model, config.key);
     await project.write(at(SCHEMA_SOURCE_FILE), source);
     await project.write(at(UPGRADE_MANUAL_FILE), '');
 }
@@ -1058,10 +1231,14 @@ async function setSchemaBase(
             if (!isBlankSql(await ctx.project.read(at(UPGRADE_MANUAL_FILE)))) reasons.push(`${at(UPGRADE_MANUAL_FILE)} isn't empty`);
             const text = await ctx.project.read(at(SCHEMA_SOURCE_FILE));
             if (current.length === 0) {
-                if (!isBlankSql(text) && text !== schemaSkeleton(config.name)) reasons.push(`${at(SCHEMA_SOURCE_FILE)} holds work no release has`);
+                if (!isBlankSql(text) && text !== schemaSkeleton(config.name, config.key)) reasons.push(`${at(SCHEMA_SOURCE_FILE)} holds work no release has`);
+            } else if (!isBlankSql(text) && released.forks) {
+                // a fork's source is its rules: it is compared as text with the one its base was released with
+                const from = folderOf(config, highestOf(current).name);
+                if (from === undefined || text !== await ctx.project.read(releasedPath(from, SCHEMA_SOURCE_FILE))) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
             } else if (!isBlankSql(text)) {
                 try {
-                    const src = readSchemaSource(text!, config.name, SCHEMA_SOURCE_FILE, folder.version);
+                    const src = readSchemaSource(text!, config.name, config.key, SCHEMA_SOURCE_FILE, folder.version);
                     const base = await released.base(current.map((r) => r.hash));
                     const left = [...paramDifferences(config.name, src.model.params, base.params), ...tableDifferences(config.name, src.model.tables, base.tables)];
                     if (left.length > 0) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
@@ -1097,7 +1274,7 @@ async function withSchemaSurface<T>(repo: SchemaRepo, folder: Folder, run: (surf
     const replaced = [folder.release, ...repo.released.descendants(folder.release.hash)];
     const names = new Set(replaced.map((r) => r.name));
     const files = [...repo.stored].filter(([name]) => !names.has(name)).map(([, s]) => s.file);
-    const scratch = await openReleasedSchemas(files, repo.config.name);
+    const scratch = await openReleasedSchemas(files, repo.config.name, upstreamOf(repo.imports));
     try {
         return await run({ released: scratch, replaced });
     } finally {
@@ -1114,9 +1291,22 @@ async function assembleSchemaDraft(
     const parents = resolveSchemaBase(released, folder);
     checkSchemaParents(released, folder.version, parents);
     const inputs = await readSchemaInputs(ctx.project, folder.name);
-    const source = readSchemaSource(inputs.source, repo.config.name, SCHEMA_SOURCE_FILE, folder.version);
+    if (repo.released.forks || isForkSource(inputs.source)) {
+        // A fork: the repository imports a schema, its source alters it, and the release is the fork's entry on it.
+        const { config, keys } = repo;
+        checkNames(config, SCHEMA_SOURCE_FILE, inputs.source);
+        const me = keys.get(config.key)?.keyId;
+        const named = namerOf({ keys, ...(me !== undefined ? { me } : {}), known: knownKeys(config.imports) }, SCHEMA_SOURCE_FILE);
+        const source = await readForkSource(inputs.source, { name: config.name, key: config.key }, named, repo.imports);
+        const draft = await draftForkRelease({
+            schema: config.name, version: folder.version, parents, released, source, nextText: inputs.manual, labels: keys.labels(),
+        });
+        return { draft, inputs, lines: [...formatSchemaDraft(draft), ...nameWarnings(keys)] };
+    }
+    const source = readSchemaSource(inputs.source, repo.config.name, repo.config.key, SCHEMA_SOURCE_FILE, folder.version);
     const draft = await draftSchemaRelease({
         schema: repo.config.name,
+        key: repo.config.key,
         version: folder.version,
         parents,
         released,
@@ -1183,6 +1373,12 @@ async function buildSchemaVersion(
             const matches = folder.release !== undefined ? await makesSchemaRelease(ctx.project, folder, draft) : undefined;
             await ctx.project.write(workPath(folder.name, `${BUILD_DIR}/${UPDATE_FILE}`), formatSchemaUpgrade(draft));
             const result: { draft: SchemaReleaseDraft; matches?: boolean; lines: string[] } = { draft, lines: [`Generated ${BUILD_DIR}/${UPDATE_FILE}`] };
+            // a fork's build says where the fork stands, and what the draft warns of, as a catalog's does
+            if (draft.fork !== undefined) {
+                if (draft.fork.report !== undefined) result.lines.push('', ...formatForkReport(draft.fork.report));
+                if (draft.warnings.length > 0) result.lines.push('', 'warnings', ...draft.warnings.map((warning) => `  ${warning}`));
+                result.lines.push(...nameWarnings(repo.keys));
+            }
             if (folder.release !== undefined) {
                 result.matches = matches!;
                 result.lines.push(result.matches
@@ -1203,15 +1399,16 @@ async function writeSchemaReleased(project: RpackProject, folder: string, inputs
 
 type SchemaReleaseResult = { produced: ProducedSchemaRelease; draft: SchemaReleaseDraft; rebuilt: ProducedSchemaRelease[]; lines: string[] };
 
-// A release signed by another key than the schema's author is a fork of it.
+// A release signed by another key than the schema's author is a fork of it:
+// the same schema under another name, this key's.
 function forkedLines(config: RpackConfig, produced: ProducedSchemaRelease[]): string[] {
     const forked = produced.filter((p) => p.forked);
     if (forked.length === 0) return [];
     return [
         '',
-        `Warning: ${CONFIG_FILE}'s key '${config.key}' is not the author of ${config.name}, so ${forked.map((p) => p.version).join(' and ')} `
-            + `${forked.length === 1 ? 'is' : 'are'} released as a fork that keeps the name.`,
-        '  A registry that has the name under the author\'s key refuses it: rpack publish --force moves the name to this key.',
+        `Warning: ${CONFIG_FILE}'s key '${config.key}' is not the author of the schema, so ${forked.map((p) => p.version).join(' and ')} `
+            + `${forked.length === 1 ? 'is' : 'are'} released as $${config.key}:${config.name}, a fork of it.`,
+        `  A registry holds it under this key, beside the author's releases: a catalog takes it with rpack import ${config.key}:${config.name}.`,
     ];
 }
 
@@ -1239,7 +1436,7 @@ async function releaseSchemaVersion(
             throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err)]);
         }
         if (draft.refusals.length > 0) throw new RpackError('Release refused', lines);
-        const produced = await produceSchemaRelease(draft, repo.released, await unlock(config.key), noteOption(folder.note));
+        const produced = await produceSchemaRelease(draft, repo.released, await unlock(signingLabel(repoKeys(ctx, config), config)), noteOption(folder.note));
         await ctx.project.write(`${RELEASES_DIR}/${produced.name}.rpack`, produced.text);
         await writeSchemaReleased(ctx.project, folder.name, inputs, formatSchemaUpgrade(draft));
         config.released.set(folder.name, produced.name);
@@ -1310,7 +1507,7 @@ async function rereleaseSchema(ctx: RpackContext, repo: SchemaRepo, folder: Fold
                 + 'run it on a terminal to review that, or pass --yes');
         }
 
-        const key = await unlock(config.key);
+        const key = await unlock(signingLabel(repoKeys(ctx, config), config));
         const produced = await produceSchemaRelease(own.draft, scratch, key, noteOption(folder.note));
         const renamed = new Map([[old.name, produced.name]]);
         const made: MadeSchema[] = [{ folder: folder.name, replaces: old, produced, draft: own.draft, inputs: own.inputs, version: rebased(folder, folder.base) }];
@@ -1430,7 +1627,7 @@ export async function publishRelease(
 export async function indexRegistry(registry: RpackProject): Promise<string[]> {
     try {
         const { index, warnings, changed } = await writeRegistryIndex(registry);
-        const packages = Object.values(index.packages);
+        const packages = index.packages;
         const releases = packages.reduce((n, pkg) => n + pkg.releases.length, 0);
         const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
         const holds = `${count(packages.length, 'package')}, ${count(releases, 'release')}`;
@@ -1444,18 +1641,134 @@ export async function indexRegistry(registry: RpackProject): Promise<string[]> {
 }
 
 // `force` replaces a lock at another hash, and its copy: see `importSchemaFromRegistry`.
+// `schemaName` is the schema's name as a command line takes it: `$mb:comms/chat`,
+// `mb:comms/chat` (a shell would expand the `$`), or `#<key id>:comms/chat`,
+// and after it `#<object id>` where a name is of several schemas. `keys` are
+// the developer's own names: the keystore's and their publishers'. The
+// repository's come first. A name the repository lacks is added to its
+// publishers once `confirm` says so.
 export async function importSchema(
     project: RpackProject,
     registry: RegistryReader,
     folderName: string,
     schemaName: string,
     versionSelector?: string,
-    options: RegistryOptions = {},
+    options: RegistryOptions & { keys?: KeyDirectory } = {},
 ): Promise<{ file: SchemaReleaseFile; lines: string[] }> {
     try {
-        return await importSchemaFromRegistry(project, registry, folderName, schemaName, versionSelector, options);
+        const config = await readConfig(project);
+        const keys = (options.keys ?? new KeyDirectory([])).inProject(config.publishers ?? {});
+        const name = registryName(schemaName, keys, config, await registryKeys(registry));
+        const sourcePath = workPath(folderName, SCHEMA_SOURCE_FILE);
+        const before = config.kind === 'schema' ? await project.read(sourcePath) : undefined;
+        const imported = await importSchemaFromRegistry(project, registry, folderName, name, versionSelector, options);
+        const lines = [...imported.lines];
+        // A schema repository that imports a schema releases a fork of it. A
+        // source nobody wrote yet is written as a fork's.
+        if (config.kind === 'schema' && (isBlankSql(before) || before === schemaSkeleton(config.name, config.key))) {
+            await project.write(sourcePath, forkSkeleton(name.text, `$${config.key}:${config.name}`, imported.file));
+            lines.push(`${sourcePath} is now a fork's: edit its ALTER SCHEMA ${name.text} FORK TO $${config.key}:${config.name}, then rpack build`);
+        }
+        return { file: imported.file, lines: [...lines, ...nameWarnings(keys)] };
     } catch (err) {
         throw new RpackError(err instanceof Error ? err.message : String(err));
     }
+}
+
+// The developer's own names, as the publishers commands look a key up in them.
+function ownKeys(ctx: RpackContext): KeyDirectory {
+    try {
+        return KeyDirectory.of({ ...(ctx.vault !== undefined ? { vault: ctx.vault } : {}), ...(ctx.publishers !== undefined ? { mine: ctx.publishers } : {}) });
+    } catch (err) {
+        throw new RpackError(err instanceof Error ? err.message : String(err));
+    }
+}
+
+// Adds a name to the repository's publishers. With no `key`, the name is one
+// the developer already has, in their own publishers or as a label of their
+// keystore, and it is taken with its key. `key` is a key id, whole or by its
+// start: a start is completed among the keys known here, the developer's, the
+// repository's and `known` (the keys a registry has packages under).
+export async function addPublisher(ctx: RpackContext, name: string, key?: string, options: { known?: string[] } = {}): Promise<string[]> {
+    const config = await readConfig(ctx.project);
+    const invalid = invalidPublisherName(name);
+    if (invalid !== undefined) throw new RpackError(invalid);
+    const mine = ownKeys(ctx);
+
+    let keyId: string;
+    if (key === undefined) {
+        const found = mine.get(name);
+        if (found === undefined) {
+            throw new RpackError(`'${name}' is not one of your publishers, nor a key in your keystore: give its key id, as in rpack publisher add ${name} '#<key id>'`);
+        }
+        keyId = found.keyId;
+    } else {
+        const whole = wholeKeyId(key);
+        if (whole !== undefined) keyId = whole;
+        else {
+            try {
+                keyId = resolveKey(key.startsWith('#') ? key : `#${key}`, {
+                    keys: mine, known: [...Object.values(config.publishers ?? {}), ...knownKeys(config.imports), ...(options.known ?? [])],
+                });
+            } catch (err) {
+                throw new RpackError(`${err instanceof Error ? err.message : String(err)}: give the whole key id, or the start of one the registry has packages under`);
+            }
+        }
+    }
+
+    const publishers = config.publishers ?? {};
+    const has = publishers[name];
+    if (has === keyId) return [`${name} is already #${keyId.slice(0, 8)} in ${PUBLISHERS_FILE}`];
+    if (has !== undefined) {
+        throw new RpackError(`this project already calls the key #${has.slice(0, 8)} '${name}': its sources mean that key by it. rpack publisher remove ${name} takes the name away first`);
+    }
+    const other = Object.keys(publishers).find((n) => publishers[n] === keyId);
+    if (other !== undefined) throw new RpackError(`the key #${keyId.slice(0, 8)} is already '${other}' in this project: a key has one name in ${PUBLISHERS_FILE}`);
+
+    config.publishers = { ...publishers, [name]: keyId };
+    await writeConfig(ctx.project, config);
+    const lines = [`added ${name} (#${keyId.slice(0, 8)}) to ${PUBLISHERS_FILE}`];
+    const yours = mine.get(name);
+    if (yours !== undefined && yours.keyId !== keyId) {
+        lines.push(`Warning: ${yours.origin === 'keystore' ? 'in your keystore' : 'in your publishers'} '${name}' is #${yours.keyId.slice(0, 8)}: in this project it is #${keyId.slice(0, 8)}`);
+    }
+    return lines;
+}
+
+// Takes a name out of the repository's publishers. A name its sources still
+// rely on is kept: one an import is locked under, and the repository's own key.
+export async function removePublisher(ctx: RpackContext, name: string): Promise<string[]> {
+    const config = await readConfig(ctx.project);
+    const publishers = { ...config.publishers };
+    if (publishers[name] === undefined) throw new RpackError(`'${name}' is not one of this project's publishers`);
+    const locked = Object.keys(config.imports ?? {}).filter((imported) => imported.startsWith(`$${name}:`));
+    if (locked.length > 0) throw new RpackError(`'${name}' names the publisher of ${locked.join(', ')}, which this project imports: its sources would no longer say whose ${locked.length === 1 ? 'that is' : 'those are'}`);
+    if (name === config.key) throw new RpackError(`'${name}' is this repository's own key, which signs its releases`);
+    delete publishers[name];
+    config.publishers = publishers;
+    await writeConfig(ctx.project, config);
+    return [`removed ${name} from ${PUBLISHERS_FILE}`];
+}
+
+// The repository's publishers, each with its key, and what the developer has
+// of it: the key itself, or another name for it.
+export async function listPublishers(ctx: RpackContext): Promise<string[]> {
+    const config = await readConfig(ctx.project);
+    const names = Object.keys(config.publishers ?? {}).sort();
+    if (names.length === 0) return [`This project has no publishers; rpack publisher add <name> '#<key id>' names one`];
+    const mine = ownKeys(ctx);
+    const width = Math.max(...names.map((name) => name.length));
+    const lines = names.map((name) => {
+        const keyId = config.publishers![name]!;
+        const held = mine.held(keyId);
+        const yours = mine.byId(keyId);
+        const notes = [
+            ...(name === config.key ? ['signs this repository'] : []),
+            ...(held !== undefined ? [`in your keystore${held.label !== name ? ` as ${held.label}` : ''}`] : []),
+            ...(held === undefined && yours !== undefined && yours.label !== name ? [`yours as ${yours.label}`] : []),
+        ];
+        return `${name.padEnd(width)}  #${keyId}${notes.length > 0 ? `  (${notes.join(', ')})` : ''}`;
+    });
+    return [...lines, ...nameWarnings(mine.inProject(config.publishers ?? {}))];
 }
 

@@ -13,16 +13,17 @@
 
 import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
 import { json } from "@hhs3/json";
-import { deserializePublicKeyFromBase64, version as versionOf } from "@hhs3/mvt";
+import { version as versionOf } from "@hhs3/mvt";
 import {
     catalogGroupHash, RCatalogImpl, RSchemaImpl,
-    type CatalogFilesDef, type CatalogGroupChange, type CatalogGroupDef, type CatalogReleaseSpec, type SchemaCreator,
+    type CatalogFilesDef, type CatalogGroupChange, type CatalogGroupDef, type CatalogReleaseSpec,
 } from "@hhs3/rdb";
 
 import { exportRelease } from "./export.js";
 import { releaseFileName, serializeReleaseFile, type ReleaseFile } from "./format.js";
 import { modelDifferences, type GroupModel } from "./model.js";
 import type { ReleaseDraft } from "./draft.js";
+import { pathOf } from "./names.js";
 import { SOURCE_FILE } from "./project.js";
 import type { Released } from "./released.js";
 import { verifyRelease } from "./verify.js";
@@ -44,10 +45,6 @@ export type ProducedRelease = {
     text: string;
 };
 
-function publicCreators(creators: SchemaCreator[]) {
-    return creators.map((c) => ({ keyId: c.keyId, publicKey: deserializePublicKeyFromBase64(c.publicKey) }));
-}
-
 export async function produceRelease(
     draft: ReleaseDraft,
     released: Released,
@@ -68,7 +65,7 @@ export async function produceRelease(
         pins.set(name, schema.at);
     }
     for (const [name, schema] of draft.desired.schemas) {
-        if (schema.origin?.kind !== 'imported') continue;
+        if (schema.origin === undefined || schema.origin.kind === 'inline') continue;
         const id = schema.origin.packs[0]!.manifest.schema;
         const object = await ctx.getObject(id);
         if (object === undefined) throw new ProduceError(`schema ${name} is imported and is not in the released replica: the draft was made elsewhere`);
@@ -85,7 +82,7 @@ export async function produceRelease(
                 ? [...step.schema.params.values()]
                 : undefined;
             const payload = await RSchemaImpl.create({
-                name: step.schema.name,
+                name: pathOf(step.schema.name),
                 version: step.version,
                 author: key,
                 ...(params !== undefined ? { params } : {}),
@@ -104,7 +101,7 @@ export async function produceRelease(
                 ...(step.params !== undefined && step.params.length > 0 ? { params: step.params } : {}),
                 at: versionOf(...(imported?.at ?? pins.get(step.schema)!)),
                 // on an import: the fork's name, its base, and the release's note
-                ...(imported?.fork !== undefined ? { name: imported.fork } : {}),
+                ...(imported?.fork !== undefined ? { name: pathOf(imported.fork) } : {}),
                 ...(imported?.base !== undefined ? { base: versionOf(...imported.base) } : {}),
                 ...(imported !== undefined && options.note !== undefined ? { note: options.note } : {}),
             });
@@ -150,7 +147,6 @@ export async function produceRelease(
         const desired = draft.desired;
         const payload = await RCatalogImpl.create({
             name: desired.name,
-            creators: publicCreators(desired.creators),
             author: key,
             version: draft.version,
             ...(add.length > 0 ? { add } : {}),
@@ -193,7 +189,7 @@ export async function produceRelease(
     const left = modelDifferences(after.model, draft.desired);
     if (left.length > 0) throw new ProduceError(`the release doesn't describe ${SOURCE_FILE} (a bug in rpack): ${left.join('; ')}`);
     for (const [name, model] of draft.desired.schemas) {
-        if (model.origin?.kind === 'imported') continue;
+        if (model.origin !== undefined && model.origin.kind !== 'inline') continue;
         const versions = after.schemas.get(name)?.view.getVersions() ?? [];
         const step = [...draft.schemas].reverse().find((s) => (s.kind === 'create' ? s.schema.name : s.schema) === name);
         if (step !== undefined && (versions.length !== 1 || versions[0] !== step.version)) {

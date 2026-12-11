@@ -19,6 +19,8 @@ import type { B64Hash } from "@hhs3/crypto";
 import { compareSemver, isValidSemver } from "@hhs3/rdb";
 
 export const CONFIG_FILE = 'rpack.json';
+// The names a repository's sources give to keys, beside rpack.json.
+export const PUBLISHERS_FILE = 'publishers.json';
 export const SOURCE_FILE = 'target-catalog.sql';
 export const SCHEMA_SOURCE_FILE = 'target-schema.sql';
 export const UPGRADE_MANUAL_FILE = 'upgrade-manual.sql';
@@ -40,25 +42,36 @@ export const SCHEMA_GITIGNORE = `${WORK_DIR}/*/${BUILD_DIR}/\n`;
 
 export type RpackKind = 'catalog' | 'schema';
 
-// What a catalog repository holds an imported schema to: the schema's id, the
-// key that signs its releases, and for each imported version, the entry it is.
-// A later import under the same name with another id or another signer is
-// refused.
+// What a repository holds an imported schema to: the schema's id, and for
+// each imported version, the entry it is. An import is locked by its name,
+// as the sources write it (`$mb:comms/chat`), and the key that signs it is
+// the key of that name. A later import under the same name with another id
+// is refused.
 export type RpackImportLock = {
     schema: B64Hash;
-    signer: string;
     versions: { [version: string]: B64Hash };
 };
 
 export type RpackImportsLock = {
-    [schemaName: string]: RpackImportLock;
+    [name: string]: RpackImportLock;
 };
+
+// Names for keys, each with the key's id: `{ "mb": "<key id>" }`. A name is
+// whoever keeps the file's own: nothing a pack or a registry says puts one
+// there. A developer has one beside their keystore, for the keys of other
+// people, and a repository has one beside rpack.json, for every name its
+// sources use, the names of its own keys included. That one is committed, so
+// `$mb` in a source is the same key for everyone who builds the repository.
+export type Publishers = { [name: string]: string };
 
 export type RpackConfig = {
     kind?: RpackKind;
     name: string;
     key: string;
     registry?: string;
+    // The repository's publishers.json. It is not part of rpack.json: see
+    // readRepository and writeRepository, which read and write the two files.
+    publishers?: Publishers;
     imports?: RpackImportsLock;
     // Work folder -> the release made from it (editor-2.0.4-8b21d0aa).
     released: Map<string, string>;
@@ -92,6 +105,47 @@ export function releasedPath(folder: string, file?: string): string {
 }
 
 const CONFIG_FIELDS = ['kind', 'name', 'key', 'registry', 'imports', 'released'];
+
+const PUBLISHER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// What `$name` already means in C-SQL, whoever is asked.
+const RESERVED_NAMES = new Set(['me', 'author', 'nobody']);
+
+// Why a word cannot name a publisher, or undefined when it can.
+export function invalidPublisherName(name: string): string | undefined {
+    if (!PUBLISHER_NAME.test(name)) return `'${name}' is not a name: letters, digits and '_', not starting with a digit`;
+    if (RESERVED_NAMES.has(name.toLowerCase())) return `'${name}' already means something in a statement, and names no publisher`;
+    return undefined;
+}
+
+// Reads a publishers file. `where` names it in the errors.
+export function parsePublishers(text: string, where: string = PUBLISHERS_FILE): Publishers {
+    let value: unknown;
+    try {
+        value = JSON.parse(text);
+    } catch (err) {
+        throw new ConfigError(`${where} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!isObject(value)) throw new ConfigError(`${where} must be a JSON object, of names and the key id each stands for`);
+    const publishers: Publishers = {};
+    const named = new Map<string, string>();
+    for (const [name, keyId] of Object.entries(value)) {
+        const invalid = invalidPublisherName(name);
+        if (invalid !== undefined) throw new ConfigError(`${where}: ${invalid}`);
+        if (typeof keyId !== 'string' || keyId.length === 0) throw new ConfigError(`${where}: '${name}' must be a key id`);
+        const other = named.get(keyId);
+        if (other !== undefined) throw new ConfigError(`${where}: '${other}' and '${name}' name the same key, and a key has one name in a file`);
+        named.set(keyId, name);
+        publishers[name] = keyId;
+    }
+    return publishers;
+}
+
+// By name, one per line, so that a change is one line of a diff.
+export function formatPublishers(publishers: Publishers): string {
+    const names = Object.keys(publishers).sort();
+    if (names.length === 0) return '{}\n';
+    return `{\n${names.map((name) => `  ${JSON.stringify(name)}: ${JSON.stringify(publishers[name])}`).join(',\n')}\n}\n`;
+}
 
 export function parseRpackConfig(text: string): RpackConfig {
     let value: unknown;
@@ -129,17 +183,16 @@ export function parseRpackConfig(text: string): RpackConfig {
         const imports: RpackImportsLock = {};
         for (const [schema, lock] of Object.entries(rawImports)) {
             const what = `${CONFIG_FILE}: 'imports.${schema}'`;
-            if (!isObject(lock) || !isObject(lock['versions'])) throw new ConfigError(`${what} must hold the schema's id, its signer and its versions`);
-            for (const field of ['schema', 'signer']) {
-                if (typeof lock[field] !== 'string' || (lock[field] as string).length === 0) throw new ConfigError(`${what}.${field} must be a non-empty string`);
-            }
+            if (!isObject(lock) || !isObject(lock['versions'])) throw new ConfigError(`${what} must hold the schema's id and its versions`);
+            if (!schema.includes(':')) throw new ConfigError(`${what}: an import is locked by its name, with its key, as in $label:${schema}`);
+            if (typeof lock['schema'] !== 'string' || lock['schema'].length === 0) throw new ConfigError(`${what}.schema must be a non-empty string`);
             const versions: { [version: string]: B64Hash } = {};
             for (const [ver, hash] of Object.entries(lock['versions'])) {
                 if (!isValidSemver(ver)) throw new ConfigError(`${what}.versions.${ver} is not a valid semver`);
                 if (typeof hash !== 'string' || hash.length === 0) throw new ConfigError(`${what}.versions.${ver} must be an entry hash`);
                 versions[ver] = hash;
             }
-            imports[schema] = { schema: lock['schema'] as B64Hash, signer: lock['signer'] as string, versions };
+            imports[schema] = { schema: lock['schema'] as B64Hash, versions };
         }
         config.imports = imports;
     }
@@ -170,7 +223,7 @@ export function formatRpackConfig(config: RpackConfig): string {
         const schemaEntries = Object.keys(config.imports).sort().map((schema) => {
             const lock = config.imports![schema];
             const vers = Object.keys(lock.versions).sort(compareSemver).map((v) => `        ${JSON.stringify(v)}: ${JSON.stringify(lock.versions[v])}`);
-            return `    ${JSON.stringify(schema)}: {\n      "schema": ${JSON.stringify(lock.schema)},\n      "signer": ${JSON.stringify(lock.signer)},\n`
+            return `    ${JSON.stringify(schema)}: {\n      "schema": ${JSON.stringify(lock.schema)},\n`
                 + `      "versions": {\n${vers.join(',\n')}\n      }\n    }`;
         });
         fields.push(`  "imports": {\n${schemaEntries.join(',\n')}\n  }`);
@@ -237,6 +290,31 @@ export interface RpackProject {
     writeFolder(path: string, files: { [name: string]: string }): Promise<void>;
     // Removes a file or a folder. A missing path is not an error.
     remove(path: string): Promise<void>;
+}
+
+// A repository's configuration: rpack.json, with the names publishers.json
+// gives to keys. Undefined when there is no rpack.json.
+export async function readRepository(project: Pick<RpackProject, 'read'>): Promise<RpackConfig | undefined> {
+    const text = await project.read(CONFIG_FILE);
+    if (text === undefined) return undefined;
+    const config = parseRpackConfig(text);
+    const names = await project.read(PUBLISHERS_FILE);
+    if (names !== undefined) config.publishers = parsePublishers(names);
+    return config;
+}
+
+// Writes rpack.json, and publishers.json where its names changed. A
+// repository with no names has no publishers.json.
+export async function writeRepository(project: RpackProject, config: RpackConfig): Promise<void> {
+    await project.write(CONFIG_FILE, formatRpackConfig(config));
+    const before = await project.read(PUBLISHERS_FILE);
+    const names = config.publishers ?? {};
+    if (Object.keys(names).length === 0) {
+        if (before !== undefined) await project.remove(PUBLISHERS_FILE);
+        return;
+    }
+    const text = formatPublishers(names);
+    if (text !== before) await project.write(PUBLISHERS_FILE, text);
 }
 
 // What reading a registry takes: a folder, or one served over HTTP

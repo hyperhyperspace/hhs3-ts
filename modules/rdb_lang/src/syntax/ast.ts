@@ -32,6 +32,7 @@ export type AstStatement =
 export type ImportSchemaStatement = {
     kind: 'import-schema';
     name: string;
+    nameKey?: KeyRef;
     versions: string[];
     versionsSpan: TextSpan;
     span: TextSpan;
@@ -86,6 +87,9 @@ export type NameRef = {
     kind: 'name';
     text: string;
     parts: string[];
+    // On the name of a schema or a catalog, the key it is under. A name
+    // without one is under the key that signs the statement.
+    key?: KeyRef;
     span: TextSpan;
 };
 
@@ -112,6 +116,9 @@ export type AuthorExpr =
     | { kind: 'nobody'; span: TextSpan }
     | { kind: 'variable'; name: string; span: TextSpan }
     | { kind: 'hash'; prefix: string; span: TextSpan };
+
+// The key a name is under, written before its path: `$label:` or `#keyid:`.
+export type KeyRef = Exclude<AuthorExpr, { kind: 'nobody' }>;
 
 // `:name` is a deploy-time catalog param or schema param (or a literal
 // resolved from a script-level CONSTANT declaration, which retains `constant`
@@ -189,6 +196,9 @@ export type SchemaParamDeclExpr = {
 export type CreateSchemaStatement = {
     kind: 'create-schema';
     name: string;
+    // The key written in the name, `$key:name`. It is the key that signs,
+    // so it has to agree with BY when the statement has both.
+    nameKey?: KeyRef;
     // `BY`: who signs the create, and is the schema's author from then on.
     author?: AuthorExpr;
     // The schema's first version; the binder defaults it.
@@ -287,8 +297,9 @@ export type CatalogChangeExpr =
 export type CreateCatalogStatement = {
     kind: 'create-catalog';
     name: string;
+    // The key written in the name, as on CREATE SCHEMA.
+    nameKey?: KeyRef;
     seed?: string;
-    creators: ValueExpr[];
     // Absent only when parsed with catalogVersionOptional (source mode); the
     // binder then takes it from LangBindContext.defaultCatalogVersion.
     version?: string;
@@ -399,8 +410,10 @@ export type MigrationRuleExpr =
 export type AlterSchemaStatement = {
     kind: 'alter-schema';
     schema: NameOrHashRef;
-    // `FORK TO`: the name of the fork the entry belongs to.
+    // `FORK TO`: the name of the fork the entry belongs to. Its key is the
+    // key that signs the entry, so it has to agree with BY.
     fork?: string;
+    forkKey?: KeyRef;
     // The update's schema version; absent, the runtime uses the next patch.
     version?: string;
     // `BASE`: the version the entry builds on. From the entry on, the schema

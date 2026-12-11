@@ -15,6 +15,8 @@ import {
 } from "../src/index.js";
 import { composabilityTests } from "./composability_tests.js";
 import { diffTests } from "./diff_tests.js";
+import { publishersTests } from "./publishers_tests.js";
+import { forkPackageTests } from "./fork_package_tests.js";
 import { releaseTests } from "./release_tests.js";
 import { sourceTests } from "./source_tests.js";
 import { writeSourceTests } from "./write_source_tests.js";
@@ -23,12 +25,14 @@ const EDITOR_SQL = resolve('../rdb/examples/editor.sql');
 const sha256 = createBasicCrypto().hash(HASH_SHA256);
 
 const SECOND_RELEASE = `
-    ALTER SCHEMA hhs:doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
-    ALTER CATALOG editor VERSION '1.1.0' AS (UPDATE SCHEMA hhs:doc TO LATEST ON doc) NOTE 'tags' BY $admin;
+    ALTER SCHEMA $me:hhs/doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
+    ALTER CATALOG $admin:editor VERSION '1.1.0' AS (UPDATE SCHEMA $admin:hhs/doc TO LATEST ON doc) NOTE 'tags' BY $admin;
 `;
 
-function nameRef(text: string) {
-    return { kind: 'name' as const, text, parts: text.split('.'), span: { start: 0, end: text.length, line: 1, column: 1 } };
+// A name under the key the session has by `label`: `$admin:editor`.
+function nameRef(label: string, path: string) {
+    const span = { start: 0, end: 0, line: 1, column: 1 };
+    return { kind: 'name' as const, text: path, parts: path.split('/'), key: { kind: 'variable' as const, name: label, span }, span };
 }
 
 async function newRuntime(): Promise<RdbRuntime> {
@@ -44,7 +48,7 @@ type Source = { runtime: RdbRuntime; catalogId: B64Hash };
 async function editorSource(): Promise<Source> {
     const runtime = await newRuntime();
     await runtime.execute(await readFile(EDITOR_SQL, 'utf8'));
-    const root = await runtime.workspace.roots.resolveCatalog(nameRef('editor'));
+    const root = await runtime.workspace.roots.resolveCatalog(nameRef('admin', 'editor'));
     return { runtime, catalogId: root.id };
 }
 
@@ -132,8 +136,9 @@ const tests = [
                 const again = await installRelease(target.workspace.replica, file);
                 assertEquals(again.createdRoots.length, 0, 'a second install creates nothing');
 
+                // the admin names the catalog by its author's key, which is all it has of it
                 await target.execute(`
-                    CREATE DATABASE app USING CATALOG editor AT '1.0.0'
+                    CREATE DATABASE app USING CATALOG #${catalog!.getAuthor().slice(0, 12)}:editor AT '1.0.0'
                       CREATORS ($admin) WITH PARAMS (:admin = $admin) BY $admin;
                 `);
                 assertEquals(target.workspace.roots.list('group').length, 2, 'the target admin deploys the installed release');
@@ -155,8 +160,8 @@ const tests = [
                 const second = await exportVersion(source, '1.1.0');
                 assertEquals(second.manifest.parents.join(','), source.catalogId, '1.1.0 builds on the genesis');
                 assertEquals(second.manifest.note, 'tags', 'release note');
-                assertEquals(schemaObject(second, 'hhs:doc').entries.length, 1, 'the doc schema update ships');
-                assertEquals(schemaObject(second, 'hhs:user').entries.length, 0, 'the user schema is unchanged');
+                assertEquals(schemaObject(second, 'hhs/doc').entries.length, 1, 'the doc schema update ships');
+                assertEquals(schemaObject(second, 'hhs/user').entries.length, 0, 'the user schema is unchanged');
                 const releaseEntries = catalogObject(second).entries;
                 assertEquals(releaseEntries.length, 1, 'the catalog ships the 1.1.0 release');
                 assertEquals((releaseEntries[0].payload as { action: string }).action, 'release', 'a release entry');
@@ -195,8 +200,8 @@ const tests = [
                 assertEquals(summary.version, '1.1.0', 'summary version');
                 assertEquals(summary.catalog.releases, 2, 'two releases in the past');
                 assertEquals(summary.catalog.declares, 0, 'no declares');
-                const doc = summary.schemas.find((s) => s.name === 'hhs:doc')!;
-                const user = summary.schemas.find((s) => s.name === 'hhs:user')!;
+                const doc = summary.schemas.find((s) => s.name === 'hhs/doc')!;
+                const user = summary.schemas.find((s) => s.name === 'hhs/user')!;
                 assertEquals(doc.versions.join(','), '1.1.0', 'the doc schema ships at 1.1.0');
                 assertEquals(user.versions.join(','), '1.0.0', 'the user schema ships at 1.0.0');
 
@@ -213,11 +218,11 @@ const tests = [
                     `a payload edit with a fixed hash fails the signature check: ${rehashed}`);
 
                 const wrongHash = clone(good);
-                schemaObject(wrongHash, 'hhs:doc').entries[0].hash = source.catalogId;
+                schemaObject(wrongHash, 'hhs/doc').entries[0].hash = source.catalogId;
                 assertTrue((await problemOf(wrongHash)).includes('hash mismatch'), 'a wrong recorded hash is caught');
 
                 const missingSchema = clone(good);
-                missingSchema.objects = missingSchema.objects.filter((o) => o.create['name'] !== 'hhs:doc');
+                missingSchema.objects = missingSchema.objects.filter((o) => o.create['name'] !== 'hhs/doc');
                 const missing = await problemOf(missingSchema);
                 assertTrue(missing.includes('create was rejected') && missing.includes('is not present'),
                     `a missing schema stops the catalog: ${missing}`);
@@ -253,7 +258,7 @@ const tests = [
     },
 ];
 
-tests.push(...diffTests, ...sourceTests, ...writeSourceTests, ...releaseTests, ...composabilityTests);
+tests.push(...diffTests, ...sourceTests, ...writeSourceTests, ...releaseTests, ...composabilityTests, ...publishersTests, ...forkPackageTests);
 
 async function main() {
     const filters = process.argv.slice(2);

@@ -49,7 +49,7 @@ export const LANG_COMMAND_REFS: readonly LangCommandRef[] = [
         section: 'catalog',
         kind: 'create-catalog',
         syntax: [
-            "CREATE CATALOG name [CREATORS (value, ...)] VERSION '<semver>' [PARAMS (:name type, ...)] [SEED '...'] AS (",
+            "CREATE CATALOG $key:name VERSION '<semver>' [PARAMS (:name type, ...)] [SEED '...'] AS (",
             '  TABLEGROUP name USING SCHEMA schemaRef [AT version]',
             '    [BIND binding => groupName [, binding => groupName]*]',
             '    [USING IDENTITIES providerRef]',
@@ -62,7 +62,7 @@ export const LANG_COMMAND_REFS: readonly LangCommandRef[] = [
             '  ...',
             ") [NOTE '...'] [BY author];",
         ].join('\n'),
-        description: "Creates a catalog: a signed DAG of releases describing a database's table groups and file stores. The genesis is the first release. CREATORS (default: the author) are the only keys that may sign releases. BIND names another table group of the catalog. :param values in WITH ROWS are supplied when the release is deployed. Without ALLOW DEPLOY IF, a group's schema deploys are restricted to the database creators. ALLOW DEPLOY IF and ALLOW UPDATE REF read in the group's own scope, like its table rules: binding.table is a table of a bound group, named as the group's schema names it (through the BIND table map), and an unqualified table is the group's own. ALLOW UPDATE REF binding IF gates who may advance the group's view of that binding; the gates over the bound groups must not read each other in a cycle. FILES defines a file store (a blob store and a file map per database) bound to one table group: its writers are the keys of the identity table that pass ALLOW WRITE IF, whose tables are all alias.<table>. Without BIND the alias is the group name; BIND is needed only when that name is ambiguous (BIND u => #hash). FILES definitions are immutable: publish a new name to change one.",
+        description: "Creates a catalog: a signed DAG of releases describing a database's table groups and file stores. The genesis is the first release. The key in its name ($label, $me, or #keyId) signs it, and is its author: the only key that may sign releases. BIND names another table group of the catalog. :param values in WITH ROWS are supplied when the release is deployed. Without ALLOW DEPLOY IF, a group's schema deploys are restricted to the database creators. ALLOW DEPLOY IF and ALLOW UPDATE REF read in the group's own scope, like its table rules: binding.table is a table of a bound group, named as the group's schema names it (through the BIND table map), and an unqualified table is the group's own. ALLOW UPDATE REF binding IF gates who may advance the group's view of that binding; the gates over the bound groups must not read each other in a cycle. FILES defines a file store (a blob store and a file map per database) bound to one table group: its writers are the keys of the identity table that pass ALLOW WRITE IF, whose tables are all alias.<table>. Without BIND the alias is the group name; BIND is needed only when that name is ambiguous (BIND u => #hash). FILES definitions are immutable: publish a new name to change one.",
     },
     {
         command: 'ALTER CATALOG',
@@ -90,21 +90,21 @@ export const LANG_COMMAND_REFS: readonly LangCommandRef[] = [
         section: 'creation',
         kind: 'create-schema',
         syntax: [
-            "CREATE SCHEMA name [BY author] [VERSION '<semver>'] [HASH ALGORITHM '...'] AS (",
+            "CREATE SCHEMA $key:name [VERSION '<semver>'] [HASH ALGORITHM '...'] AS (",
             '  TABLE tableName (',
             '    column type [MIN v] [MAX v] [NULL] [DEFAULT value] [PUB] [READONLY] [REFERENCES refTable], ...',
             '  ) [CONCURRENT DELETES [true|false]] [IDENTITY PROVIDER [(keyIdCol, publicKeyCol)]]',
             '    [ALLOW op IF predicate], ...',
             ');',
         ].join('\n'),
-        description: "Defines a schema: tables, columns, allow rules, and an optional identity provider. VERSION is the schema's first version (default 0.0.1); later ALTER SCHEMA versions must increase. The statement is signed: its author (BY, or the selected identity) is the schema's author from then on. A schema grants no authority, and anyone may fork it. Column type is one of string[(n)], integer, float, boolean, json, bigint, decimal(p, s), bytes[(n)], identity (n = maxLength; p, s = precision, scale, with p = * for no precision limit; identity stores a key-hash string). Names that collide with keywords are double-quoted: \"identity\". MIN/MAX give inclusive bounds (integer/bigint/decimal only); write bigint/decimal literals as quoted strings so they stay exact, and json values as JSON '<json text>'. Values are rejected, never rounded. Mark FK columns with REFERENCES refTable (or REFERENCES binding.table for a bound group); insert their values as #rowIdPrefix. For identity columns, insert $name or #keyIdPrefix.",
+        description: "Defines a schema: tables, columns, allow rules, and an optional identity provider. VERSION is the schema's first version (default 0.0.1); later ALTER SCHEMA versions must increase. The statement is signed by the key in the schema's name ($label, $me, or #keyId), which is the schema's author from then on. A schema grants no authority, and anyone may fork it. Column type is one of string[(n)], integer, float, boolean, json, bigint, decimal(p, s), bytes[(n)], identity (n = maxLength; p, s = precision, scale, with p = * for no precision limit; identity stores a key-hash string). Names that collide with keywords are double-quoted: \"identity\". MIN/MAX give inclusive bounds (integer/bigint/decimal only); write bigint/decimal literals as quoted strings so they stay exact, and json values as JSON '<json text>'. Values are rejected, never rounded. Mark FK columns with REFERENCES refTable (or REFERENCES binding.table for a bound group); insert their values as #rowIdPrefix. For identity columns, insert $name or #keyIdPrefix.",
     },
     {
         command: 'ALTER SCHEMA',
         section: 'schema',
         kind: 'alter-schema',
         syntax: [
-            "ALTER SCHEMA schemaRef [FORK TO forkName] [VERSION '<semver>'] [BASE version] AS (",
+            "ALTER SCHEMA schemaRef [FORK TO $key:name] [VERSION '<semver>'] [BASE version] AS (",
             '  ADD TABLE tableName (',
             '    column type [MIN v] [MAX v] [NULL] [DEFAULT value] [PUB] [READONLY] [REFERENCES refTable], ...',
             '  ) [CONCURRENT DELETES [true|false]] [IDENTITY PROVIDER [(keyIdCol, publicKeyCol)]]',

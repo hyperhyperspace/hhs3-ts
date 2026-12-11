@@ -9,9 +9,9 @@ import type { CatalogGroupExpr } from "../src/syntax/ast.js";
 import { formatPredicate } from "@hhs3/rdb";
 import type { Where, WhereLeaf } from "@hhs3/rdb";
 
-// The single group of `CREATE CATALOG c VERSION '1.0.0' AS (<body>)`.
+// The single group of `CREATE CATALOG $me:c VERSION '1.0.0' AS (<body>)`.
 function catalogGroup(body: string): CatalogGroupExpr {
-    const result = parseStatement(`CREATE CATALOG c VERSION '1.0.0' AS (${body});`);
+    const result = parseStatement(`CREATE CATALOG $me:c VERSION '1.0.0' AS (${body});`);
     if (!result.ok) throw new Error(`parse should succeed: ${result.diagnostics.map((d) => d.message).join('; ')}`);
     if (result.value.kind !== 'create-catalog' || result.value.groups.length !== 1) throw new Error('expected one catalog group');
     return result.value.groups[0];
@@ -29,7 +29,7 @@ export const parserTests = {
             name: '[PARSE01] parses phase 1 CREATE SCHEMA',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA shop BY $admin AS (
+                    CREATE SCHEMA $admin:shop AS (
                       TABLE products (
                         sku string PUB READONLY,
                         name string,
@@ -49,7 +49,7 @@ export const parserTests = {
             name: '[PARSE01b] parses colon-qualified schema names',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA hhs:users AS (
+                    CREATE SCHEMA $me:hhs/users AS (
                       TABLE identities (
                         keyId string
                       )
@@ -57,7 +57,7 @@ export const parserTests = {
                 `);
                 assertTrue(result.ok, 'parse should succeed');
                 if (!result.ok || result.value.kind !== 'create-schema') return;
-                assertEquals(result.value.name, 'hhs:users', 'schema name should preserve colon hierarchy');
+                assertEquals(result.value.name, 'hhs/users', 'schema name should preserve colon hierarchy');
             },
         },
         {
@@ -73,7 +73,7 @@ export const parserTests = {
             name: '[PARSE03] parses phase 1 EXISTS allow predicates',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA shop AS (
+                    CREATE SCHEMA $me:shop AS (
                       TABLE orders (
                         buyer string
                       ) ALLOW insert IF EXISTS (users.caps WHERE label = 'buyer' AND grantee = $author)
@@ -138,7 +138,7 @@ export const parserTests = {
             name: '[PARSE06] parses multiple distinct ALLOW rules on one table',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA shop AS (
+                    CREATE SCHEMA $me:shop AS (
                       TABLE products (
                         sku string PUB READONLY
                       ) ALLOW insert IF true ALLOW update IF rowAuthor = $author
@@ -155,7 +155,7 @@ export const parserTests = {
             name: '[PARSE07] rejects duplicate ALLOW rules for the same op',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA shop AS (
+                    CREATE SCHEMA $me:shop AS (
                       TABLE products (
                         sku string PUB READONLY
                       ) ALLOW insert IF true ALLOW insert IF rowAuthor = $author
@@ -169,7 +169,7 @@ export const parserTests = {
             name: '[PARSE08] rejects ALLOW all mixed with specific ALLOW rules',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA shop AS (
+                    CREATE SCHEMA $me:shop AS (
                       TABLE products (
                         sku string PUB READONLY
                       ) ALLOW all IF true ALLOW insert IF true
@@ -183,7 +183,7 @@ export const parserTests = {
             name: '[PARSE09] parses SET ALLOW RULES migration',
             invoke: async () => {
                 const result = parseStatement(`
-                    ALTER SCHEMA shop AS (
+                    ALTER SCHEMA $me:shop AS (
                       SET ALLOW RULES products (
                         ALLOW insert IF true,
                         ALLOW update IF rowAuthor = $author
@@ -201,7 +201,7 @@ export const parserTests = {
             name: '[PARSE10] parses ALLOW DEPLOY IF predicates on catalog groups',
             invoke: async () => {
                 const group = catalogGroup(`
-                    TABLEGROUP shop_prod USING SCHEMA shop
+                    TABLEGROUP shop_prod USING SCHEMA $me:shop
                       ALLOW DEPLOY IF EXISTS (users.caps WHERE label = 'deployer' AND grantee = $author)
                 `);
                 assertTrue(group.canDeploy !== undefined, 'canDeploy predicate is present');
@@ -211,7 +211,7 @@ export const parserTests = {
             name: '[PARSE10b] parses ALLOW UPDATE REF gate predicates',
             invoke: async () => {
                 const group = catalogGroup(`
-                    TABLEGROUP docs_gated USING SCHEMA shop
+                    TABLEGROUP docs_gated USING SCHEMA $me:shop
                       BIND users => users
                       ALLOW UPDATE REF users IF EXISTS (users.caps WHERE label = 'manager' AND grantee = $author)
                 `);
@@ -222,8 +222,8 @@ export const parserTests = {
         {
             name: '[PARSE10c] rejects deprecated CAN DEPLOY SCHEMA syntax',
             invoke: async () => {
-                const result = parseStatement(`CREATE CATALOG c VERSION '1.0.0' AS (
-                    TABLEGROUP shop_prod USING SCHEMA shop
+                const result = parseStatement(`CREATE CATALOG $me:c VERSION '1.0.0' AS (
+                    TABLEGROUP shop_prod USING SCHEMA $me:shop
                       CAN DEPLOY SCHEMA IF true
                 );`);
                 assertTrue(!result.ok, 'CAN DEPLOY SCHEMA should fail');
@@ -236,8 +236,8 @@ export const parserTests = {
         {
             name: '[PARSE10d] rejects row ALLOW rules on catalog groups',
             invoke: async () => {
-                const result = parseStatement(`CREATE CATALOG c VERSION '1.0.0' AS (
-                    TABLEGROUP shop_prod USING SCHEMA shop
+                const result = parseStatement(`CREATE CATALOG $me:c VERSION '1.0.0' AS (
+                    TABLEGROUP shop_prod USING SCHEMA $me:shop
                       ALLOW insert IF true
                 );`);
                 assertTrue(!result.ok, 'ALLOW insert on a catalog group should fail');
@@ -250,8 +250,8 @@ export const parserTests = {
         {
             name: '[PARSE10e] rejects ALLOW UPDATE SCHEMA IF, replaced by ALLOW DEPLOY IF',
             invoke: async () => {
-                const result = parseStatement(`CREATE CATALOG c VERSION '1.0.0' AS (
-                    TABLEGROUP shop_prod USING SCHEMA shop
+                const result = parseStatement(`CREATE CATALOG $me:c VERSION '1.0.0' AS (
+                    TABLEGROUP shop_prod USING SCHEMA $me:shop
                       ALLOW UPDATE SCHEMA IF true
                 );`);
                 assertTrue(!result.ok, 'ALLOW UPDATE SCHEMA should fail');
@@ -293,7 +293,7 @@ export const parserTests = {
             name: '[PARSE14] parses default and explicit identity provider tables',
             invoke: async () => {
                 const defaults = parseStatement(`
-                    CREATE SCHEMA users_schema AS (
+                    CREATE SCHEMA $me:users_schema AS (
                       TABLE identities (
                         keyId string PUB READONLY,
                         publicKey string PUB READONLY
@@ -311,7 +311,7 @@ export const parserTests = {
                 }
 
                 const explicit = parseStatement(`
-                    CREATE SCHEMA users_schema AS (
+                    CREATE SCHEMA $me:users_schema AS (
                       TABLE people (
                         kid string PUB READONLY,
                         pubkey string PUB READONLY
@@ -332,17 +332,17 @@ export const parserTests = {
         {
             name: '[PARSE15] parses USING IDENTITIES tablegroup provider selection',
             invoke: async () => {
-                const local = catalogGroup('TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities');
+                const local = catalogGroup('TABLEGROUP users USING SCHEMA $me:users_schema USING IDENTITIES identities');
                 assertEquals(local.idProvider, 'identities', 'local provider');
 
-                const foreign = catalogGroup('TABLEGROUP app USING SCHEMA app_schema BIND users => users USING IDENTITIES users.identities');
+                const foreign = catalogGroup('TABLEGROUP app USING SCHEMA $me:app_schema BIND users => users USING IDENTITIES users.identities');
                 assertEquals(foreign.idProvider, 'users.identities', 'foreign provider');
             },
         },
         {
             name: '[PARSE16] rejects old tablegroup IDENTITY PROVIDER syntax',
             invoke: async () => {
-                const result = parseStatement("CREATE CATALOG c VERSION '1.0.0' AS (TABLEGROUP app USING SCHEMA app_schema IDENTITY PROVIDER users.identities);");
+                const result = parseStatement("CREATE CATALOG $me:c VERSION '1.0.0' AS (TABLEGROUP app USING SCHEMA $me:app_schema IDENTITY PROVIDER users.identities);");
                 assertTrue(!result.ok, 'old tablegroup provider syntax should fail');
             },
         },
@@ -351,9 +351,9 @@ export const parserTests = {
             invoke: async () => {
                 assertTrue(!parseStatement("INSERT INTO users.caps (label) VALUES ('writer') OWNED BY $alice;").ok,
                     'INSERT OWNED BY should fail');
-                assertTrue(!parseStatement("CREATE SCHEMA s AS (TABLE t (v string) ALLOW update IF OWNER IS $author);").ok,
+                assertTrue(!parseStatement("CREATE SCHEMA $me:s AS (TABLE t (v string) ALLOW update IF OWNER IS $author);").ok,
                     'OWNER IS should fail');
-                assertTrue(!parseStatement("CREATE SCHEMA s AS (TABLE t (v string) ALLOW insert IF EXISTS (caps WHERE label = 'x') OWNED BY $author);").ok,
+                assertTrue(!parseStatement("CREATE SCHEMA $me:s AS (TABLE t (v string) ALLOW insert IF EXISTS (caps WHERE label = 'x') OWNED BY $author);").ok,
                     'EXISTS OWNED BY should fail');
             },
         },
@@ -379,11 +379,11 @@ export const parserTests = {
                 assertTrue(anon.ok, 'DELETE BY NOBODY should parse');
                 if (anon.ok && anon.value.kind === 'delete') assertEquals(anon.value.author?.kind, 'nobody', 'delete author is nobody');
 
-                const deploy = parseStatement("UPDATE CATALOG c TO '1.1.0' ON db BY $deployer;");
+                const deploy = parseStatement("UPDATE CATALOG $me:c TO '1.1.0' ON db BY $deployer;");
                 assertTrue(deploy.ok, 'UPDATE CATALOG BY should parse');
                 if (deploy.ok && deploy.value.kind === 'update-catalog') assertEquals(deploy.value.author?.kind, 'variable', 'update catalog author ref');
 
-                const alter = parseStatement('ALTER SCHEMA s AS (DROP TABLE t) BY $admin;');
+                const alter = parseStatement('ALTER SCHEMA $admin:s AS (DROP TABLE t) BY $admin;');
                 assertTrue(alter.ok, 'ALTER BY should parse');
                 if (alter.ok && alter.value.kind === 'alter-schema') assertEquals(alter.value.author?.kind, 'variable', 'alter author ref');
             },
@@ -407,7 +407,7 @@ export const parserTests = {
         {
             name: '[PARSE20] parses ALTER CATALOG with BY and a trailing insertion-point AT',
             invoke: async () => {
-                const result = parseStatement("ALTER CATALOG c VERSION '1.1.0' AS (UPDATE SCHEMA shop TO LATEST ON g) BY $admin AT {#cut};");
+                const result = parseStatement("ALTER CATALOG $admin:c VERSION '1.1.0' AS (UPDATE SCHEMA $admin:shop TO LATEST ON g) BY $admin AT {#cut};");
                 assertTrue(result.ok, 'ALTER CATALOG with BY and trailing AT should parse');
                 if (!result.ok || result.value.kind !== 'alter-catalog') return;
                 assertEquals(result.value.author?.kind, 'variable', 'author present');
@@ -420,7 +420,7 @@ export const parserTests = {
             name: '[PARSE22] parses and lowers table-qualified correlation in allow rule predicates',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA users AS (
+                    CREATE SCHEMA $me:users AS (
                       TABLE profiles (
                         keyId string PUB READONLY
                       ) ALLOW insert IF keyId = $author AND EXISTS (users.identities WHERE users.identities.keyId = profiles.keyId)
@@ -451,7 +451,7 @@ export const parserTests = {
             name: '[PARSE23] rejects removed $row surface syntax',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA s AS (
+                    CREATE SCHEMA $me:s AS (
                       TABLE t (v string PUB READONLY)
                         ALLOW insert IF EXISTS (u WHERE v = $row.v)
                     );
@@ -478,7 +478,7 @@ export const parserTests = {
             name: '[PARSE24] allows unqualified columns when unambiguous',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA s AS (
+                    CREATE SCHEMA $me:s AS (
                       TABLE profiles (keyId string PUB READONLY)
                         ALLOW update IF keyId = $author
                     );
@@ -502,7 +502,7 @@ export const parserTests = {
             name: '[PARSE25] requires qualification for ambiguous EXISTS correlation',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA s AS (
+                    CREATE SCHEMA $me:s AS (
                       TABLE profiles (keyId string PUB READONLY)
                         ALLOW insert IF EXISTS (identities WHERE keyId = keyId),
                       TABLE identities (keyId string PUB READONLY)
@@ -532,7 +532,7 @@ export const parserTests = {
             name: '[PARSE26] requires AS alias for self-referential EXISTS',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA s AS (
+                    CREATE SCHEMA $me:s AS (
                       TABLE caps (label string PUB READONLY, grantee string PUB READONLY)
                         ALLOW insert IF EXISTS (caps WHERE label = 'manager')
                     );
@@ -558,7 +558,7 @@ export const parserTests = {
         {
             name: '[PARSE27] rejects top-level column references in group gates',
             invoke: async () => {
-                const group = catalogGroup('TABLEGROUP g USING SCHEMA s ALLOW DEPLOY IF keyId = $author');
+                const group = catalogGroup('TABLEGROUP g USING SCHEMA $me:s ALLOW DEPLOY IF keyId = $author');
                 const scope = { columnsOf: () => undefined };
                 let threw = false;
                 try {
@@ -582,11 +582,11 @@ export const parserTests = {
         {
             name: '[PARSE29] parses SEED on CREATE DATABASE and CREATE CATALOG',
             invoke: async () => {
-                const db = parseStatement("CREATE DATABASE app USING CATALOG c SEED 'db-seed';");
+                const db = parseStatement("CREATE DATABASE app USING CATALOG $me:c SEED 'db-seed';");
                 assertTrue(db.ok && db.value.kind === 'create-database', 'database parse');
                 if (db.ok && db.value.kind === 'create-database') assertEquals(db.value.seed, 'db-seed', 'database seed');
 
-                const catalog = parseStatement("CREATE CATALOG c VERSION '1.0.0' SEED 'c-seed' AS (TABLEGROUP g USING SCHEMA shop);");
+                const catalog = parseStatement("CREATE CATALOG $me:c VERSION '1.0.0' SEED 'c-seed' AS (TABLEGROUP g USING SCHEMA $me:shop);");
                 assertTrue(catalog.ok && catalog.value.kind === 'create-catalog', 'catalog parse');
                 if (catalog.ok && catalog.value.kind === 'create-catalog') assertEquals(catalog.value.seed, 'c-seed', 'catalog seed');
             },
@@ -604,7 +604,7 @@ export const parserTests = {
             name: '[PARSE31] rejects uuid as schema column name',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA bad AS (
+                    CREATE SCHEMA $me:bad AS (
                       TABLE t (
                         uuid string
                       )
@@ -617,7 +617,7 @@ export const parserTests = {
             name: '[PARSE32] parses precise column types + parameters + MIN/MAX',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA finance AS (
+                    CREATE SCHEMA $me:finance AS (
                       TABLE ledger (
                         seq bigint PUB,
                         memo string(64),
@@ -648,7 +648,7 @@ export const parserTests = {
             name: '[PARSE33] parses precise types in ALTER SCHEMA ADD COLUMN',
             invoke: async () => {
                 const result = parseStatement(`
-                    ALTER SCHEMA finance AS (
+                    ALTER SCHEMA $me:finance AS (
                       ADD COLUMN ledger.balance decimal(20, 4) MIN 0
                     );
                 `);
@@ -775,7 +775,7 @@ export const parserTests = {
             name: '[PARSE37] negative literals in value positions',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA s AS (
+                    CREATE SCHEMA $me:s AS (
                       TABLE t (a integer DEFAULT -1 MIN -10 MAX -2, b float DEFAULT -1.5e-3)
                     );
                 `);
@@ -803,7 +803,7 @@ export const parserTests = {
             name: '[PARSE38] double-quoted identifiers name keyword-colliding tables and columns',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE SCHEMA s AS (
+                    CREATE SCHEMA $me:s AS (
                       TABLE "table" ("identity" identity READONLY, "length" integer READONLY, "escape" string READONLY, "string" string)
                         ALLOW insert IF "table"."identity" = $author AND length("table"."escape") < "table"."length"
                           AND "table"."escape" LIKE 'x%' AND EXISTS ("table" AS t WHERE t."identity" = "table"."identity")
@@ -825,9 +825,9 @@ export const parserTests = {
                     ],
                 }), 'quoted names lower like bare ones');
 
-                const notFn = parseStatement('CREATE SCHEMA s AS (TABLE t (a integer) ALLOW insert IF "length"(1) = 1);');
+                const notFn = parseStatement('CREATE SCHEMA $me:s AS (TABLE t (a integer) ALLOW insert IF "length"(1) = 1);');
                 assertTrue(!notFn.ok, 'a quoted "length" is not the length function');
-                const unquoted = parseStatement('CREATE SCHEMA s AS (TABLE t (identity identity));');
+                const unquoted = parseStatement('CREATE SCHEMA $me:s AS (TABLE t (identity identity));');
                 assertTrue(!unquoted.ok, 'an unquoted keyword is still not a column name');
             },
         },
@@ -839,7 +839,7 @@ export const parserTests = {
                 const same = (a: unknown, what: string) =>
                     assertEquals(JSON.stringify(a), JSON.stringify(doc), what);
 
-                const schema = parseStatement(`CREATE SCHEMA s AS (
+                const schema = parseStatement(`CREATE SCHEMA $me:s AS (
                     TABLE docs ("json" json PUB READONLY DEFAULT ${text})
                       ALLOW insert IF EXISTS (docs AS d WHERE d."json" = ${text})
                 );`);
@@ -878,18 +878,18 @@ export const parserTests = {
             name: '[PARSE40] parses CREATE CATALOG: creators, version, params, groups, comma bindings, param rows',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE CATALOG editor CREATORS ($dev) VERSION '1.0.0'
+                    CREATE CATALOG $dev:editor VERSION '1.0.0'
                       PARAMS (:admin identity, :limit integer)
                     AS (
-                      TABLEGROUP user USING SCHEMA hhs:user AT LATEST
+                      TABLEGROUP user USING SCHEMA $dev:hhs/user AT LATEST
                         USING IDENTITIES identities
                         WITH ROWS (identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
                                    caps (label = 'manager', grantee = :admin)),
-                      TABLEGROUP doc USING SCHEMA hhs:doc AT LATEST
+                      TABLEGROUP doc USING SCHEMA $dev:hhs/doc AT LATEST
                         BIND user => user, other => #abc USING IDENTITIES user.identities
                         ALLOW UPDATE REF user IF EXISTS (caps WHERE caps.grantee = $author)
                         ALLOW DEPLOY IF EXISTS (user.caps WHERE caps.grantee = $author)
-                    ) NOTE 'initial' BY $dev;
+                    ) NOTE 'initial';
                 `);
                 assertTrue(result.ok, `parse should succeed: ${JSON.stringify(result.ok ? '' : result.diagnostics.map((d) => d.message))}`);
                 if (!result.ok || result.value.kind !== 'create-catalog') return;
@@ -899,7 +899,7 @@ export const parserTests = {
                 assertEquals(stmt.params.map((p) => `${p.name}:${p.type}`).join(','), 'admin:identity,limit:integer', 'param decls');
                 assertEquals(stmt.groups.map((g) => g.name).join(','), 'user,doc', 'two groups');
                 assertEquals(stmt.note, 'initial', 'note');
-                assertEquals(stmt.author?.kind, 'variable', 'author');
+                assertEquals(stmt.nameKey?.kind, 'variable', 'the key in the name, which signs');
                 const [user, doc] = stmt.groups;
                 const row = user.initialRows[0];
                 assertEquals(row.values[0].value.kind, 'param', ':admin is a param');
@@ -915,11 +915,11 @@ export const parserTests = {
             name: '[PARSE41] parses ALTER CATALOG; its trailing AT takes hashes or LATEST, never a version string',
             invoke: async () => {
                 const result = parseStatement(`
-                    ALTER CATALOG editor VERSION '1.1.0'
+                    ALTER CATALOG $dev:editor VERSION '1.1.0'
                       PARAMS (:support identity)
                     AS (
-                      UPDATE SCHEMA hhs:doc TO LATEST ON doc,
-                      ADD TABLEGROUP comments USING SCHEMA hhs:comments AT LATEST
+                      UPDATE SCHEMA $dev:hhs/doc TO LATEST ON doc,
+                      ADD TABLEGROUP comments USING SCHEMA $dev:hhs/comments AT LATEST
                         BIND doc => doc, user => user USING IDENTITIES user.identities
                     ) NOTE 'comments' BY $dev AT {#h1, #h2};
                 `);
@@ -929,13 +929,13 @@ export const parserTests = {
                 assertTrue(result.value.at?.kind === 'set' && result.value.at.members.length === 2, 'the insertion point is a hash set');
                 assertEquals(result.value.params[0]?.name, 'support', 'new param');
 
-                const latest = parseStatement("ALTER CATALOG editor VERSION '1.2.0' AT LATEST;");
+                const latest = parseStatement("ALTER CATALOG $me:editor VERSION '1.2.0' AT LATEST;");
                 assertTrue(latest.ok && latest.value.kind === 'alter-catalog' && latest.value.at?.kind === 'latest'
                     && latest.value.changes.length === 0, 'AT LATEST, and a release with no body');
 
-                const semver = parseMessages("ALTER CATALOG editor VERSION '1.2.0' AS (UPDATE SCHEMA s TO LATEST ON g) AT '1.1.0';");
+                const semver = parseMessages("ALTER CATALOG $me:editor VERSION '1.2.0' AS (UPDATE SCHEMA $me:s TO LATEST ON g) AT '1.1.0';");
                 assertTrue(semver.some((m) => m.includes('not a version string')), `a semver insertion point is a parse error: ${semver}`);
-                assertTrue(parseMessages("ALTER CATALOG editor AS (UPDATE SCHEMA s TO LATEST ON g);").some((m) => m.includes('requires VERSION')),
+                assertTrue(parseMessages("ALTER CATALOG $me:editor AS (UPDATE SCHEMA $me:s TO LATEST ON g);").some((m) => m.includes('requires VERSION')),
                     'a release needs a version');
             },
         },
@@ -943,7 +943,7 @@ export const parserTests = {
             name: '[PARSE42] parses CREATE DATABASE USING CATALOG with a release selection, creators, params and BY',
             invoke: async () => {
                 const result = parseStatement(`
-                    CREATE DATABASE editor_prod USING CATALOG editor AT '1.0.0'
+                    CREATE DATABASE editor_prod USING CATALOG $santi:editor AT '1.0.0'
                       CREATORS ($santi) WITH PARAMS (:admin = $santi, :limit = 10) BY $santi;
                 `);
                 assertTrue(result.ok, 'parse should succeed');
@@ -956,7 +956,7 @@ export const parserTests = {
                 const byHash = parseStatement('CREATE DATABASE d USING CATALOG #cat AT {#rel};');
                 assertTrue(byHash.ok && byHash.value.kind === 'create-database' && byHash.value.release?.kind === 'version'
                     && byHash.value.catalog.kind === 'hash', 'hash catalog and release');
-                const noRelease = parseStatement('CREATE DATABASE d USING CATALOG editor;');
+                const noRelease = parseStatement('CREATE DATABASE d USING CATALOG $me:editor;');
                 assertTrue(noRelease.ok && noRelease.value.kind === 'create-database' && noRelease.value.release === undefined,
                     'the release defaults to the latest one');
                 assertTrue(parseMessages('CREATE DATABASE d CREATORS ($a);').some((m) => m.includes('requires USING CATALOG')),
@@ -966,7 +966,7 @@ export const parserTests = {
         {
             name: '[PARSE43] parses UPDATE CATALOG ... ON and USE DATABASE',
             invoke: async () => {
-                const result = parseStatement("UPDATE CATALOG editor TO '1.1.0' ON editor_prod WITH PARAMS (:support = $bob) NOTE 'go' BY $santi;");
+                const result = parseStatement("UPDATE CATALOG $me:editor TO '1.1.0' ON editor_prod WITH PARAMS (:support = $bob) NOTE 'go' BY $santi;");
                 assertTrue(result.ok, 'parse should succeed');
                 if (!result.ok || result.value.kind !== 'update-catalog') return;
                 assertTrue(result.value.release.kind === 'semver' && result.value.release.version === '1.1.0', 'release selection');
@@ -974,7 +974,7 @@ export const parserTests = {
                 assertEquals(result.value.note, 'go', 'note');
                 assertTrue(result.value.database.kind === 'name' && result.value.database.text === 'editor_prod', 'target database');
 
-                const latest = parseStatement('UPDATE CATALOG editor TO LATEST ON #db;');
+                const latest = parseStatement('UPDATE CATALOG $me:editor TO LATEST ON #db;');
                 assertTrue(latest.ok && latest.value.kind === 'update-catalog' && latest.value.release.kind === 'version', 'LATEST');
 
                 const use = parseStatement('USE DATABASE editor_prod;');
@@ -988,10 +988,10 @@ export const parserTests = {
                     const messages = parseMessages(sql);
                     assertTrue(messages.some((m) => m.includes(part)), `${sql}: expected '${part}', got ${JSON.stringify(messages)}`);
                 };
-                expect('CREATE TABLEGROUP g USING SCHEMA s;', 'CREATE TABLEGROUP was removed');
+                expect('CREATE TABLEGROUP g USING SCHEMA $me:s;', 'CREATE TABLEGROUP was removed');
                 expect('ADD SCHEMA s TO db;', 'ADD SCHEMA and ADD TABLEGROUP were removed');
                 expect('ADD TABLEGROUP g TO db;', 'ADD SCHEMA and ADD TABLEGROUP were removed');
-                expect('UPDATE SCHEMA s TO LATEST ON g;', 'UPDATE CATALOG ... ON database');
+                expect('UPDATE SCHEMA $me:s TO LATEST ON g;', 'UPDATE CATALOG ... ON database');
                 const next = parseStatement("UPDATE shop.products SET name = 'x' WHERE rowId = 'r';");
                 assertTrue(next.ok, 'a table named after a statement keyword still updates');
             },
@@ -1012,7 +1012,7 @@ export const parserTests = {
                     && observe.value.group.parts.join('/') === 'prod/docs', 'db.group target');
                 assertTrue(parseMessages('SELECT * FROM a.b.c.d;').some((m) => m.includes('[db.]group.table')), 'four parts are rejected');
 
-                const params = parseStatement("CREATE CATALOG c VERSION '1.0.0' PARAMS (:who identity) AS (TABLEGROUP g USING SCHEMA s WITH ROWS (t (x = :who)));");
+                const params = parseStatement("CREATE CATALOG $me:c VERSION '1.0.0' PARAMS (:who identity) AS (TABLEGROUP g USING SCHEMA $me:s WITH ROWS (t (x = :who)));");
                 assertTrue(params.ok, ':param lexes in WITH ROWS and PARAMS');
                 assertTrue(!parseStatement('SELECT * FROM t WHERE x = : y;').ok, 'a bare colon is still unexpected');
             },
@@ -1020,21 +1020,21 @@ export const parserTests = {
         {
             name: '[PARSE46] VERSION on CREATE SCHEMA and ALTER SCHEMA is optional and parses before AS',
             invoke: async () => {
-                const versioned = parseStatement("CREATE SCHEMA shop BY $dev VERSION '1.2.0' AS (TABLE t (x string));");
+                const versioned = parseStatement("CREATE SCHEMA $dev:shop VERSION '1.2.0' AS (TABLE t (x string));");
                 assertTrue(versioned.ok && versioned.value.kind === 'create-schema', 'CREATE SCHEMA with VERSION parses');
                 if (versioned.ok && versioned.value.kind === 'create-schema') assertEquals(versioned.value.version, '1.2.0', 'schema version');
 
-                const unversioned = parseStatement('CREATE SCHEMA shop AS (TABLE t (x string));');
+                const unversioned = parseStatement('CREATE SCHEMA $me:shop AS (TABLE t (x string));');
                 assertTrue(unversioned.ok && unversioned.value.kind === 'create-schema' && unversioned.value.version === undefined,
                     'CREATE SCHEMA without VERSION parses with no version');
 
-                const alter = parseStatement("ALTER SCHEMA shop VERSION '1.3.0' AS (ADD COLUMN t.y string NULL) NOTE 'n' BY $dev;");
+                const alter = parseStatement("ALTER SCHEMA $dev:shop VERSION '1.3.0' AS (ADD COLUMN t.y string NULL) NOTE 'n' BY $dev;");
                 assertTrue(alter.ok && alter.value.kind === 'alter-schema', 'ALTER SCHEMA with VERSION parses');
                 if (alter.ok && alter.value.kind === 'alter-schema') {
                     assertEquals(alter.value.version, '1.3.0', 'update version');
                     assertEquals(alter.value.note, 'n', 'trailing clauses still parse');
                 }
-                const bare = parseStatement('ALTER SCHEMA shop AS (ADD COLUMN t.y string NULL);');
+                const bare = parseStatement('ALTER SCHEMA $me:shop AS (ADD COLUMN t.y string NULL);');
                 assertTrue(bare.ok && bare.value.kind === 'alter-schema' && bare.value.version === undefined,
                     'ALTER SCHEMA without VERSION parses with no version');
             },
@@ -1042,14 +1042,14 @@ export const parserTests = {
         {
             name: '[PARSE47] source mode: CREATE CATALOG may omit VERSION only with catalogVersionOptional',
             invoke: async () => {
-                const sql = 'CREATE CATALOG c AS (TABLEGROUP g USING SCHEMA s);';
+                const sql = 'CREATE CATALOG $me:c AS (TABLEGROUP g USING SCHEMA $me:s);';
                 assertTrue(parseMessages(sql).some((m) => m.includes('requires VERSION')), 'by default a catalog needs a version');
 
                 const source = parseStatement(sql, { catalogVersionOptional: true });
                 assertTrue(source.ok && source.value.kind === 'create-catalog' && source.value.version === undefined,
                     'with the option the statement parses with no version');
 
-                const explicit = parseStatement("CREATE CATALOG c VERSION '2.0.0' AS (TABLEGROUP g USING SCHEMA s);", { catalogVersionOptional: true });
+                const explicit = parseStatement("CREATE CATALOG $me:c VERSION '2.0.0' AS (TABLEGROUP g USING SCHEMA $me:s);", { catalogVersionOptional: true });
                 assertTrue(explicit.ok && explicit.value.kind === 'create-catalog' && explicit.value.version === '2.0.0',
                     'an explicit version still parses under the option');
             },
@@ -1057,22 +1057,22 @@ export const parserTests = {
         {
             name: '[PARSE48] CREATE CATALOG carries the span of its VERSION clause',
             invoke: async () => {
-                const sql = "CREATE CATALOG c CREATORS ($dev) VERSION '2.0.0' AS (TABLEGROUP g USING SCHEMA s);";
+                const sql = "CREATE CATALOG $dev:c VERSION '2.0.0' AS (TABLEGROUP g USING SCHEMA $dev:s);";
                 const stated = parseStatement(sql);
                 assertTrue(stated.ok && stated.value.kind === 'create-catalog', 'it parses');
                 if (!stated.ok || stated.value.kind !== 'create-catalog') return;
                 const span = stated.value.versionSpan!;
                 assertEquals(sql.slice(span.start, span.end), "VERSION '2.0.0'", 'the span covers the keyword and the string');
 
-                const omitted = parseStatement('CREATE CATALOG c AS (TABLEGROUP g USING SCHEMA s);', { catalogVersionOptional: true });
+                const omitted = parseStatement('CREATE CATALOG $me:c AS (TABLEGROUP g USING SCHEMA $me:s);', { catalogVersionOptional: true });
                 assertTrue(omitted.ok && omitted.value.kind === 'create-catalog' && omitted.value.versionSpan === undefined, 'no clause, no span');
             },
         },
         {
             name: '[PARSE49] parses FILES items in CREATE CATALOG and ADD FILES in ALTER CATALOG; FILES and WRITE are contextual',
             invoke: async () => {
-                const created = parseStatement(`CREATE CATALOG c VERSION '1.0.0' AS (
-                    TABLEGROUP user USING SCHEMA s USING IDENTITIES identities,
+                const created = parseStatement(`CREATE CATALOG $me:c VERSION '1.0.0' AS (
+                    TABLEGROUP user USING SCHEMA $me:s USING IDENTITIES identities,
                     FILES media USING IDENTITIES user.identities
                       ALLOW WRITE IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author),
                     FILES files BIND u => #ab12cd34 USING IDENTITIES u.identities ALLOW WRITE IF true
@@ -1090,9 +1090,9 @@ export const parserTests = {
                 assertTrue(files.binding?.group.kind === 'hash' && files.binding.group.prefix === 'ab12cd34', 'the BIND target by hash');
                 assertEquals(files.canWrite.kind, 'true', 'ALLOW WRITE IF true');
 
-                const altered = parseStatement(`ALTER CATALOG c VERSION '1.1.0' AS (
+                const altered = parseStatement(`ALTER CATALOG $dev:c VERSION '1.1.0' AS (
                     ADD FILES attachments USING IDENTITIES user.identities ALLOW WRITE IF true,
-                    ADD TABLEGROUP files USING SCHEMA s
+                    ADD TABLEGROUP files USING SCHEMA $dev:s
                 ) BY $dev;`);
                 assertTrue(altered.ok && altered.value.kind === 'alter-catalog', 'ALTER CATALOG with ADD FILES parses');
                 if (!altered.ok || altered.value.kind !== 'alter-catalog') return;
@@ -1100,7 +1100,7 @@ export const parserTests = {
                 assertTrue(addFiles.kind === 'add-files' && addFiles.files.name === 'attachments', 'ADD FILES');
                 assertTrue(addGroup.kind === 'add-group' && addGroup.group.name === 'files', 'files stays a group name');
 
-                const names = parseStatement('CREATE SCHEMA files AS (TABLE files (write string, files string) ALLOW all IF true);');
+                const names = parseStatement('CREATE SCHEMA $me:files AS (TABLE files (write string, files string) ALLOW all IF true);');
                 assertTrue(names.ok, 'files and write stay valid schema, table and column names');
                 const select = parseStatement('SELECT write, files FROM files.files WHERE write = files;');
                 assertTrue(select.ok, 'and valid in queries');
@@ -1109,14 +1109,14 @@ export const parserTests = {
         {
             name: '[PARSE50] FILES requires USING IDENTITIES and ALLOW WRITE IF, and binds one group',
             invoke: async () => {
-                const item = (body: string) => parseMessages(`CREATE CATALOG c VERSION '1.0.0' AS (FILES m ${body});`);
+                const item = (body: string) => parseMessages(`CREATE CATALOG $me:c VERSION '1.0.0' AS (FILES m ${body});`);
                 assertTrue(item('ALLOW WRITE IF true').some((m) => m.includes('FILES m requires USING IDENTITIES')), 'no identity table');
                 assertTrue(item('USING IDENTITIES u.identities').some((m) => m.includes('FILES m requires ALLOW WRITE IF')), 'no write predicate');
                 assertTrue(item('BIND a => x, b => y USING IDENTITIES a.identities ALLOW WRITE IF true')
                     .some((m) => m.includes('FILES binds exactly one TABLEGROUP')), 'a second binding');
                 assertTrue(item('USING IDENTITIES u.identities ALLOW DEPLOY IF true').some((m) => m.includes('Expected ALLOW WRITE IF')),
                     'ALLOW takes WRITE on a FILES');
-                assertTrue(parseMessages("ALTER CATALOG c VERSION '1.1.0' AS (DROP x);").some((m) => m.includes('ADD FILES')),
+                assertTrue(parseMessages("ALTER CATALOG $me:c VERSION '1.1.0' AS (DROP x);").some((m) => m.includes('ADD FILES')),
                     'the ALTER CATALOG error names ADD FILES');
             },
         },
@@ -1149,7 +1149,7 @@ export const parserTests = {
                 const bare = parseStatement('LIST FROM media;');
                 assertTrue(bare.ok && bare.value.kind === 'list-files' && bare.value.prefix === undefined && bare.value.section === undefined, 'a bare LIST');
 
-                assertTrue(parseStatement('CREATE SCHEMA s AS (TABLE put (get string, list string, key string, common string) ALLOW all IF true);').ok,
+                assertTrue(parseStatement('CREATE SCHEMA $me:s AS (TABLE put (get string, list string, key string, common string) ALLOW all IF true);').ok,
                     'put, get, list, key and common stay valid names');
                 assertTrue(parseStatement('SELECT get, list FROM g.put WHERE key = common;').ok, 'and valid in queries');
             },
@@ -1158,7 +1158,7 @@ export const parserTests = {
             name: '[PARSE52] EXISTS is delimited: the form without parentheses is a parse error that shows the new one, and a nested EXISTS is a syntax error',
             invoke: async () => {
                 const sql = (predicate: string) =>
-                    `CREATE SCHEMA s AS (TABLE t (name string READONLY) ALLOW insert IF ${predicate}, TABLE caps (label string PUB, grantee string PUB));`;
+                    `CREATE SCHEMA $me:s AS (TABLE t (name string READONLY) ALLOW insert IF ${predicate}, TABLE caps (label string PUB, grantee string PUB));`;
                 const rule = (predicate: string) => parseMessages(sql(predicate));
                 const ruleOk = (predicate: string) => parseStatement(sql(predicate)).ok;
 
@@ -1185,7 +1185,7 @@ export const parserTests = {
                 // IN is an operator only inside an EXISTS filter
                 assertTrue(ruleOk("EXISTS (caps WHERE label IN ('writer', 'manager'))"), 'IN parses inside a filter');
                 assertTrue(rule("name IN ('a', 'b')").length > 0, 'IN outside an EXISTS is not an operator');
-                assertTrue(parseStatement('CREATE SCHEMA s AS (TABLE "in" (in string PUB, x string) ALLOW insert IF EXISTS (u.t WHERE in = x));').ok,
+                assertTrue(parseStatement('CREATE SCHEMA $me:s AS (TABLE "in" (in string PUB, x string) ALLOW insert IF EXISTS (u.t WHERE in = x));').ok,
                     '`in` stays a valid name, also as the first word of a filter term');
                 assertTrue(parseStatement("SELECT in FROM g.t WHERE in = 'x';").ok, 'and valid in queries');
                 assertTrue(parseMessages("SELECT * FROM g.t WHERE name IN ('a', 'b');").length > 0, 'a query does not take IN');
@@ -1371,13 +1371,62 @@ export const parserTests = {
                 assertTrue(lower("label = 'a' AND label IN ('b', 'c')").p === 'exists', 'a leaf and a list');
             },
         },
+        {
+            name: '[PARSE57] names rooted at keys: on a create, a fork, an import and a reference',
+            invoke: async () => {
+                const parsed = <K extends string>(sql: string, kind: K, options?: { catalogVersionOptional?: boolean }) => {
+                    const result = parseStatement(sql, options);
+                    if (!result.ok) throw new Error(`${sql}: ${result.diagnostics[0].message}`);
+                    if (result.value.kind !== kind) throw new Error(`${sql}: expected ${kind}, got ${result.value.kind}`);
+                    return result.value as Extract<typeof result.value, { kind: K }>;
+                };
+                const keyOf = (key: { kind: string; name?: string; prefix?: string } | undefined) =>
+                    key === undefined ? 'none' : key.kind === 'variable' ? `$${key.name}` : `#${key.prefix}`;
+
+                const create = parsed('CREATE SCHEMA $mb:comms/chat AS (TABLE t (v string));', 'create-schema');
+                assertEquals(`${keyOf(create.nameKey)} ${create.name}`, '$mb comms/chat', 'the key and the path of a new schema');
+                assertEquals(create.author, undefined, 'the key in the name is not a BY');
+                const mine = parsed('CREATE SCHEMA $me:comms/chat AS (TABLE t (v string)) BY $mb;', 'create-schema');
+                assertEquals(`${keyOf(mine.nameKey)} ${mine.name}`, '$me comms/chat', '$me is a key like any other');
+                assertTrue(mine.author?.kind === 'variable' && mine.author.name === 'mb', 'a BY may still be written, and the binder checks that it agrees');
+
+                // a name with no key is not a name
+                for (const sql of [
+                    'CREATE SCHEMA comms/chat BY $mb AS (TABLE t (v string));',
+                    "CREATE CATALOG editor VERSION '1.0.0' AS ();",
+                    'ALTER SCHEMA $mb:comms/chat FORK TO comms/chat AS (ADD COLUMN t.w string NULL);',
+                ]) {
+                    const bare = parseStatement(sql, { catalogVersionOptional: true });
+                    assertTrue(!bare.ok && bare.diagnostics[0].message.includes('has no key: a name says whose it is'), `a bare name is refused: ${sql}`);
+                }
+
+                const catalog = parsed("CREATE CATALOG #9c1fQe2a:editor VERSION '1.0.0' AS ();", 'create-catalog');
+                assertEquals(`${keyOf(catalog.nameKey)} ${catalog.name}`, '#9c1fQe2a editor', 'a catalog under a key given by its id');
+
+                const fork = parsed('ALTER SCHEMA $mb:comms/chat FORK TO $sb:comms/chat AS (ADD COLUMN t.w string NULL);', 'alter-schema');
+                assertTrue(fork.schema.kind === 'name' && fork.schema.text === 'comms/chat' && keyOf(fork.schema.key) === '$mb', 'the name the statement alters');
+                assertEquals(`${keyOf(fork.forkKey)} ${fork.fork}`, '$sb comms/chat', 'the name of the fork');
+                const moved = parsed('ALTER SCHEMA $mb:comms/chat FORK TO $sb:support/chat AS (ADD COLUMN t.w string NULL);', 'alter-schema');
+                assertEquals(`${keyOf(moved.forkKey)} ${moved.fork}`, '$sb support/chat', 'a fork under another path');
+
+                const imported = parsed("IMPORT SCHEMA $mb:comms/chat VERSION '1.2.2';", 'import-schema', { catalogVersionOptional: true });
+                assertEquals(`${keyOf(imported.nameKey)} ${imported.name}`, '$mb comms/chat', 'an import says whose schema it is');
+
+                const using = parsed("CREATE CATALOG $me:editor VERSION '1.0.0' AS (TABLEGROUP chat USING SCHEMA $mb:comms/chat, TABLEGROUP notes USING SCHEMA $me:notes);", 'create-catalog');
+                assertEquals(using.groups.map((g) => (g.schema.kind === 'name' ? `${keyOf(g.schema.key)} ${g.schema.text}` : 'hash')).join(', '),
+                    '$mb comms/chat, $me notes', "each group's schema, with its key");
+
+                const database = parsed('CREATE DATABASE prod USING CATALOG $dev:editor;', 'create-database');
+                assertTrue(database.catalog.kind === 'name' && database.catalog.text === 'editor' && keyOf(database.catalog.key) === '$dev', "a database's catalog");
+            },
+        },
     ],
 };
 
 // Lowers one rule of `docs`, a table gated beside the local tables `caps` and
 // `grants`; `auth` names a bound group, whose tables are not known here.
 function lowerGated(predicate: string, params: string[] = []) {
-    const result = parseStatement(`CREATE SCHEMA s AS (
+    const result = parseStatement(`CREATE SCHEMA $me:s AS (
         TABLE docs (owner string READONLY, kind string READONLY, resource string READONLY, area string READONLY) ALLOW insert IF ${predicate},
         TABLE caps (label string PUB, owner string PUB, grantee string PUB),
         TABLE grants (label string PUB, grantee string PUB, resource string PUB, scope string PUB, level integer PUB)
@@ -1406,13 +1455,13 @@ function expectThrowsWith(fn: () => unknown, messagePart: string, why: string) {
 }
 
 function expectParseError(allow: string, messagePart: string, why: string) {
-    const result = parseStatement(`CREATE SCHEMA s AS (TABLE t (name string READONLY, n integer READONLY, m integer READONLY) ${allow});`);
+    const result = parseStatement(`CREATE SCHEMA $me:s AS (TABLE t (name string READONLY, n integer READONLY, m integer READONLY) ${allow});`);
     const messages = result.ok ? [] : result.diagnostics.map((d) => d.message);
     assertTrue(messages.some((m) => m.includes(messagePart)), `${why}: expected a diagnostic mentioning '${messagePart}', got ${JSON.stringify(messages)}`);
 }
 
 function lowerAllow(predicate: string) {
-    const result = parseStatement(`CREATE SCHEMA s AS (TABLE t (name string READONLY, tag string READONLY, n integer READONLY, m integer READONLY, flag boolean READONLY) ALLOW insert IF ${predicate});`);
+    const result = parseStatement(`CREATE SCHEMA $me:s AS (TABLE t (name string READONLY, tag string READONLY, n integer READONLY, m integer READONLY, flag boolean READONLY) ALLOW insert IF ${predicate});`);
     if (!result.ok || result.value.kind !== 'create-schema') {
         throw new Error(`parse failed for '${predicate}': ${JSON.stringify(result.ok ? result.value.kind : result.diagnostics)}`);
     }

@@ -40,3 +40,5 @@ A HIP proposes a change to Hyper Hyper Space: to its design, its implementation,
 | [34](0034-schema-authority-and-forks.md) | Schema authority at the table group, and forks that merge back | design | draft |
 | [35](0035-embedded-schema-entries.md) | Schema entries embedded in the entries that pin them | design | draft |
 | [36](0036-merging-back-forks.md) | Getting a fork back to a mergeable state | design | draft |
+| [37](0037-catalogs-signed-by-their-author.md) | Catalogs signed by their author | design | draft |
+| [38](0038-names-rooted-at-keys.md) | Names rooted at keys | design | draft |

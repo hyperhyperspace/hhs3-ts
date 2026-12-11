@@ -33,7 +33,9 @@ export const MAX_EXPR_ARGS = 64;
 // with an RDb-namespace group name: 'group.table'.
 const NAME_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const QUALIFIED_NAME_REGEX = /^([a-zA-Z_][a-zA-Z0-9_]*\.)?[a-zA-Z_][a-zA-Z0-9_]*$/;
-const SCHEMA_NAME_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*(:[a-zA-Z_][a-zA-Z0-9_]*)*$/;
+// A schema's or a catalog's name is a path: segments separated by '/'. The key
+// it is under is not in it: that is the key that signs.
+const SCHEMA_NAME_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*(\/[a-zA-Z_][a-zA-Z0-9_]*)*$/;
 
 export function isValidName(name: string): boolean {
     return name.length <= MAX_NAME_LENGTH && NAME_REGEX.test(name);
@@ -51,8 +53,8 @@ export function isValidTableRef(ref: string): boolean {
 export type ValidateReason = string | undefined;
 
 function invalidNameReason(name: string, kind: 'table' | 'column'): string {
-    if (name.includes(':')) {
-        return `invalid ${kind} name '${name}' (':' is only allowed in schema names)`;
+    if (name.includes('/')) {
+        return `invalid ${kind} name '${name}' ('/' is only allowed in schema and catalog names)`;
     }
     if (name.length > MAX_NAME_LENGTH) {
         return `invalid ${kind} name '${name}' (exceeds max length of ${MAX_NAME_LENGTH})`;

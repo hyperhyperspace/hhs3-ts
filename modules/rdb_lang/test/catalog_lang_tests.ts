@@ -9,12 +9,12 @@ import {
 import { bind } from "../src/bind/bind.js";
 import { execute } from "../src/exec/execute.js";
 import { parseScript, parseStatement } from "../src/syntax/parser.js";
-import { renderSourceCatalog, renderSourceFiles, renderSourceSchema, type SourceGroup } from "../src/reverse/source.js";
+import { renderSourceCatalog, renderSourceFiles, renderSourceSchema, sourceName, type SourceGroup } from "../src/reverse/source.js";
 import { dumpCatalog, dumpDatabase } from "../src/reverse/dump.js";
 import { createLangEnv, LangEnv, newIdentity } from "./lang_env.js";
 
 const USERS_SCHEMA = `
-CREATE SCHEMA users_schema BY $dev AS (
+CREATE SCHEMA $dev:users_schema AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -27,38 +27,38 @@ CREATE SCHEMA users_schema BY $dev AS (
   ) CONCURRENT DELETES
     ALLOW insert IF EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );
-CREATE SCHEMA docs_schema BY $dev AS (
+CREATE SCHEMA $dev:docs_schema AS (
   TABLE docs (
     body string
   ) ALLOW insert IF EXISTS (users.caps WHERE label = 'writer' AND grantee = $author)
 );`;
 
 const APP_CATALOG = `
-CREATE CATALOG app CREATORS ($dev) VERSION '1.0.0' PARAMS (:admin identity) AS (
-  TABLEGROUP users USING SCHEMA users_schema AT LATEST
+CREATE CATALOG $dev:app VERSION '1.0.0' PARAMS (:admin identity) AS (
+  TABLEGROUP users USING SCHEMA $dev:users_schema AT LATEST
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
       caps (label = 'manager', grantee = :admin)
     ),
-  TABLEGROUP docs USING SCHEMA docs_schema
+  TABLEGROUP docs USING SCHEMA $dev:docs_schema
     BIND users => users USING IDENTITIES users.identities
-) NOTE 'initial' BY $dev;`;
+) NOTE 'initial';`;
 
 const FILES_CATALOG = `
-CREATE CATALOG app CREATORS ($dev) VERSION '1.0.0' PARAMS (:admin identity) AS (
-  TABLEGROUP users USING SCHEMA users_schema AT LATEST
+CREATE CATALOG $dev:app VERSION '1.0.0' PARAMS (:admin identity) AS (
+  TABLEGROUP users USING SCHEMA $dev:users_schema AT LATEST
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
       caps (label = 'manager', grantee = :admin)
     ),
-  TABLEGROUP docs USING SCHEMA docs_schema
+  TABLEGROUP docs USING SCHEMA $dev:docs_schema
     BIND users => users USING IDENTITIES users.identities,
   FILES media
     USING IDENTITIES users.identities
     ALLOW WRITE IF EXISTS (users.caps WHERE users.caps.label = 'writer' AND users.caps.grantee = $author)
-) NOTE 'initial' BY $dev;`;
+) NOTE 'initial';`;
 
 type Actors = { dev: OwnIdentity; admin: OwnIdentity; alice: OwnIdentity };
 
@@ -76,6 +76,11 @@ async function appEnv(a: Actors): Promise<LangEnv> {
     const env = await createLangEnv({ vars: { ...a, me: a.dev } });
     await env.run(USERS_SCHEMA + APP_CATALOG);
     return env;
+}
+
+// A schema's name as a source writes it: under `dev` by its label.
+function sourceNameOf(schema: RSchemaImpl, a: Actors): string {
+    return sourceName(schema.getName(), schema.getAuthor(), { keyId: (k: string) => (k === a.dev.keyId ? 'dev' : undefined) });
 }
 
 async function frontierKey(object: { getScopedDag(): Promise<{ getFrontier(): Promise<Set<B64Hash>> }> }): Promise<string> {
@@ -99,7 +104,7 @@ export const catalogLangTests = {
                 const env = await appEnv(a);
                 env.vars['me'] = a.admin;
                 await env.run(`
-                    CREATE DATABASE prod USING CATALOG app AT '1.0.0' CREATORS ($admin) WITH PARAMS (:admin = $admin) BY $admin;
+                    CREATE DATABASE prod USING CATALOG $dev:app AT '1.0.0' CREATORS ($admin) WITH PARAMS (:admin = $admin) BY $admin;
                     INSERT INTO users.identities (keyId, publicKey, name) VALUES ($alice, publicKey($alice), 'Alice');
                     INSERT INTO users.caps (label, grantee) VALUES ('writer', $alice);
                     UPDATE REF users TO LATEST ON docs;
@@ -109,13 +114,13 @@ export const catalogLangTests = {
 
                 env.vars['me'] = a.dev;
                 const [, released] = await env.run(`
-                    ALTER SCHEMA docs_schema AS (ADD COLUMN docs.status string DEFAULT 'draft');
-                    ALTER CATALOG app VERSION '1.1.0' AS (UPDATE SCHEMA docs_schema TO LATEST ON docs) NOTE 'status' BY $dev;
+                    ALTER SCHEMA $me:docs_schema AS (ADD COLUMN docs.status string DEFAULT 'draft');
+                    ALTER CATALOG $dev:app VERSION '1.1.0' AS (UPDATE SCHEMA $dev:docs_schema TO LATEST ON docs) NOTE 'status' BY $dev;
                 `);
                 assertTrue(released.kind === 'alter-catalog' && released.declare === undefined, 'no new schema: no declare');
 
                 env.vars['me'] = a.admin;
-                const [deployed] = await env.run("UPDATE CATALOG app TO '1.1.0' ON prod BY $admin;");
+                const [deployed] = await env.run("UPDATE CATALOG $dev:app TO '1.1.0' ON prod BY $admin;");
                 assertTrue(deployed.kind === 'update-catalog' && deployed.update.deployed.map((d) => d.name).join() === 'docs',
                     'the planner deploys the docs group');
                 env.vars['me'] = a.alice;
@@ -140,25 +145,25 @@ export const catalogLangTests = {
                 const catalog = await env.catalog('app');
                 const genesis = catalog.getId();
                 await env.run(`
-                    ALTER SCHEMA docs_schema AS (ADD COLUMN docs.a string NULL);
-                    ALTER CATALOG app VERSION '1.1.0' AS (UPDATE SCHEMA docs_schema TO LATEST ON docs);
-                    ALTER SCHEMA docs_schema AS (ADD COLUMN docs.b string NULL);
+                    ALTER SCHEMA $me:docs_schema AS (ADD COLUMN docs.a string NULL);
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (UPDATE SCHEMA $me:docs_schema TO LATEST ON docs);
+                    ALTER SCHEMA $me:docs_schema AS (ADD COLUMN docs.b string NULL);
                 `);
-                const [second] = await env.run(`ALTER CATALOG app VERSION '1.1.1' AS (UPDATE SCHEMA docs_schema TO LATEST ON docs) AT {#${genesis}};`);
+                const [second] = await env.run(`ALTER CATALOG $me:app VERSION '1.1.1' AS (UPDATE SCHEMA $me:docs_schema TO LATEST ON docs) AT {#${genesis}};`);
                 if (second.kind !== 'alter-catalog') throw new Error('expected a release');
                 const index = await catalog.getIndex();
                 const frontier = await (await catalog.getScopedDag()).getFrontier();
                 assertEquals(index.maximalReleasesAt(frontier).length, 2, 'two concurrent releases');
 
-                const unresolved = await env.fail("ALTER CATALOG app VERSION '1.2.0';");
+                const unresolved = await env.fail("ALTER CATALOG $me:app VERSION '1.2.0';");
                 assertTrue(unresolved.includes("disagree on the version of 'docs'"), unresolved);
 
-                const [merged] = await env.run("ALTER CATALOG app VERSION '1.2.0' AS (UPDATE SCHEMA docs_schema TO LATEST ON docs) AT LATEST;");
+                const [merged] = await env.run("ALTER CATALOG $me:app VERSION '1.2.0' AS (UPDATE SCHEMA $me:docs_schema TO LATEST ON docs) AT LATEST;");
                 if (merged.kind !== 'alter-catalog') throw new Error('expected a release');
                 const parents = (await catalog.getIndex()).releaseState(merged.release).parents;
                 assertEquals(parents.length, 2, 'the merge has both releases as parents');
 
-                const tooLow = await env.fail("ALTER CATALOG app VERSION '1.1.5' AT LATEST;");
+                const tooLow = await env.fail("ALTER CATALOG $me:app VERSION '1.1.5' AT LATEST;");
                 assertTrue(tooLow.includes('must be greater than the parent release'), tooLow);
             },
         },
@@ -170,22 +175,22 @@ export const catalogLangTests = {
                 const catalog = await env.catalog('app');
                 const genesis = catalog.getId();
                 await env.run(`
-                    CREATE SCHEMA notes_schema BY $dev AS (TABLE notes (text string) ALLOW all IF true);
-                    ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA notes_schema);
+                    CREATE SCHEMA $dev:notes_schema AS (TABLE notes (text string) ALLOW all IF true);
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA $me:notes_schema);
                 `);
-                const [other] = await env.run(`ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP more USING SCHEMA notes_schema) AT {#${genesis}};`);
+                const [other] = await env.run(`ALTER CATALOG $me:app VERSION '1.1.0' AS (ADD TABLEGROUP more USING SCHEMA $me:notes_schema) AT {#${genesis}};`);
                 if (other.kind !== 'alter-catalog') throw new Error('expected a release');
 
                 env.vars['me'] = a.admin;
-                const semver = await env.fail("CREATE DATABASE d USING CATALOG app AT '1.1.0' WITH PARAMS (:admin = $admin);");
+                const semver = await env.fail("CREATE DATABASE d USING CATALOG $dev:app AT '1.1.0' WITH PARAMS (:admin = $admin);");
                 assertTrue(semver.includes("release '1.1.0' is ambiguous"), semver);
-                const latest = await env.fail('CREATE DATABASE d USING CATALOG app WITH PARAMS (:admin = $admin);');
+                const latest = await env.fail('CREATE DATABASE d USING CATALOG $dev:app WITH PARAMS (:admin = $admin);');
                 assertTrue(latest.includes('2 latest releases'), latest);
 
-                await env.run(`CREATE DATABASE d USING CATALOG app AT {#${other.release}} WITH PARAMS (:admin = $admin);`);
+                await env.run(`CREATE DATABASE d USING CATALOG $dev:app AT {#${other.release}} WITH PARAMS (:admin = $admin);`);
                 const names = [...(await (await env.database('d')).getMemberGroupNames()).keys()].sort();
                 assertEquals(names.join(','), 'docs,more,users', 'the hash selects the release that adds `more`');
-                const notARelease = await env.fail(`UPDATE CATALOG app TO {#${other.declare ?? genesis}} ON d;`);
+                const notARelease = await env.fail(`UPDATE CATALOG $dev:app TO {#${other.declare ?? genesis}} ON d;`);
                 assertTrue(notARelease.includes('is not a release') || notARelease.includes('already set') || notARelease.includes('move forward'),
                     notARelease);
             },
@@ -197,10 +202,10 @@ export const catalogLangTests = {
                 const env = await appEnv(a);
                 const catalog = await env.catalog('app');
                 await env.run(`
-                    CREATE SCHEMA notes_schema BY $dev AS (TABLE notes (text string) ALLOW all IF true);
-                    ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA notes_schema);
-                    ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP more USING SCHEMA notes_schema) AT {#${catalog.getId()}};
-                    ALTER CATALOG app VERSION '1.2.0' AT LATEST;
+                    CREATE SCHEMA $dev:notes_schema AS (TABLE notes (text string) ALLOW all IF true);
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA $me:notes_schema);
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (ADD TABLEGROUP more USING SCHEMA $me:notes_schema) AT {#${catalog.getId()}};
+                    ALTER CATALOG $me:app VERSION '1.2.0' AT LATEST;
                 `);
                 const dump = await dumpCatalog(catalog, { loadSchema: loaders(env).loadSchema });
                 assertEquals(dump.split('\n').filter((l) => l.startsWith('ALTER CATALOG')).length, 3, 'three releases, no declare statements');
@@ -223,23 +228,23 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await appEnv(a);
                 env.vars['me'] = a.admin;
-                const missing = await env.fail('CREATE DATABASE d USING CATALOG app;');
+                const missing = await env.fail('CREATE DATABASE d USING CATALOG $dev:app;');
                 assertTrue(missing.includes('the release needs :admin'), missing);
-                const undeclared = await env.fail('CREATE DATABASE d USING CATALOG app WITH PARAMS (:admin = $admin, :other = 1);');
+                const undeclared = await env.fail('CREATE DATABASE d USING CATALOG $dev:app WITH PARAMS (:admin = $admin, :other = 1);');
                 assertTrue(undeclared.includes("param ':other' is not declared"), undeclared);
-                const wrongType = await env.fail("CREATE DATABASE d USING CATALOG app WITH PARAMS (:admin = 'text');");
+                const wrongType = await env.fail("CREATE DATABASE d USING CATALOG $dev:app WITH PARAMS (:admin = 'text');");
                 assertTrue(wrongType.includes('CREATORS') || wrongType.includes('keystore') || wrongType.includes('identity'), wrongType);
 
-                await env.run('CREATE DATABASE d USING CATALOG app WITH PARAMS (:admin = $admin);');
+                await env.run('CREATE DATABASE d USING CATALOG $dev:app WITH PARAMS (:admin = $admin);');
                 env.vars['me'] = a.dev;
-                await env.run("ALTER CATALOG app VERSION '1.1.0' PARAMS (:limit integer);");
-                const reset = await env.fail("UPDATE CATALOG app TO '1.1.0' ON d WITH PARAMS (:admin = $alice, :limit = 3);");
+                await env.run("ALTER CATALOG $me:app VERSION '1.1.0' PARAMS (:limit integer);");
+                const reset = await env.fail("UPDATE CATALOG $dev:app TO '1.1.0' ON d WITH PARAMS (:admin = $alice, :limit = 3);");
                 assertTrue(reset.includes("param ':admin' is already set"), reset);
-                const newMissing = await env.fail("UPDATE CATALOG app TO '1.1.0' ON d;");
+                const newMissing = await env.fail("UPDATE CATALOG $dev:app TO '1.1.0' ON d;");
                 assertTrue(newMissing.includes('the release needs :limit'), newMissing);
-                const [ok] = await env.run("UPDATE CATALOG app TO '1.1.0' ON d WITH PARAMS (:limit = 3);");
+                const [ok] = await env.run("UPDATE CATALOG $dev:app TO '1.1.0' ON d WITH PARAMS (:limit = 3);");
                 assertTrue(ok.kind === 'update-catalog' && ok.update.commit !== undefined, 'the new param is supplied by the deploy');
-                const redeclared = await env.fail("ALTER CATALOG app VERSION '1.2.0' PARAMS (:limit integer);");
+                const redeclared = await env.fail("ALTER CATALOG $me:app VERSION '1.2.0' PARAMS (:limit integer);");
                 assertTrue(redeclared.includes('already declared'), redeclared);
             },
         },
@@ -249,23 +254,23 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await appEnv(a);
                 env.vars['me'] = a.admin;
-                await env.run('CREATE DATABASE d USING CATALOG app CREATORS ($admin) WITH PARAMS (:admin = $admin);');
+                await env.run('CREATE DATABASE d USING CATALOG $dev:app CREATORS ($admin) WITH PARAMS (:admin = $admin);');
                 env.vars['me'] = a.dev;
                 await env.run(`
-                    ALTER SCHEMA docs_schema AS (ADD COLUMN docs.tag string NULL);
-                    ALTER CATALOG app VERSION '1.1.0' AS (UPDATE SCHEMA docs_schema TO LATEST ON docs);
+                    ALTER SCHEMA $me:docs_schema AS (ADD COLUMN docs.tag string NULL);
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (UPDATE SCHEMA $me:docs_schema TO LATEST ON docs);
                 `);
-                const stranger = await env.fail("UPDATE CATALOG app TO '1.1.0' ON d BY $alice;");
+                const stranger = await env.fail("UPDATE CATALOG $dev:app TO '1.1.0' ON d BY $alice;");
                 assertTrue(stranger.length > 0, 'a non-creator cannot deploy into the database');
-                const [ok] = await env.run("UPDATE CATALOG app TO '1.1.0' ON d BY $admin;");
+                const [ok] = await env.run("UPDATE CATALOG $dev:app TO '1.1.0' ON d BY $admin;");
                 assertTrue(ok.kind === 'update-catalog' && ok.update.deployed.length === 1, 'a creator deploys');
 
-                const noProvider = await env.fail(`ALTER CATALOG app VERSION '1.2.0' AS (
-                    ADD TABLEGROUP gated USING SCHEMA users_schema ALLOW DEPLOY IF EXISTS (caps WHERE grantee = $author)
+                const noProvider = await env.fail(`ALTER CATALOG $me:app VERSION '1.2.0' AS (
+                    ADD TABLEGROUP gated USING SCHEMA $me:users_schema ALLOW DEPLOY IF EXISTS (caps WHERE grantee = $author)
                 );`);
                 assertTrue(noProvider.includes('needs USING IDENTITIES'), noProvider);
-                await env.run(`ALTER CATALOG app VERSION '1.2.0' AS (
-                    ADD TABLEGROUP gated USING SCHEMA users_schema USING IDENTITIES identities
+                await env.run(`ALTER CATALOG $me:app VERSION '1.2.0' AS (
+                    ADD TABLEGROUP gated USING SCHEMA $me:users_schema USING IDENTITIES identities
                       ALLOW DEPLOY IF EXISTS (caps WHERE grantee = $author)
                 );`);
             },
@@ -277,15 +282,15 @@ export const catalogLangTests = {
                 const env = await appEnv(a);
                 env.vars['me'] = a.dev;
                 await env.run(`
-                    CREATE SCHEMA misc BY $dev AS (TABLE notes (text string) ALLOW all IF true);
-                    CREATE CATALOG other VERSION '1.0.0' AS (TABLEGROUP users USING SCHEMA misc);
+                    CREATE SCHEMA $dev:misc AS (TABLE notes (text string) ALLOW all IF true);
+                    CREATE CATALOG $me:other VERSION '1.0.0' AS (TABLEGROUP users USING SCHEMA $me:misc);
                 `);
                 env.vars['me'] = a.admin;
                 await env.run(`
-                    CREATE DATABASE east USING CATALOG app WITH PARAMS (:admin = $admin);
-                    CREATE DATABASE west USING CATALOG other;
+                    CREATE DATABASE east USING CATALOG $dev:app WITH PARAMS (:admin = $admin);
+                    CREATE DATABASE west USING CATALOG $dev:other;
                 `);
-                const mismatch = await env.fail("UPDATE CATALOG other TO LATEST ON east;");
+                const mismatch = await env.fail("UPDATE CATALOG $dev:other TO LATEST ON east;");
                 assertTrue(mismatch.includes('uses catalog'), mismatch);
 
                 const [west] = await env.run('SELECT text FROM users.notes;');
@@ -303,29 +308,29 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await createLangEnv({ vars: { ...a, me: a.dev } });
                 await env.run(`
-                    CREATE SCHEMA plain BY $dev AS (TABLE t (x string) ALLOW all IF true);
-                    CREATE SCHEMA pinned BY $dev VERSION '1.0.0' AS (TABLE t (x string) ALLOW all IF true);
+                    CREATE SCHEMA $dev:plain AS (TABLE t (x string) ALLOW all IF true);
+                    CREATE SCHEMA $dev:pinned VERSION '1.0.0' AS (TABLE t (x string) ALLOW all IF true);
                 `);
                 const plain = await env.schema('plain');
                 const pinned = await env.schema('pinned');
                 assertEquals(plain.createOp.version, '0.0.1', 'CREATE SCHEMA defaults to 0.0.1');
                 assertEquals(pinned.createOp.version, '1.0.0', 'an explicit VERSION is kept');
 
-                await env.run("ALTER SCHEMA pinned AS (ADD COLUMN t.y string NULL);");
+                await env.run("ALTER SCHEMA $me:pinned AS (ADD COLUMN t.y string NULL);");
                 assertEquals((await pinned.getView()).getVersions().join(','), '1.0.1', 'ALTER SCHEMA defaults to the next patch');
-                await env.run("ALTER SCHEMA pinned VERSION '1.2.0' AS (ADD COLUMN t.z string NULL);");
+                await env.run("ALTER SCHEMA $me:pinned VERSION '1.2.0' AS (ADD COLUMN t.z string NULL);");
                 assertEquals((await pinned.getView()).getVersions().join(','), '1.2.0', 'an explicit VERSION is kept on updates');
 
-                const tooLow = await env.fail("ALTER SCHEMA pinned VERSION '1.1.0' AS (ADD COLUMN t.w string NULL);");
+                const tooLow = await env.fail("ALTER SCHEMA $me:pinned VERSION '1.1.0' AS (ADD COLUMN t.w string NULL);");
                 assertTrue(tooLow.includes('must be greater'), tooLow);
-                const notSemver = await env.fail("ALTER SCHEMA pinned VERSION 'v2' AS (ADD COLUMN t.w string NULL);");
+                const notSemver = await env.fail("ALTER SCHEMA $me:pinned VERSION 'v2' AS (ADD COLUMN t.w string NULL);");
                 assertTrue(notSemver.includes('not a semver'), notSemver);
 
                 // two concurrent updates to the same slot: the higher version decides
                 const base = [...await (await pinned.getScopedDag()).getFrontier()];
                 const at = `{${base.map((h) => `#${h}`).join(', ')}}`;
-                await env.run(`ALTER SCHEMA pinned VERSION '1.3.0' AS (SET CONCURRENT DELETES t true) AT ${at};`);
-                await env.run(`ALTER SCHEMA pinned VERSION '2.0.0' AS (SET CONCURRENT DELETES t false) AT ${at};`);
+                await env.run(`ALTER SCHEMA $me:pinned VERSION '1.3.0' AS (SET CONCURRENT DELETES t true) AT ${at};`);
+                await env.run(`ALTER SCHEMA $me:pinned VERSION '2.0.0' AS (SET CONCURRENT DELETES t false) AT ${at};`);
                 const merged = await pinned.getView();
                 assertEquals(merged.getVersions().join(','), '2.0.0,1.3.0', 'a two-headed version lists both, highest first');
                 assertEquals(merged.getConcurrentDeletes('t'), false, 'the write from the higher version wins the slot');
@@ -338,8 +343,8 @@ export const catalogLangTests = {
                 const env = await createLangEnv({ vars: { ...a, me: a.dev } });
                 await env.run(USERS_SCHEMA);
                 const sql = `
-                    CREATE CATALOG app CREATORS ($dev) PARAMS (:admin identity) AS (
-                      TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
+                    CREATE CATALOG $dev:app PARAMS (:admin identity) AS (
+                      TABLEGROUP users USING SCHEMA $dev:users_schema USING IDENTITIES identities
                     );`;
                 const parsed = parseStatement(sql, { catalogVersionOptional: true });
                 assertTrue(parsed.ok, 'source mode parses the catalog without VERSION');
@@ -370,8 +375,8 @@ export const catalogLangTests = {
                 const schemaSource = async (name: string) => {
                     const view = await (await env.schema(name)).getView();
                     return renderSourceSchema({
-                        name, author: view.getAuthor(), tables: view.getTableNames().map((t) => view.getTable(t)!),
-                    }, labels);
+                        name: sourceName(name, view.getAuthor(), labels), tables: view.getTableNames().map((t) => view.getTable(t)!),
+                    });
                 };
                 const catalogView = await (await env.catalog('app')).getView();
                 const genesis = catalogView.getRelease(catalogView.getGenesisHash())!;
@@ -380,20 +385,21 @@ export const catalogLangTests = {
                     const bindings = Object.fromEntries(Object.entries(def.bindings ?? {}).map(([alias, hash]) => [alias, genesis.defs.get(hash)!.name]));
                     groups.push({
                         name: def.name,
-                        schema: ((await env.ctx.getObject(def.schemaRef)) as RSchemaImpl).getName(),
+                        schema: sourceNameOf((await env.ctx.getObject(def.schemaRef)) as RSchemaImpl, a),
                         bindings,
                         ...(def.idProvider !== undefined ? { idProvider: def.idProvider } : {}),
                         ...(def.initialRows !== undefined ? { initialRows: def.initialRows } : {}),
                     });
                 }
                 const catalogSource = renderSourceCatalog({
-                    name: 'app', creators: catalogView.getCreators(), params: [...genesis.params.values()], groups,
+                    name: sourceName('app', catalogView.getAuthor(), labels), params: [...genesis.params.values()], groups,
                 }, labels);
                 const source = `${await schemaSource('users_schema')}\n\n${await schemaSource('docs_schema')}\n\n${catalogSource}\n`;
                 assertTrue(!source.includes('VERSION') && !source.includes(' AT '), 'no VERSION or AT');
-                assertTrue(!catalogSource.includes(' BY '), 'the catalog names no signer: whoever releases it signs');
-                assertTrue(source.includes('CREATE SCHEMA users_schema BY $dev AS ('), 'a schema names its author, as a label');
-                assertTrue(catalogSource.includes('CREATORS ($dev)'), 'the catalog\'s creators render as labels');
+                assertTrue(source.includes('CREATE SCHEMA $dev:users_schema AS ('), 'a schema names its author, as a label');
+                assertTrue(catalogSource.startsWith('CREATE CATALOG $dev:app PARAMS'), "the catalog names its author, as a label, before AS");
+                assertTrue(!source.includes(' BY '), 'the key in a name is the key that signs: a source has no BY');
+                assertEquals(sourceName('app', a.alice.keyId, labels), `#${a.alice.keyId}:app`, 'a key with no label is written by its id');
 
                 const parsed = parseScript(source, { catalogVersionOptional: true });
                 assertTrue(parsed.ok, 'the source parses in source mode');
@@ -431,12 +437,12 @@ export const catalogLangTests = {
                     return bound.diagnostics[0]!;
                 };
                 const catalog = (...groups: string[][]) => [
-                    "CREATE CATALOG app CREATORS ($dev) VERSION '1.0.0' PARAMS (:admin identity) AS (",
+                    "CREATE CATALOG $dev:app VERSION '1.0.0' PARAMS (:admin identity) AS (",
                     groups.map((group) => group.join('\n')).join(',\n'),
                     ');',
                 ];
                 const users = (...rows: string[]) => [
-                    '  TABLEGROUP users USING SCHEMA users_schema',
+                    '  TABLEGROUP users USING SCHEMA $me:users_schema',
                     '    USING IDENTITIES identities',
                     '    WITH ROWS (',
                     ["      identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin')", ...rows].join(',\n'),
@@ -455,7 +461,7 @@ export const catalogLangTests = {
                 assertEquals(unknownTable.message, "TABLEGROUP users: WITH ROWS fills pages, which schema users_schema doesn't have");
                 assertEquals(unknownTable.span?.line, 6, 'an unknown table is reported on its row');
 
-                const unbound = await rejection(catalog(users(), ['  TABLEGROUP docs USING SCHEMA docs_schema']));
+                const unbound = await rejection(catalog(users(), ['  TABLEGROUP docs USING SCHEMA $me:docs_schema']));
                 assertEquals(unbound.code, 'VALIDATION_REJECTED', 'an unbound alias is a validation rejection');
                 assertEquals(unbound.message,
                     "TABLEGROUP docs: schema docs_schema references users.caps (from docs), and the TABLEGROUP doesn't BIND users");
@@ -467,20 +473,20 @@ export const catalogLangTests = {
             invoke: async () => {
                 const a = await actors();
                 const env = await appEnv(a);
-                await env.run('CREATE SCHEMA notes_schema BY $dev AS (TABLE notes (body string));');
+                await env.run('CREATE SCHEMA $dev:notes_schema AS (TABLE notes (body string));');
 
-                const restriction = await env.fail(`ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP loose USING SCHEMA users_schema);`);
+                const restriction = await env.fail(`ALTER CATALOG $me:app VERSION '1.1.0' AS (ADD TABLEGROUP loose USING SCHEMA $me:users_schema);`);
                 assertTrue(restriction.includes('ALLOW insert IF on caps reads $author, which needs USING IDENTITIES'), restriction);
 
-                const gate = await env.fail(`ALTER CATALOG app VERSION '1.1.0' AS (
-                    ADD TABLEGROUP notes USING SCHEMA notes_schema BIND users => users
+                const gate = await env.fail(`ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                    ADD TABLEGROUP notes USING SCHEMA $me:notes_schema BIND users => users
                       ALLOW UPDATE REF users IF EXISTS (users.caps WHERE grantee = $author)
                 );`);
                 assertTrue(gate.includes('ALLOW UPDATE REF users IF reads $author, which needs USING IDENTITIES'), gate);
 
-                await env.run(`ALTER CATALOG app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA notes_schema);`);
-                await env.run('ALTER SCHEMA notes_schema AS (SET ALLOW RULES notes (ALLOW update IF rowAuthor = $author));');
-                const change = await env.fail(`ALTER CATALOG app VERSION '1.2.0' AS (UPDATE SCHEMA notes_schema TO LATEST ON notes);`);
+                await env.run(`ALTER CATALOG $me:app VERSION '1.1.0' AS (ADD TABLEGROUP notes USING SCHEMA $me:notes_schema);`);
+                await env.run('ALTER SCHEMA $me:notes_schema AS (SET ALLOW RULES notes (ALLOW update IF rowAuthor = $author));');
+                const change = await env.fail(`ALTER CATALOG $me:app VERSION '1.2.0' AS (UPDATE SCHEMA $me:notes_schema TO LATEST ON notes);`);
                 assertTrue(change.includes('UPDATE SCHEMA ... ON notes:')
                     && change.includes('ALLOW update IF on notes reads $author, which needs USING IDENTITIES'), change);
             },
@@ -501,7 +507,7 @@ export const catalogLangTests = {
                     'ALLOW WRITE IF lowers to a qualified EXISTS');
 
                 env.vars['me'] = a.admin;
-                await env.run('CREATE DATABASE prod USING CATALOG app WITH PARAMS (:admin = $admin) BY $admin;');
+                await env.run('CREATE DATABASE prod USING CATALOG $dev:app WITH PARAMS (:admin = $admin) BY $admin;');
                 const db = await env.database('prod');
                 const [member] = await db.getMemberFiles();
                 assertEquals(member.name, 'media', 'the FILES is a member of the database');
@@ -523,11 +529,11 @@ export const catalogLangTests = {
                 assertTrue(refused, 'the manager is not a writer');
 
                 env.vars['me'] = a.dev;
-                await env.run(`ALTER CATALOG app VERSION '1.1.0' AS (
+                await env.run(`ALTER CATALOG $dev:app VERSION '1.1.0' AS (
                     ADD FILES attachments USING IDENTITIES users.identities ALLOW WRITE IF true
                 ) NOTE 'shared attachments' BY $dev;`);
                 env.vars['me'] = a.admin;
-                const [deployed] = await env.run("UPDATE CATALOG app TO '1.1.0' ON prod BY $admin;");
+                const [deployed] = await env.run("UPDATE CATALOG $dev:app TO '1.1.0' ON prod BY $admin;");
                 assertTrue(deployed.kind === 'update-catalog' && deployed.update.created.length === 2, 'the deploy creates the new FILES objects');
                 assertEquals((await db.getMemberFiles()).map((m) => m.name).join(','), 'attachments,media', 'both FILES are members');
             },
@@ -537,7 +543,7 @@ export const catalogLangTests = {
             invoke: async () => {
                 const a = await actors();
                 const env = await filesEnv(a);
-                const add = (item: string) => env.fail(`ALTER CATALOG app VERSION '1.1.0' AS (ADD FILES ${item});`);
+                const add = (item: string) => env.fail(`ALTER CATALOG $me:app VERSION '1.1.0' AS (ADD FILES ${item});`);
                 const expect = async (item: string, part: string, why: string) => {
                     const message = await add(item);
                     assertTrue(message.includes(part), `${why}: expected '${part}', got '${message}'`);
@@ -573,13 +579,13 @@ export const catalogLangTests = {
                     "FILES media: name 'media' is already used by a TABLEGROUP or FILES", 'a FILES name taken by a FILES');
                 await expect('docs USING IDENTITIES users.identities ALLOW WRITE IF true',
                     "FILES docs: name 'docs' is already used by a TABLEGROUP or FILES", 'a FILES name taken by a group');
-                const twice = await env.fail(`ALTER CATALOG app VERSION '1.1.0' AS (
+                const twice = await env.fail(`ALTER CATALOG $me:app VERSION '1.1.0' AS (
                     ADD FILES x USING IDENTITIES users.identities ALLOW WRITE IF true,
                     ADD FILES x USING IDENTITIES users.identities ALLOW WRITE IF false
                 );`);
                 assertTrue(twice.includes("FILES x: name 'x' is already used"), twice);
-                const group = await env.fail(`ALTER CATALOG app VERSION '1.1.0' AS (
-                    ADD TABLEGROUP media USING SCHEMA docs_schema BIND users => users USING IDENTITIES users.identities
+                const group = await env.fail(`ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                    ADD TABLEGROUP media USING SCHEMA $me:docs_schema BIND users => users USING IDENTITIES users.identities
                 );`);
                 assertTrue(group.includes("group name 'media' is already used"), `a group cannot take a FILES name: ${group}`);
             },
@@ -590,21 +596,21 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await filesEnv(a);
                 const catalog = await env.catalog('app');
-                const [first] = await env.run(`ALTER CATALOG app VERSION '1.1.0' AS (
-                    ADD TABLEGROUP staff USING SCHEMA users_schema USING IDENTITIES identities
+                const [first] = await env.run(`ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                    ADD TABLEGROUP staff USING SCHEMA $me:users_schema USING IDENTITIES identities
                 );`);
-                const [second] = await env.run(`ALTER CATALOG app VERSION '1.1.1' AS (
-                    ADD TABLEGROUP staff USING SCHEMA users_schema USING IDENTITIES identities ALLOW DEPLOY IF true
+                const [second] = await env.run(`ALTER CATALOG $me:app VERSION '1.1.1' AS (
+                    ADD TABLEGROUP staff USING SCHEMA $me:users_schema USING IDENTITIES identities ALLOW DEPLOY IF true
                 ) AT {#${catalog.getId()}};`);
                 if (first.kind !== 'alter-catalog' || second.kind !== 'alter-catalog') throw new Error('expected releases');
                 const index = await catalog.getIndex();
                 const staffHash = index.releaseState(second.release).added[0];
 
-                const ambiguous = await env.fail(`ALTER CATALOG app VERSION '1.2.0' AS (
+                const ambiguous = await env.fail(`ALTER CATALOG $me:app VERSION '1.2.0' AS (
                     ADD FILES desk USING IDENTITIES staff.identities ALLOW WRITE IF true
                 ) AT LATEST;`);
                 assertTrue(ambiguous.includes("FILES desk: 'staff' names several catalog groups; use #hash"), ambiguous);
-                await env.run(`ALTER CATALOG app VERSION '1.2.0' AS (
+                await env.run(`ALTER CATALOG $me:app VERSION '1.2.0' AS (
                     ADD FILES desk BIND s => #${staffHash} USING IDENTITIES s.identities ALLOW WRITE IF true
                 ) AT LATEST;`);
                 const merged = (await catalog.getView()).getMaximalReleases();
@@ -637,7 +643,7 @@ export const catalogLangTests = {
                     const bindings = Object.fromEntries(Object.entries(def.bindings ?? {}).map(([alias, hash]) => [alias, genesis.defs.get(hash)!.name]));
                     groups.push({
                         name: def.name,
-                        schema: ((await env.ctx.getObject(def.schemaRef)) as RSchemaImpl).getName(),
+                        schema: sourceNameOf((await env.ctx.getObject(def.schemaRef)) as RSchemaImpl, a),
                         bindings,
                         ...(def.idProvider !== undefined ? { idProvider: def.idProvider } : {}),
                         ...(def.initialRows !== undefined ? { initialRows: def.initialRows } : {}),
@@ -648,7 +654,7 @@ export const catalogLangTests = {
                     return { name: def.name, alias, group: genesis.defs.get(hash)!.name, idProvider: def.idProvider, canWrite: def.canWrite };
                 });
                 const source = renderSourceCatalog({
-                    name: 'app', creators: view.getCreators(), params: [...genesis.params.values()], groups, files,
+                    name: sourceName('app', view.getAuthor(), { keyId: (k: string) => (k === a.dev.keyId ? 'dev' : undefined) }), params: [...genesis.params.values()], groups, files,
                 }, { keyId: (k: string) => (k === a.dev.keyId ? 'dev' : undefined) });
                 assertTrue(source.includes('FILES media\n    USING IDENTITIES users.identities\n    ALLOW WRITE IF'), 'the FILES renders without BIND');
                 assertTrue(renderSourceFiles({ ...files[0], alias: 'u', idProvider: 'u.identities' }).includes('BIND u => users'),
@@ -668,7 +674,7 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await appEnv(a);
                 await env.run(`
-                    CREATE SCHEMA notes_schema BY $dev AS (
+                    CREATE SCHEMA $dev:notes_schema AS (
                       TABLE notes (body string) ALLOW all IF true,
                       TABLE admins (key string PUB) ALLOW all IF true
                     );
@@ -676,8 +682,8 @@ export const catalogLangTests = {
 
                 // a gate on docs reads another binding, users.caps; a gate on users reads the group's own admins
                 await env.run(`
-                    ALTER CATALOG app VERSION '1.1.0' AS (
-                      ADD TABLEGROUP notes USING SCHEMA notes_schema
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                      ADD TABLEGROUP notes USING SCHEMA $me:notes_schema
                         BIND docs => docs, users => users
                         USING IDENTITIES users.identities
                         ALLOW UPDATE REF docs IF EXISTS (users.caps WHERE label = 'writer' AND grantee = $author)
@@ -686,8 +692,8 @@ export const catalogLangTests = {
                 `);
 
                 const nonPub = await env.fail(`
-                    ALTER CATALOG app VERSION '1.2.0' AS (
-                      ADD TABLEGROUP notes2 USING SCHEMA notes_schema
+                    ALTER CATALOG $me:app VERSION '1.2.0' AS (
+                      ADD TABLEGROUP notes2 USING SCHEMA $me:notes_schema
                         BIND users => users
                         USING IDENTITIES users.identities
                         ALLOW UPDATE REF users IF EXISTS (users.caps WHERE memo = 'secret')
@@ -696,8 +702,8 @@ export const catalogLangTests = {
                 assertTrue(nonPub.includes("ALLOW UPDATE REF users IF reads users.caps.memo, which isn't PUB in caps"), nonPub);
 
                 const notOwn = await env.fail(`
-                    ALTER CATALOG app VERSION '1.2.0' AS (
-                      ADD TABLEGROUP notes2 USING SCHEMA notes_schema
+                    ALTER CATALOG $me:app VERSION '1.2.0' AS (
+                      ADD TABLEGROUP notes2 USING SCHEMA $me:notes_schema
                         BIND users => users
                         USING IDENTITIES users.identities
                         ALLOW UPDATE REF users IF EXISTS (caps WHERE grantee = $author)
@@ -707,8 +713,8 @@ export const catalogLangTests = {
                     `an unqualified table is the group's own: ${notOwn}`);
 
                 const unbound = await env.fail(`
-                    ALTER CATALOG app VERSION '1.2.0' AS (
-                      ADD TABLEGROUP notes2 USING SCHEMA notes_schema
+                    ALTER CATALOG $me:app VERSION '1.2.0' AS (
+                      ADD TABLEGROUP notes2 USING SCHEMA $me:notes_schema
                         BIND docs => docs, users => users
                         USING IDENTITIES users.identities
                         ALLOW UPDATE REF docs IF EXISTS (other.caps WHERE grantee = $author)
@@ -717,8 +723,8 @@ export const catalogLangTests = {
                 assertTrue(unbound.includes("ALLOW UPDATE REF docs IF reads other.caps, and the TABLEGROUP doesn't BIND other"), unbound);
 
                 const cycle = await env.fail(`
-                    ALTER CATALOG app VERSION '1.2.0' AS (
-                      ADD TABLEGROUP notes2 USING SCHEMA notes_schema
+                    ALTER CATALOG $me:app VERSION '1.2.0' AS (
+                      ADD TABLEGROUP notes2 USING SCHEMA $me:notes_schema
                         BIND docs => docs, users => users
                         USING IDENTITIES users.identities
                         ALLOW UPDATE REF docs IF EXISTS (users.caps WHERE grantee = $author)
@@ -729,13 +735,13 @@ export const catalogLangTests = {
 
                 // UPDATE SCHEMA checks cross-group references on the updated schema
                 await env.run(`
-                    ALTER SCHEMA notes_schema AS (
+                    ALTER SCHEMA $me:notes_schema AS (
                       SET ALLOW RULES notes (ALLOW insert IF EXISTS (ghost.caps WHERE grantee = $author))
                     );
                 `);
                 const badUpdate = await env.fail(`
-                    ALTER CATALOG app VERSION '1.2.0' AS (
-                      UPDATE SCHEMA notes_schema TO LATEST ON notes
+                    ALTER CATALOG $me:app VERSION '1.2.0' AS (
+                      UPDATE SCHEMA $me:notes_schema TO LATEST ON notes
                     );
                 `);
                 assertTrue(badUpdate.includes("UPDATE SCHEMA ... ON notes: schema notes_schema references ghost.caps (from notes), and the TABLEGROUP doesn't BIND ghost"), badUpdate);
@@ -747,11 +753,11 @@ export const catalogLangTests = {
                 const a = await actors();
                 const env = await appEnv(a);
                 await env.run(`
-                    CREATE SCHEMA blog_schema BY $dev AS (
+                    CREATE SCHEMA $dev:blog_schema AS (
                       TABLE posts (title string PUB),
                       TABLE photos (url string PUB)
                     );
-                    CREATE SCHEMA comments_schema BY $dev AS (
+                    CREATE SCHEMA $dev:comments_schema AS (
                       TABLE comments (
                         item string READONLY REFERENCES target.subject,
                         body string
@@ -760,9 +766,9 @@ export const catalogLangTests = {
                 `);
 
                 const selfMap = await env.fail(`
-                    ALTER CATALOG app VERSION '1.1.0' AS (
-                      ADD TABLEGROUP blog USING SCHEMA blog_schema,
-                      ADD TABLEGROUP c1 USING SCHEMA comments_schema
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                      ADD TABLEGROUP blog USING SCHEMA $me:blog_schema,
+                      ADD TABLEGROUP c1 USING SCHEMA $me:comments_schema
                         BIND target => blog (posts => posts), auth => users (perms => caps)
                         USING IDENTITIES auth.identities
                     );
@@ -770,9 +776,9 @@ export const catalogLangTests = {
                 assertTrue(selfMap.includes("maps 'posts' to itself"), selfMap);
 
                 const missingTarget = await env.fail(`
-                    ALTER CATALOG app VERSION '1.1.0' AS (
-                      ADD TABLEGROUP blog USING SCHEMA blog_schema,
-                      ADD TABLEGROUP c1 USING SCHEMA comments_schema
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                      ADD TABLEGROUP blog USING SCHEMA $me:blog_schema,
+                      ADD TABLEGROUP c1 USING SCHEMA $me:comments_schema
                         BIND target => blog (subject => videos), auth => users (perms => caps)
                         USING IDENTITIES auth.identities
                     );
@@ -780,12 +786,12 @@ export const catalogLangTests = {
                 assertTrue(missingTarget.includes('BIND target (subject => videos): schema blog_schema has no table videos'), missingTarget);
 
                 await env.run(`
-                    ALTER CATALOG app VERSION '1.1.0' AS (
-                      ADD TABLEGROUP blog USING SCHEMA blog_schema,
-                      ADD TABLEGROUP post_comments USING SCHEMA comments_schema
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                      ADD TABLEGROUP blog USING SCHEMA $me:blog_schema,
+                      ADD TABLEGROUP post_comments USING SCHEMA $me:comments_schema
                         BIND target => blog (subject => posts), auth => users (perms => caps)
                         USING IDENTITIES auth.identities,
-                      ADD TABLEGROUP photo_comments USING SCHEMA comments_schema
+                      ADD TABLEGROUP photo_comments USING SCHEMA $me:comments_schema
                         BIND target => blog (subject => photos), auth => users (perms => caps)
                         USING IDENTITIES auth.identities
                     );
@@ -793,7 +799,7 @@ export const catalogLangTests = {
 
                 env.vars['me'] = a.admin;
                 await env.run(`
-                    CREATE DATABASE prod USING CATALOG app AT '1.1.0' CREATORS ($admin) WITH PARAMS (:admin = $admin) BY $admin;
+                    CREATE DATABASE prod USING CATALOG $dev:app AT '1.1.0' CREATORS ($admin) WITH PARAMS (:admin = $admin) BY $admin;
                     INSERT INTO users.identities (keyId, publicKey, name) VALUES ($alice, publicKey($alice), 'Alice');
                     INSERT INTO users.caps (label, grantee) VALUES ('writer', $alice);
                     INSERT INTO blog.posts (uuid, title) VALUES ('p-1', 'Hello');
@@ -834,10 +840,10 @@ export const catalogLangTests = {
                 const dupConst = parseScript("CONSTANT :x = 1; CONSTANT :x = 2;");
                 assertTrue(!dupConst.ok && dupConst.diagnostics[0]!.message.includes("Constant ':x' is declared twice"),
                     'duplicate CONSTANT is rejected');
-                const collideCatalog = parseScript("CONSTANT :admin = 'x'; CREATE CATALOG c VERSION '1.0.0' PARAMS (:admin identity) AS (TABLEGROUP g USING SCHEMA s);");
+                const collideCatalog = parseScript("CONSTANT :admin = 'x'; CREATE CATALOG $me:c VERSION '1.0.0' PARAMS (:admin identity) AS (TABLEGROUP g USING SCHEMA $me:s);");
                 assertTrue(!collideCatalog.ok && collideCatalog.diagnostics[0]!.message.includes("cannot share its name with constant ':admin'"),
                     'CONSTANT colliding with catalog param is rejected');
-                const collideSchema = parseScript("CONSTANT :cap = 'x'; CREATE SCHEMA s PARAMS (:cap string) AS (TABLE t (x string));");
+                const collideSchema = parseScript("CONSTANT :cap = 'x'; CREATE SCHEMA $me:s PARAMS (:cap string) AS (TABLE t (x string));");
                 assertTrue(!collideSchema.ok && collideSchema.diagnostics[0]!.message.includes("cannot share its name with constant ':cap'"),
                     'CONSTANT colliding with inline schema param is rejected');
 
@@ -845,7 +851,7 @@ export const catalogLangTests = {
                     CONSTANT :writer_role = 'writer';
                     CONSTANT :initial_max = 10;
 
-                    CREATE SCHEMA users_schema AS (
+                    CREATE SCHEMA $me:users_schema AS (
                       TABLE identities (
                         keyId string PUB READONLY,
                         publicKey string PUB READONLY,
@@ -857,25 +863,25 @@ export const catalogLangTests = {
                       ) CONCURRENT DELETES ALLOW insert IF true
                     );
 
-                    CREATE SCHEMA comments_schema PARAMS (:write_cap string, :max_len integer DEFAULT 50) AS (
+                    CREATE SCHEMA $me:comments_schema PARAMS (:write_cap string, :max_len integer DEFAULT 50) AS (
                       TABLE comments (
                         body string READONLY
                       ) ALLOW insert IF length(body) <= :max_len
                                     AND EXISTS (auth.caps WHERE label = :write_cap AND grantee = $author)
                     );
 
-                    CREATE CATALOG app VERSION '1.0.0' PARAMS (:admin identity) AS (
-                      TABLEGROUP users USING SCHEMA users_schema
+                    CREATE CATALOG $me:app VERSION '1.0.0' PARAMS (:admin identity) AS (
+                      TABLEGROUP users USING SCHEMA $me:users_schema
                         USING IDENTITIES identities
                         WITH ROWS (
                           identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
                           caps (label = 'manager', grantee = :admin)
                         ),
-                      TABLEGROUP short_comments USING SCHEMA comments_schema
+                      TABLEGROUP short_comments USING SCHEMA $me:comments_schema
                         BIND auth => users
                         USING IDENTITIES auth.identities
                         WITH PARAMS (:write_cap = :writer_role, :max_len = :initial_max),
-                      TABLEGROUP default_comments USING SCHEMA comments_schema
+                      TABLEGROUP default_comments USING SCHEMA $me:comments_schema
                         BIND auth => users
                         USING IDENTITIES auth.identities
                         WITH PARAMS (:write_cap = :writer_role)
@@ -884,8 +890,8 @@ export const catalogLangTests = {
 
                 // Forwarding a per-database catalog param into schema WITH PARAMS is rejected with a clear message
                 const forwarded = await env.fail(`
-                    ALTER CATALOG app VERSION '1.1.0' AS (
-                      ADD TABLEGROUP bad USING SCHEMA comments_schema
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                      ADD TABLEGROUP bad USING SCHEMA $me:comments_schema
                         BIND auth => users
                         USING IDENTITIES auth.identities
                         WITH PARAMS (:write_cap = :admin)
@@ -895,8 +901,8 @@ export const catalogLangTests = {
 
                 // Missing required schema param (with no DEFAULT) is rejected
                 const missingParam = await env.fail(`
-                    ALTER CATALOG app VERSION '1.1.0' AS (
-                      ADD TABLEGROUP bad USING SCHEMA comments_schema
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                      ADD TABLEGROUP bad USING SCHEMA $me:comments_schema
                         BIND auth => users
                         USING IDENTITIES auth.identities
                     );
@@ -905,7 +911,7 @@ export const catalogLangTests = {
 
                 env.vars['me'] = a.admin;
                 await env.run(`
-                    CREATE DATABASE prod USING CATALOG app AT '1.0.0' CREATORS ($admin) WITH PARAMS (:admin = $admin) BY $admin;
+                    CREATE DATABASE prod USING CATALOG $dev:app AT '1.0.0' CREATORS ($admin) WITH PARAMS (:admin = $admin) BY $admin;
                     INSERT INTO users.identities (keyId, publicKey, name) VALUES ($alice, publicKey($alice), 'Alice');
                     INSERT INTO users.caps (label, grantee) VALUES ('writer', $alice);
                     UPDATE REF auth TO LATEST ON short_comments;
@@ -921,20 +927,20 @@ export const catalogLangTests = {
                 // ALTER SCHEMA adding a new param with DEFAULT, and UPDATE SCHEMA ... WITH PARAMS revising :max_len
                 env.vars['me'] = a.dev;
                 await env.run(`
-                    ALTER SCHEMA comments_schema VERSION '1.1.0' PARAMS (:prefix string DEFAULT 'ok:') AS (
+                    ALTER SCHEMA $me:comments_schema VERSION '1.1.0' PARAMS (:prefix string DEFAULT 'ok:') AS (
                       SET ALLOW RULES comments (
                         ALLOW insert IF length(body) <= :max_len
                                     AND body LIKE :prefix
                                     AND EXISTS (auth.caps WHERE label = :write_cap AND grantee = $author)
                       )
                     );
-                    ALTER CATALOG app VERSION '1.1.0' AS (
-                      UPDATE SCHEMA comments_schema TO LATEST ON short_comments WITH PARAMS (:max_len = 25, :prefix = 'note:%')
+                    ALTER CATALOG $me:app VERSION '1.1.0' AS (
+                      UPDATE SCHEMA $me:comments_schema TO LATEST ON short_comments WITH PARAMS (:max_len = 25, :prefix = 'note:%')
                     );
                 `);
 
                 env.vars['me'] = a.admin;
-                await env.run("UPDATE CATALOG app TO '1.1.0' ON prod BY $admin;");
+                await env.run("UPDATE CATALOG $dev:app TO '1.1.0' ON prod BY $admin;");
 
                 env.vars['me'] = a.alice;
                 await env.run("INSERT INTO short_comments.comments (body) VALUES ('note: now up to 25 chars!');");
@@ -960,7 +966,7 @@ export const catalogLangTests = {
                 const env = await createLangEnv({ vars: { ...a, bob, carol, me: a.dev } });
                 // a doc may be written by a writer or a manager of its resource, or of every resource
                 await env.run(`
-                    CREATE SCHEMA grants_schema BY $dev AS (
+                    CREATE SCHEMA $dev:grants_schema AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE grants (grantee string PUB READONLY, label string PUB READONLY, resource string PUB READONLY)
                         ALLOW all IF true,
@@ -971,8 +977,8 @@ export const catalogLangTests = {
                         ALLOW delete IF rowAuthor = $author
                                      OR EXISTS (grants WHERE grantee = $author AND label = 'manager' AND (grants.resource = docs.resource OR grants.resource = '*'))
                     );
-                    CREATE CATALOG app CREATORS ($dev) VERSION '1.0.0' AS (
-                      TABLEGROUP g USING SCHEMA grants_schema USING IDENTITIES identities
+                    CREATE CATALOG $dev:app VERSION '1.0.0' AS (
+                      TABLEGROUP g USING SCHEMA $dev:grants_schema USING IDENTITIES identities
                         WITH ROWS (
                           identities (keyId = $alice, publicKey = publicKey($alice)),
                           identities (keyId = $bob, publicKey = publicKey($bob)),
@@ -981,8 +987,8 @@ export const catalogLangTests = {
                           grants (grantee = $bob, label = 'manager', resource = '*'),
                           grants (grantee = $carol, label = 'reader', resource = 'r1')
                         )
-                    ) BY $dev;
-                    CREATE DATABASE prod USING CATALOG app AT '1.0.0' CREATORS ($admin) BY $admin;
+                    );
+                    CREATE DATABASE prod USING CATALOG $dev:app AT '1.0.0' CREATORS ($admin) BY $admin;
                 `);
 
                 const insert = async (who: OwnIdentity, resource: string): Promise<boolean> => {

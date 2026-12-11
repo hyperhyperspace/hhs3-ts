@@ -4,10 +4,10 @@
 // ACTIONS (see payload.ts for formats):
 //
 //   create
-//     The genesis, which is also the first release: name, creators (the only
-//     keys that may sign catalog entries), the release's version, the group
-//     definitions it adds and the params it declares. Signed at the empty
-//     position by one of the creators.
+//     The genesis, which is also the first release: name, the author's key
+//     (the only key that may sign catalog entries), the release's version,
+//     the group definitions it adds and the params it declares. Signed at the
+//     empty position by the author.
 //
 //   release
 //     A signed diff against its parents: added definitions, version changes of
@@ -30,7 +30,7 @@
 
 import { json } from "@hhs3/json";
 import { B64Hash, HASH_SHA256 } from "@hhs3/crypto";
-import type { KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
+import type { KeyId, OwnIdentity } from "@hhs3/crypto";
 import { dag, Entry, position } from "@hhs3/dag";
 
 import {
@@ -49,7 +49,7 @@ import type {
 } from "./interfaces.js";
 import {
     CreateRCatalogPayload, CatalogReleasePayload, CatalogDeclarePayload,
-    CatalogGroupDef, CatalogFilesDef, CatalogParamDecl, SchemaCreator, RCATALOG_TYPE_ID,
+    CatalogGroupDef, CatalogFilesDef, CatalogParamDecl, RCATALOG_TYPE_ID,
 } from "./payload.js";
 import { validateRCatalogPayload } from "./validate_ops.js";
 import { CatalogIndex, ReleaseState, schemaVersionLookupKey, versionKey } from "./resolve.js";
@@ -112,7 +112,6 @@ export class RCatalogImpl implements RCatalogContract {
 
     static create = async (options: {
         name: string;
-        creators: { keyId: KeyId; publicKey: PublicKey }[];
         author: OwnIdentity;
         version: string;
         add?: CatalogGroupDef[];
@@ -127,10 +126,7 @@ export class RCatalogImpl implements RCatalogContract {
             action: 'create',
             type: RCATALOG_TYPE_ID,
             name: options.name,
-            creators: options.creators.map((c) => ({
-                keyId: c.keyId,
-                publicKey: serializePublicKeyToBase64(c.publicKey),
-            })),
+            authorKey: serializePublicKeyToBase64(options.author.publicKey),
             ...releaseBase({ version: options.version, add: options.add, files: options.files, params: options.params, note: options.note }),
         };
         if (options.seed !== undefined) base['seed'] = options.seed;
@@ -166,8 +162,8 @@ export class RCatalogImpl implements RCatalogContract {
 
     getName(): string { return this.createOp.name; }
     hashAlgorithm(): string | undefined { return this.createOp.hashAlgorithm; }
-    getCreators(): SchemaCreator[] { return [...this.createOp.creators]; }
-    isCreator(keyId: KeyId): boolean { return this.createOp.creators.some((c) => c.keyId === keyId); }
+    getAuthor(): KeyId { return this.createOp.author; }
+    getAuthorKey(): string { return this.createOp.authorKey; }
 
     getContext(): RContext { return this.ctx; }
 

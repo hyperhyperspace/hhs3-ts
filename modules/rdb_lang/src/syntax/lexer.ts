@@ -13,6 +13,27 @@ function isHashPart(ch: string): boolean {
     return /[A-Za-z0-9_+/=-]/.test(ch);
 }
 
+// A path follows a key: a ':' and then an identifier.
+function startsPath(source: string, i: number): boolean {
+    return source[i] === ':' && isIdentStart(source[i + 1] ?? '');
+}
+
+// Where the path that starts at `i` ends: identifiers separated by '/'.
+function endOfPath(source: string, i: number): number {
+    while (true) {
+        while (i < source.length && isIdentPart(source[i])) i += 1;
+        if (source[i] !== '/' || !isIdentStart(source[i + 1] ?? '')) return i;
+        i += 1;
+    }
+}
+
+// What to write in place of `owner:name`, the form a name had before its
+// owner became a key.
+function oldNameMessage(owner: string, rest: string): string {
+    const path = rest.split(':').join('/');
+    return `'${owner}:${rest}' is not a name. A path is written with '/', ${owner}/${path}, and the key it is under goes before ':', $${owner}:${path}`;
+}
+
 // Backslash escapes in '...' strings. A backslash before any other character
 // is literal, so LIKE patterns like '100\%' keep their backslash.
 const STRING_ESCAPES = new Map([['n', '\n'], ['r', '\r'], ['t', '\t'], ['\\', '\\']]);
@@ -64,8 +85,9 @@ export function lex(source: string): Result<Token[]> {
             continue;
         }
 
-        // An identifier is one or more '.' / ':' separated parts, each bare or
-        // "quoted" ("" escapes a quote). Token text is the unquoted name, and
+        // An identifier is one or more parts, each bare or "quoted" ("" escapes
+        // a quote), separated by '.' (group.table) or by '/' (the path of a
+        // schema or a catalog: comms/chat). Token text is the unquoted name, and
         // any quoted part makes the token an identifier even if it spells a
         // keyword: `t."identity"` is the column t.identity.
         if (isIdentStart(ch) || ch === '"') {
@@ -93,8 +115,8 @@ export function lex(source: string): Result<Token[]> {
                     }
                     if (!closed) {
                         diagnostics.add('LEX_UNEXPECTED_CHAR', 'Unterminated quoted identifier', spanFromOffsets(source, partStart, i));
-                    } else if (part === '' || /[.:]/.test(part)) {
-                        diagnostics.add('LEX_UNEXPECTED_CHAR', "A quoted identifier must be non-empty and cannot contain '.' or ':'", spanFromOffsets(source, partStart, i));
+                    } else if (part === '' || /[.:/]/.test(part)) {
+                        diagnostics.add('LEX_UNEXPECTED_CHAR', "A quoted identifier must be non-empty and cannot contain '.', ':' or '/'", spanFromOffsets(source, partStart, i));
                     }
                     text += part;
                     quoted = true;
@@ -106,10 +128,18 @@ export function lex(source: string): Result<Token[]> {
                 }
                 const sep = source[i];
                 const next = source[i + 1] ?? '';
-                if ((sep === '.' || sep === ':') && (isIdentStart(next) || next === '"')) {
+                if ((sep === '.' || sep === '/') && (isIdentStart(next) || next === '"')) {
                     text += sep;
                     i += 1;
                     continue;
+                }
+                // `owner:name` was a name once. The owner is a key now, and the
+                // rest is a path.
+                if (sep === ':' && isIdentStart(next)) {
+                    let end = i + 1;
+                    while (end < source.length && (isIdentPart(source[end]) || source[end] === ':')) end += 1;
+                    diagnostics.add('LEX_UNEXPECTED_CHAR', oldNameMessage(text, source.substring(i + 1, end)), spanFromOffsets(source, start, end));
+                    i = end;
                 }
                 break;
             }
@@ -132,6 +162,12 @@ export function lex(source: string): Result<Token[]> {
                 continue;
             }
             while (i < source.length && isIdentPart(source[i])) i += 1;
+            // `$mb:comms/chat`: the key is not a value here, it says whose the path is.
+            if (startsPath(source, i)) {
+                i = endOfPath(source, i + 1);
+                push('name', source.substring(start, i), start, i);
+                continue;
+            }
             if (source[i] === '.' && i + 1 < source.length && isIdentStart(source[i + 1])) {
                 i += 2;
                 while (i < source.length && isIdentPart(source[i])) i += 1;
@@ -154,6 +190,12 @@ export function lex(source: string): Result<Token[]> {
                 continue;
             }
             while (i < source.length && isHashPart(source[i])) i += 1;
+            // `#9c1fQe2a:comms/chat`: a name under a key given by its id.
+            if (startsPath(source, i)) {
+                i = endOfPath(source, i + 1);
+                push('name', source.substring(start, i), start, i);
+                continue;
+            }
             push('hash', source.substring(start, i), start, i);
             continue;
         }

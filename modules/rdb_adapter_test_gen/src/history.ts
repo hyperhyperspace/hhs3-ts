@@ -174,7 +174,7 @@ export async function generateProjectHistory(
 
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: `planner:schema_${seed}`,
+        name: `planner/schema_${seed}`,
         author: admin,
         tables: [
             open('orders', { customer: { type: 'string' } }),

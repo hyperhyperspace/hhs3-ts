@@ -31,7 +31,7 @@ async function createEnv(tables: TableDef[]) {
 
     const admin = await makeIdentity();
     const schemaInit = await RSchemaImpl.create({
-        name: 'incarnation:test_schema',
+        name: 'incarnation/test_schema',
         author: admin,
         tables,
     });

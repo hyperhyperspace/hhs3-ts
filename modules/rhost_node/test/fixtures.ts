@@ -13,13 +13,15 @@ import { createNodeSyncMeshFactory, initApp, KeyStore } from "../src/index.js";
 
 const EDITOR_SQL = join(process.cwd(), '../rdb/examples/editor.sql');
 const SECOND_RELEASE = `
-    ALTER SCHEMA hhs:doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
-    ALTER CATALOG editor VERSION '1.1.0' AS (UPDATE SCHEMA hhs:doc TO LATEST ON doc) NOTE 'tags' BY $admin;
+    ALTER SCHEMA $me:hhs/doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
+    ALTER CATALOG $admin:editor VERSION '1.1.0' AS (UPDATE SCHEMA $admin:hhs/doc TO LATEST ON doc) NOTE 'tags' BY $admin;
 `;
 export const hashSuite = createBasicCrypto().hash(HASH_SHA256);
 
-function nameRef(text: string) {
-    return { kind: 'name' as const, text, parts: text.split('.'), span: { start: 0, end: text.length, line: 1, column: 1 } };
+// The name a statement writes as `$<label>:<path>`: `$admin:editor`.
+function nameRef(label: string, path: string) {
+    const span = { start: 0, end: 0, line: 1, column: 1 };
+    return { kind: 'name' as const, text: path, parts: [path], key: { kind: 'variable' as const, name: label, span }, span };
 }
 
 export type ReleasePaths = { v100: string; v110: string };
@@ -36,7 +38,7 @@ export function editorReleases(): Promise<ReleasePaths> {
             await runtime.session.createKey('admin', 'pw');
             runtime.session.selectAuthor('admin');
             await runtime.execute(await fs.readFile(EDITOR_SQL, 'utf8'));
-            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('editor'))).id;
+            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('admin', 'editor'))).id;
             const write = async (version: string): Promise<string> => {
                 const catalog = (await runtime.workspace.replica.getObject(catalogId)) as unknown as RCatalogImpl;
                 const frontier = await (await catalog.getScopedDag()).getFrontier();

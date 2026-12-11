@@ -24,7 +24,10 @@ import {
 } from "@hhs3/rdb_runtime";
 import { defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 
+import { invalidPublisherName, wholeKeyId } from "@hhs3/rpack";
+
 import { ttyPrompter } from "../src/host/tty_prompter.js";
+import { readYourPublishers, writeYourPublishers, yourPublishersPath } from "../src/rpack/publishers_file.js";
 
 const USAGE = [
     'Usage: rkeys [--keystore <path>] <command>',
@@ -32,6 +35,9 @@ const USAGE = [
     '  create <label> [--passphrase-stdin]',
     '  export <label>... [--out <file>]',
     '  import <file|-> [<label>...]',
+    '  publisher add <name> <key id>',
+    '  publisher remove <name>',
+    '  publisher list',
 ].join('\n');
 
 const hashSuite = createBasicCrypto().hash(HASH_SHA256);
@@ -196,6 +202,55 @@ async function importCommand(store: Store, args: string[]): Promise<number> {
     return 0;
 }
 
+// The developer's own names for other people's keys, kept beside the
+// keystore: `$<name>:path` then means that key wherever these keys are used,
+// outside a repository that says otherwise. A key the keystore holds needs no
+// entry: its label is its name.
+async function publisherCommand(store: Store, args: string[]): Promise<number> {
+    const [action, name, key, ...rest] = parseArgs(args, [], []).positional;
+    const publishers = await readYourPublishers(store.path);
+    if (action === 'list') {
+        if (name !== undefined) throw new UsageError(`Unexpected argument '${name}'`);
+        const names = Object.keys(publishers).sort();
+        const width = Math.max(0, ...names.map((n) => n.length));
+        for (const n of names) print(`${n.padEnd(width)}  ${publishers[n]}`);
+        return 0;
+    }
+    if (action !== 'add' && action !== 'remove') {
+        throw new UsageError(action === undefined ? 'Publisher needs what to do: add, remove or list' : `Unknown action '${action}'`);
+    }
+    if (name === undefined) throw new UsageError(`Publisher ${action} needs a name`);
+    if (action === 'remove') {
+        if (key !== undefined) throw new UsageError(`Unexpected argument '${key}'`);
+        if (publishers[name] === undefined) throw new Error(`'${name}' is not one of your publishers`);
+        delete publishers[name];
+        await writeYourPublishers(store.path, publishers);
+        print(`removed ${name} from ${yourPublishersPath(store.path)}`);
+        return 0;
+    }
+    if (key === undefined) throw new UsageError('Publisher add needs the key id the name stands for');
+    noArguments(rest);
+    const invalid = invalidPublisherName(name);
+    if (invalid !== undefined) throw new Error(invalid);
+    const keyId = wholeKeyId(key);
+    if (keyId === undefined) throw new Error(`'${key}' is not a whole key id: a name is for one key, so its id is given in full`);
+    const held = store.keys.list();
+    const sameLabel = held.find((record) => record.label === name);
+    if (sameLabel !== undefined) throw new Error(`'${name}' is a key in your keystore (#${sameLabel.keyId.slice(0, 8)}): its label is its name`);
+    const sameKey = held.find((record) => record.keyId === keyId);
+    if (sameKey !== undefined) throw new Error(`#${keyId.slice(0, 8)} is a key in your keystore, '${sameKey.label}': its label is its name`);
+    if (publishers[name] === keyId) {
+        print(`${name} is already #${keyId.slice(0, 8)}`);
+        return 0;
+    }
+    if (publishers[name] !== undefined) throw new Error(`'${name}' is already #${publishers[name]!.slice(0, 8)}: rkeys publisher remove ${name} takes the name away first`);
+    const other = Object.keys(publishers).find((n) => publishers[n] === keyId);
+    if (other !== undefined) throw new Error(`#${keyId.slice(0, 8)} is already '${other}': a key has one name`);
+    await writeYourPublishers(store.path, { ...publishers, [name]: keyId });
+    print(`added ${name} (#${keyId.slice(0, 8)}) to ${yourPublishersPath(store.path)}`);
+    return 0;
+}
+
 async function main(): Promise<void> {
     const argv = process.argv.slice(2);
     const path = takeKeystore(argv);
@@ -206,6 +261,7 @@ async function main(): Promise<void> {
     else if (command === 'create') process.exitCode = await createCommand(store, args);
     else if (command === 'export') process.exitCode = await exportCommand(store, args);
     else if (command === 'import') process.exitCode = await importCommand(store, args);
+    else if (command === 'publisher') process.exitCode = await publisherCommand(store, args);
     else throw new UsageError(`Unknown command '${command}'`);
 }
 

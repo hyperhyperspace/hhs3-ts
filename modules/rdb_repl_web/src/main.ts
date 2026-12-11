@@ -31,16 +31,16 @@ async function runSmoke(activeClient: DirectReplClient): Promise<void> {
         assertSuccess(await activeClient.execute('\\key create alice', interactions), 'create key');
         assertSuccess(await activeClient.execute('\\author alice', interactions), 'select author');
         const setup = await activeClient.execute(`
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE products (
     sku string PUB READONLY,
     name string
   )
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS (
-  TABLEGROUP shop_prod USING SCHEMA shop
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (
+  TABLEGROUP shop_prod USING SCHEMA $me:shop
 );
-CREATE DATABASE shop_db USING CATALOG shop_catalog;
+CREATE DATABASE shop_db USING CATALOG $me:shop_catalog;
 INSERT INTO shop_prod.products (sku, name) VALUES ('A', 'Widget');
 SELECT sku, name FROM shop_prod.products;
 `, interactions);
@@ -58,20 +58,20 @@ SELECT sku, name FROM shop_prod.products;
         if (invalid.exitCode !== 2) throw new Error(`expected diagnostic exit code 2, received ${invalid.exitCode}`);
 
         assertSuccess(await activeClient.execute(`
-CREATE SCHEMA web_auth BY $me AS (
+CREATE SCHEMA $me:web_auth AS (
   TABLE caps (
     label string PUB,
     grantee string PUB
   ) ALLOW insert IF EXISTS (caps AS c
       WHERE c.label = 'manager' AND c.grantee = $author)
 );
-CREATE CATALOG web_auth_catalog VERSION '1.0.0' PARAMS (:manager identity) AS (
-  TABLEGROUP web_auth_g USING SCHEMA web_auth
+CREATE CATALOG $me:web_auth_catalog VERSION '1.0.0' PARAMS (:manager identity) AS (
+  TABLEGROUP web_auth_g USING SCHEMA $me:web_auth
     WITH ROWS (
       caps (label='manager', grantee=:manager)
     )
 );
-CREATE DATABASE web_auth_db USING CATALOG web_auth_catalog WITH PARAMS (:manager = $me);
+CREATE DATABASE web_auth_db USING CATALOG $me:web_auth_catalog WITH PARAMS (:manager = $me);
 `, interactions), 'create gated table');
         assertSuccess(await activeClient.execute('\\author nobody', interactions), 'clear author');
 

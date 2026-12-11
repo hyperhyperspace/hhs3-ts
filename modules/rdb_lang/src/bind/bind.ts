@@ -1,17 +1,17 @@
 import type { B64Hash, KeyId, OwnIdentity, PublicKey } from "@hhs3/crypto";
 import type { json } from "@hhs3/json";
-import { serializePublicKeyToBase64, type Version } from "@hhs3/mvt";
-import { compareSemver, deriveRowId, isValidSemver, paramTypeFits, rowWriteParts, DEFAULT_SCHEMA_VERSION } from "@hhs3/rdb";
+import { serializePublicKeyToBase64, version as versionOf, type Version } from "@hhs3/mvt";
+import { compareSemver, deriveRowId, isValidSemver, paramTypeFits, rowWriteParts, sameLine, DEFAULT_SCHEMA_VERSION } from "@hhs3/rdb";
 import type {
     CatalogFilesDef, CatalogGroupDef, CatalogParamDecl, CatalogReleaseSpec, ColumnDef, InsertRowPayload, MigrationRule, ParamValue,
-    RCatalogImpl, RDbImpl, RowOpPayload, RowQuery, RowWrite, RTableGroup, SchemaParamDecl,
+    RCatalogImpl, RDbImpl, RowOpPayload, RowQuery, RowWrite, RTableGroup, SchemaLine, SchemaParamDecl,
 } from "@hhs3/rdb";
 
 import { DiagnosticBag, err, ok, Result, SpannedError } from "../diagnostics.js";
 import type {
     AlterCatalogStatement, AlterSchemaStatement, AstStatement, AuthorExpr, BundleStatement, BundleWriteStatement,
     CreateCatalogStatement, CreateDatabaseStatement, CreateSchemaStatement,
-    DeleteStatement, ImportSchemaStatement, InsertStatement, LogStatement, NameOrHashRef, ParamAssignment, ReleaseSelector,
+    DeleteStatement, ImportSchemaStatement, InsertStatement, KeyRef, LogStatement, NameOrHashRef, ParamAssignment, ReleaseSelector,
     SelectStatement, SetViewStatement, TableRef, UpdateCatalogStatement, UpdateRefStatement, UpdateStatement,
     UseDatabaseStatement, ValueExpr,
 } from "../syntax/ast.js";
@@ -27,6 +27,7 @@ import type {
     ResolvedTableRef, VersionScope,
 } from "./context.js";
 import { asJsonLiteral, asRowWriteValue, canonicalEncodeRowValues, canonicalEncodeValue, resolveCreator, resolveValue } from "./values.js";
+import { formatName, resolveNameKey } from "./names.js";
 import { bindGetFile, bindListFiles, bindPutFile, type BoundGetFile, type BoundListFiles, type BoundPutFile } from "./files.js";
 
 export type { BoundGetFile, BoundListFiles, BoundPutFile, OwnerRef } from "./files.js";
@@ -111,7 +112,6 @@ export type BoundCreateCatalog = {
     kind: 'create-catalog';
     ast: CreateCatalogStatement;
     version: string;
-    creators: { keyId: KeyId; publicKey: PublicKey }[];
     author: OwnIdentity;
     add: CatalogGroupDef[];
     files: CatalogFilesDef[];
@@ -289,6 +289,7 @@ export async function bind(statement: AstStatement, context: LangBindContext): P
 }
 
 async function bindCreateDatabase(ast: CreateDatabaseStatement, context: LangBindContext): Promise<BoundCreateDatabase> {
+    const author = await resolveEffectiveAuthor(ast.author, context);
     const creators: { keyId: KeyId; publicKey: PublicKey }[] = [];
     for (const expr of ast.creators) {
         creators.push(await resolveCreator(expr, context));
@@ -297,7 +298,6 @@ async function bindCreateDatabase(ast: CreateDatabaseStatement, context: LangBin
     const release = await selectRelease(ast.release, catalog, context);
     const decls = (await catalog.catalog.getIndex()).releaseState(release).params;
     const params = await bindParamAssignments(ast.params, decls, new Set(), context);
-    const author = await resolveEffectiveAuthor(ast.author, context);
     const bound: BoundCreateDatabase = {
         kind: 'create-database', ast, seed: ast.seed ?? context.createSeed('rdb', ast.name), creators, catalog, release, params,
     };
@@ -306,14 +306,8 @@ async function bindCreateDatabase(ast: CreateDatabaseStatement, context: LangBin
 }
 
 async function bindCreateCatalog(ast: CreateCatalogStatement, context: LangBindContext): Promise<BoundCreateCatalog> {
-    const author = await resolveEffectiveAuthor(ast.author, context);
+    const author = await resolveNameAuthor(ast.nameKey, ast.author, context, `CREATE CATALOG ${nameAsWritten(ast.name, ast.nameKey)}`);
     if (author === undefined) throw new Error('CREATE CATALOG requires an author identity: every catalog entry is signed');
-    const creators: { keyId: KeyId; publicKey: PublicKey }[] = [];
-    for (const expr of ast.creators) creators.push(await resolveCreator(expr, context));
-    if (creators.length === 0) creators.push({ keyId: author.keyId, publicKey: author.publicKey });
-    if (!creators.some((c) => c.keyId === author.keyId)) {
-        throw new Error('the CREATE CATALOG author must be one of its CREATORS');
-    }
     const version = ast.version ?? await context.defaultCatalogVersion?.();
     if (version === undefined) throw new Error("CREATE CATALOG requires VERSION '<semver>'");
     if (!isValidSemver(version)) throw new Error(`VERSION '${version}' is not a semver (major.minor.patch)`);
@@ -329,14 +323,17 @@ async function bindCreateCatalog(ast: CreateCatalogStatement, context: LangBindC
         add.push(def);
     }
     const files = await compileCatalogFilesItems(ast.files, context, scope, (hash) => pinOf(scope.get(hash)!), scope.names());
-    return { kind: 'create-catalog', ast, version, creators, author, add, files, params };
+    return { kind: 'create-catalog', ast, version, author, add, files, params };
 }
 
 async function bindAlterCatalog(ast: AlterCatalogStatement, context: LangBindContext): Promise<BoundAlterCatalog> {
-    const catalog = await loadCatalog(ast.catalog, context);
-    const author = await resolveEffectiveAuthor(ast.author, context);
+    // A release is signed by the key the catalog's name is under.
+    const nameKey = ast.catalog.kind === 'name' ? ast.catalog.key : undefined;
+    const named = ast.catalog.kind === 'name' ? nameAsWritten(ast.catalog.text, nameKey) : `#${ast.catalog.prefix}`;
+    const author = await resolveNameAuthor(nameKey, ast.author, context, `ALTER CATALOG ${named}`);
     if (author === undefined) throw new Error('ALTER CATALOG requires an author identity: every catalog entry is signed');
-    if (!catalog.catalog.isCreator(author.keyId)) throw new Error('the ALTER CATALOG author must be one of the catalog creators');
+    const catalog = await loadCatalog(ast.catalog, context);
+    if (catalog.catalog.getAuthor() !== author.keyId) throw new Error("ALTER CATALOG has to be signed by the catalog's author: only its author releases a catalog");
     if (!isValidSemver(ast.version)) throw new Error(`VERSION '${ast.version}' is not a semver (major.minor.patch)`);
 
     const at = await context.resolveVersion(ast.at ?? { kind: 'latest', span: ast.span }, {
@@ -472,7 +469,8 @@ async function bindImportSchema(ast: ImportSchemaStatement, context: LangBindCon
             throw new SpannedError(`VERSION '${version}' is not a semver (major.minor.patch)`, ast.versionsSpan, 'BIND_INVALID_SYNTAX');
         }
     }
-    const resolved = await context.resolveImport?.(ast.name, ast.versions);
+    if (ast.nameKey === undefined) throw new Error(`IMPORT SCHEMA ${ast.name}: the name says whose schema it is, as in $label:${ast.name}`);
+    const resolved = await context.resolveImport?.(ast.name, ast.versions, await resolveNameKey(ast.nameKey, context));
     if (resolved === undefined) {
         throw new SpannedError(`imported schema '${ast.name}' version '${ast.versions.join(', ')}' is not available`, ast.span, 'BIND_UNKNOWN_NAME');
     }
@@ -495,7 +493,7 @@ async function bindCreateSchema(ast: CreateSchemaStatement, context: LangBindCon
             }
         }
     }
-    const author = await resolveEffectiveAuthor(ast.author, context);
+    const author = await resolveNameAuthor(ast.nameKey, ast.author, context, `CREATE SCHEMA ${nameAsWritten(ast.name, ast.nameKey)}`);
     if (author === undefined) throw new Error('CREATE SCHEMA requires an author identity: a schema is signed by its author');
     const version = ast.version ?? await context.defaultSchemaVersion?.() ?? DEFAULT_SCHEMA_VERSION;
     if (!isValidSemver(version)) throw new Error(`VERSION '${version}' is not a semver (major.minor.patch)`);
@@ -516,6 +514,34 @@ async function resolveEffectiveAuthor(expr: AuthorExpr | undefined, context: Lan
     }
     if (expr.kind === 'variable') return context.resolveAuthor({ kind: 'variable', name: expr.name });
     return context.resolveAuthor({ kind: 'hash', prefix: expr.prefix });
+}
+
+// The author of a statement that writes under a name: a create, a fork, an
+// update of a schema, a release of a catalog. The key the name is under is
+// the key that signs, so BY is not needed, and one that is there has to name
+// the same key. With no key to go by (the schema or catalog was given by a
+// hash or an alias), the author is BY, or the session's.
+async function resolveNameAuthor(
+    nameKey: KeyRef | undefined, by: AuthorExpr | undefined, context: LangBindContext, what: string,
+): Promise<OwnIdentity | undefined> {
+    if (nameKey === undefined) return resolveEffectiveAuthor(by, context);
+    let named: OwnIdentity | undefined;
+    try {
+        named = await resolveEffectiveAuthor(nameKey, context);
+    } catch (e) {
+        throw new Error(`${what} is signed by the key in its name, and that key cannot sign here (${e instanceof Error ? e.message : String(e)})`);
+    }
+    if (by === undefined) return named;
+    if (by.kind === 'nobody') throw new Error(`${what} is signed by the key in its name: it cannot be BY NOBODY`);
+    const signer = await resolveEffectiveAuthor(by, context);
+    if (signer === undefined || named === undefined || signer.keyId !== named.keyId) {
+        throw new Error(`${what}: the key in the name and the key after BY differ. A name is under the key that signs it: write the key once`);
+    }
+    return signer;
+}
+
+function nameAsWritten(path: string, key: KeyRef | undefined): string {
+    return key === undefined ? path : formatName(path, key);
 }
 
 // The author of a statement on a group. `sessionDropped` is set when the
@@ -636,11 +662,47 @@ function bindSetView(ast: SetViewStatement): BoundSetView {
 }
 
 async function bindAlterSchema(ast: AlterSchemaStatement, context: LangBindContext): Promise<BoundAlterSchema> {
+    // The entry is signed by the key of the name it is written under: the
+    // fork's, or with no FORK TO, the name the statement alters. Altering a
+    // name under another key than one's own is a fork, and has to say so.
+    const alteredKey = ast.schema.kind === 'name' ? ast.schema.key : undefined;
+    const alteredName = ast.schema.kind === 'name' ? nameAsWritten(ast.schema.text, alteredKey) : `#${ast.schema.prefix}`;
+    let author: OwnIdentity | undefined;
+    if (ast.fork !== undefined) {
+        author = await resolveNameAuthor(ast.forkKey, ast.author, context, `ALTER SCHEMA ... FORK TO ${nameAsWritten(ast.fork, ast.forkKey)}`);
+    } else if (ast.author !== undefined || alteredKey === undefined) {
+        author = await resolveEffectiveAuthor(ast.author, context);
+    } else {
+        try {
+            author = await resolveEffectiveAuthor(alteredKey, context);
+        } catch (e) {
+            throw new Error(`ALTER SCHEMA ${alteredName} is signed by the key in its name, and that key cannot sign here `
+                + `(${e instanceof Error ? e.message : String(e)}). To change a schema under someone else's key, fork it: add FORK TO <name>`);
+        }
+    }
+    if (author === undefined) throw new Error('ALTER SCHEMA requires an author identity');
     const schema = await context.resolveSchema(ast.schema);
     if (schema.schema === undefined) throw new Error('ALTER SCHEMA target is not loaded');
-    const author = await resolveEffectiveAuthor(ast.author, context);
-    if (author === undefined) throw new Error('ALTER SCHEMA requires an author identity');
-    const at = await context.resolveVersion(ast.at, { kind: 'schema', id: schema.id, schema: schema.schema });
+    // The name the statement alters (a schema given by hash is under its own
+    // name), and the name its entry is under: the fork's, or the same one.
+    const altered: SchemaLine = schema.line ?? { author: schema.schema.getAuthor(), name: schema.schema.getName() };
+    const written: SchemaLine = { author: author.keyId, name: ast.fork ?? altered.name };
+    const scope: VersionScope = { kind: 'schema', id: schema.id, schema: schema.schema, line: altered };
+    const stated = await context.resolveVersion(ast.at, scope);
+    // The rules apply to the state at BASE when there is one, and to the
+    // state at AT otherwise.
+    const base = ast.base === undefined
+        ? undefined
+        : await context.resolveVersion(ast.base, { kind: 'schema', id: schema.id, schema: schema.schema });
+    // With no AT the entry goes on what it continues: the name it alters, the
+    // fork it extends when that fork exists already, and its base.
+    let at = stated;
+    if (ast.at === undefined && (await context.resolveDefaultView?.(scope)) === undefined) {
+        const extended = sameLine(altered, written) ? undefined : await schema.schema.getLineVersion(written);
+        if (extended !== undefined || base !== undefined) {
+            at = await (await schema.schema.getScopedDag()).findMinimalCover(versionOf(...stated, ...(extended ?? []), ...(base ?? [])));
+        }
+    }
     const view = await schema.schema.getView(at, at);
     // With no VERSION, the schema takes the next patch above its version at AT.
     const version = ast.version;
@@ -652,11 +714,6 @@ async function bindAlterSchema(ast: AlterSchemaStatement, context: LangBindConte
             }
         }
     }
-    // The rules apply to the state at BASE when there is one, and to the
-    // state at AT otherwise.
-    const base = ast.base === undefined
-        ? undefined
-        : await context.resolveVersion(ast.base, { kind: 'schema', id: schema.id, schema: schema.schema });
     const start = base === undefined ? view : await schema.schema.getView(base, base);
 
     const addedParams = compileSchemaParamDecls(ast.params, true);
@@ -676,14 +733,16 @@ async function bindAlterSchema(ast: AlterSchemaStatement, context: LangBindConte
     if (!writes && base === undefined) {
         throw new Error('ALTER SCHEMA migration is empty');
     }
-    // Anyone may sign an update, and one by another key than the schema's
-    // author is a fork. The statement has to say so, so that nobody forks a
-    // schema by accident. FORK TO with the schema's own name keeps the name.
-    if (writes && ast.fork === undefined && author.keyId !== view.getAuthor()) {
-        throw new Error(`ALTER SCHEMA by a key that is not the author of '${view.getName()}' is a fork: add FORK TO <name>`);
+    // Anyone may sign an update, and one by another key than the key of the
+    // name it alters is a fork. The statement has to say so, so that nobody
+    // forks a schema by accident. Altering a name of one's own needs no FORK
+    // TO, whether one created the schema or forked someone else's.
+    if (writes && ast.fork === undefined && author.keyId !== altered.author) {
+        throw new Error(`ALTER SCHEMA ${alteredName} by a key that the name is not under is a fork: add FORK TO <name>`);
     }
     const bound: BoundAlterSchema = { kind: 'alter-schema', ast, schema, rules, author, at };
-    if (ast.fork !== undefined) bound.fork = ast.fork;
+    // The entry carries its path when it is not the schema's own.
+    if (ast.fork !== undefined || written.name !== view.getName()) bound.fork = written.name;
     if (base !== undefined) bound.base = base;
     if (addedParams.length > 0) bound.params = addedParams;
     if (version !== undefined) bound.version = version;

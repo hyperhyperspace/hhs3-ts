@@ -161,9 +161,26 @@ rpack -C work/1.1.0 release --force        # re-release 1.1.0, and the releases 
 
 # check a release file offline: prints the release, its parents and schemas, or the problems (exit 1)
 rpack verify releases/editor-1.1.0-e70093a9.rpack
+rpack verify mb:hhs/comments 1.1.0          # or a name and a version, found in the registry
 
-# look inside one: every entry of each schema it carries, with its version, its line, its signer and its hash
+# look inside one: every entry of each schema it carries, with its version, the name it is under and its hash
 rpack inspect releases/editor-1.1.0-e70093a9.rpack
+rpack inspect dev:editor                    # the highest version of a name
+
+# names for keys: a schema or a catalog is named <key>:<path>, the key by a name or by the start of its id
+rpack publisher add mb '#9c1fQe2a'          # name a key for this repository: publishers.json, beside rpack.json
+rpack publisher add mb                      # the same, for a name you already have (rkeys publisher), or a key of your keystore
+rpack publisher list
+rpack publisher remove mb
+
+# take a published schema into the version under way; asks before adding its publisher's name to the repository
+rpack -C work/1.1.0 import mb:hhs/comments          # --yes answers for a script
+rpack -C work/1.1.0 import '#9c1f:hhs/comments' 1.1.0   # a key with no name, by the start of its id
+
+# what a registry holds, by your names
+rpack list                                  # its keys, and what each publishes
+rpack list mb                               # the packages of one key
+rpack list mb:hhs/comments                  # the releases of one package
 
 # write a release made in the REPL to releases/<name>-<version>-<tag>.rpack
 rpack export my.db editor                  # the release no other release follows
@@ -200,6 +217,8 @@ my-app/
 # a new app from the release files it ships; asks for each param the flags leave out
 rhost --app my-app init --release catalogs/editor-1.1.0-e70093a9.rpack
 rhost --app my-app init --release r.rpack --param 'admin=$me'
+rhost --app my-app init --catalog dev:editor --registry ../registry   # from a registry, by name: a key by your name for it,
+rhost --app my-app init --catalog '#9c1f:editor'                      # or by the start of its id, which a device with no names uses
 
 # a host; asks for the key and the scope the flags leave out
 rhost --app my-app create                   # 'default', from the shipped release
@@ -253,10 +272,14 @@ rkeys export me dev > keys.json            # several keys, to stdout
 rkeys import me.keys                       # every key in the file
 rkeys import work/1.1.0/stage/keys.json alice   # only alice, from a staging app's stand-ins
 rkeys --keystore my-app/keys.json list     # an app that keeps its own keystore
+rkeys publisher add mb '<key id>'          # your name for someone else's key: publishers.json, beside the keystore
+rkeys publisher list
+rkeys publisher remove mb
 ```
 
 - **`create`** refuses a label the keystore already has before asking for the passphrase. Without a terminal it needs `--passphrase-stdin`.
 - **`export`** writes a keystore file holding the chosen keys, still encrypted with their passphrases, so it asks for none. The file works as `--keystore`, and only the user can read it. `--out` refuses an existing file.
+- **`publisher`** keeps your names for keys you do not hold, in `publishers.json` beside the keystore file. `$mb:hhs/comments` in `rdb`, and `mb:hhs/comments` on an `rpack` or `rhost` command line, then mean that key. `add` takes the whole key id, and refuses a name that is a label of the keystore, a key the keystore holds (its label is its name), and a second name for a key. Inside an rpack repository that repository's own `publishers.json` comes first, with a warning where it gives a name to another key than yours.
 - **`import`** takes any keystore file, or `-` for stdin: an export, or another keystore such as a staging app's `keys.json`. With labels it brings only those keys. It checks every key before writing any. A key whose id doesn't match its public key, a label the keystore holds for another key, or a key it holds under another label refuses the whole import. A key it already holds under the same label is skipped. The sealed secret can't be checked without its passphrase: unlocking a key, in any of the tools, checks that the decrypted key pair matches its key id. A browser app's keystore takes the same files, and what it exports imports here (see [rhost_browser's Keys](../rhost_browser#keys)).
 
 ## Test

@@ -52,7 +52,7 @@ async function defineGroups(ctx: RContext, dev: OwnIdentity, specs: GroupSpec[],
     const defs: CatalogGroupDef[] = [];
     const schemas = new Map<string, RSchemaImpl>();
     for (const spec of specs) {
-        const schema = (await ctx.createObject(await RSchemaImpl.create({ name: `${spec.name}:schema`, author: dev, tables: spec.tables }))) as RSchemaImpl;
+        const schema = (await ctx.createObject(await RSchemaImpl.create({ name: `${spec.name}/schema`, author: dev, tables: spec.tables }))) as RSchemaImpl;
         const def: CatalogGroupDef = {
             name: spec.name,
             seedSource: 'rdb',
@@ -77,7 +77,7 @@ export async function makeDatabase(ctx: RContext, seed: string, specs: GroupSpec
     const dev = await makeIdentity();
     const { defs, schemas, known } = await defineGroups(ctx, dev, specs);
     const catalog = (await ctx.createObject(await RCatalogImpl.create({
-        name: `${seed.replace(/[^A-Za-z0-9_]/g, '_')}_catalog`, creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], author: dev, version: '1.0.0', add: defs,
+        name: `${seed.replace(/[^A-Za-z0-9_]/g, '_')}_catalog`, author: dev, version: '1.0.0', add: defs,
     }))) as RCatalogImpl;
     const rdb = (await ctx.createObject(await RDbImpl.create({ seed, catalog: catalog.getId(), release: catalog.getId() }))) as RDbImpl;
     await deployCatalogRelease(rdb, { release: catalog.getId() });

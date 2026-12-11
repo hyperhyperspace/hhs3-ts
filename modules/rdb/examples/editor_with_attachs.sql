@@ -3,7 +3,7 @@
 -- developer who signs the schemas and the catalog, and the admin who deploys
 -- the database.
 
-CREATE SCHEMA hhs:user BY $admin VERSION '1.0.0' AS (
+CREATE SCHEMA $admin:hhs/user VERSION '1.0.0' AS (
   
   TABLE identities (
     keyId string PUB READONLY,
@@ -31,7 +31,7 @@ CREATE SCHEMA hhs:user BY $admin VERSION '1.0.0' AS (
     ALLOW delete IF profiles.keyId = $author
 );
 
-CREATE SCHEMA hhs:doc BY $admin VERSION '1.0.0' AS (
+CREATE SCHEMA $admin:hhs/doc VERSION '1.0.0' AS (
   
   TABLE pages (
     title string,
@@ -48,16 +48,16 @@ CREATE SCHEMA hhs:doc BY $admin VERSION '1.0.0' AS (
 
 -- The first release. :admin is supplied by whoever deploys the catalog, and
 -- becomes the first manager.
-CREATE CATALOG editor CREATORS ($admin) VERSION '1.0.0'
+CREATE CATALOG $admin:editor VERSION '1.0.0'
   PARAMS (:admin identity)
 AS (
-  TABLEGROUP user USING SCHEMA hhs:user AT LATEST
+  TABLEGROUP user USING SCHEMA $admin:hhs/user AT LATEST
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
       caps (label = 'manager', grantee = :admin)
     ),
-  TABLEGROUP doc USING SCHEMA hhs:doc AT LATEST
+  TABLEGROUP doc USING SCHEMA $admin:hhs/doc AT LATEST
     BIND user => user
     USING IDENTITIES user.identities
     ALLOW UPDATE REF user IF EXISTS (user.caps WHERE user.caps.grantee = $author),
@@ -66,11 +66,11 @@ AS (
     ALLOW WRITE IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author)
 
 
-) NOTE 'initial release' BY $admin;
+) NOTE 'initial release';
 
 -- Deploying the release creates the database's user and doc groups. Later
--- releases (ALTER CATALOG) reach it with UPDATE CATALOG editor TO ... ON app.
-CREATE DATABASE app USING CATALOG editor AT '1.0.0'
+-- releases (ALTER CATALOG) reach it with UPDATE CATALOG $admin:editor TO ... ON app.
+CREATE DATABASE app USING CATALOG $admin:editor AT '1.0.0'
   CREATORS ($admin)
   WITH PARAMS (:admin = $admin)
   BY $admin;

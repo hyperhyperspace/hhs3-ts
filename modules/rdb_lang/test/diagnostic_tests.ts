@@ -26,7 +26,7 @@ export const diagnosticTests = {
         {
             name: '[DIAG02] bind diagnostics report missing variables',
             invoke: async () => {
-                const parsed = parseStatement("CREATE SCHEMA shop BY $admin AS (TABLE t (name string));");
+                const parsed = parseStatement("CREATE SCHEMA $admin:shop AS (TABLE t (name string));");
                 assertTrue(parsed.ok, 'parse should succeed');
                 if (!parsed.ok) return;
                 const bound = await bind(parsed.value, createTestBindContext(createMockRContext()));

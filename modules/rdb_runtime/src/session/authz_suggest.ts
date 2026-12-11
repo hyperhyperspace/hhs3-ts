@@ -20,6 +20,7 @@ import type {
     BoundUpdateRef,
     LangBindContext,
     LangDiagnostic,
+    NameOrHashRef,
     UpdateCatalogStatement,
 } from "@hhs3/rdb_lang";
 
@@ -74,10 +75,25 @@ const BIND_AUTHOR_REQUIRED_MESSAGES = new Set([
     'UPDATE CATALOG requires an author when the database declares creators',
 ]);
 
+// A name under `$me`, or a `BY $me`, with no identity selected: the statement
+// says "mine" and the session does not say whose that is.
+const NO_IDENTITY_SELECTED = 'no identity is selected';
+
+function needsAnIdentity(diagnostics: LangDiagnostic[]): boolean {
+    return diagnostics.some((d) => d.code === 'BIND_UNKNOWN_NAME' && d.message.includes(NO_IDENTITY_SELECTED));
+}
+
 export function isBindAuthorRequiredFailure(diagnostics: LangDiagnostic[]): boolean {
-    return diagnostics.some((d) =>
+    return needsAnIdentity(diagnostics) || diagnostics.some((d) =>
         d.code === 'BIND_UNKNOWN_NAME' && BIND_AUTHOR_REQUIRED_MESSAGES.has(d.message),
     );
+}
+
+// A reference whose name is under `$me`, with `keyId` in the place of `$me`:
+// what the name would be were that key the session's identity.
+export function asKey<T extends NameOrHashRef>(ref: T, keyId: KeyId): T {
+    if (ref.kind !== 'name' || ref.key === undefined || ref.key.kind !== 'variable' || ref.key.name !== 'me') return ref;
+    return { ...ref, key: { kind: 'hash', prefix: keyId, span: ref.key.span } };
 }
 
 export function hasExplicitByAst(stmt: { author?: AuthorExpr }): boolean {
@@ -89,6 +105,8 @@ export function isBindAuthorRetryStatement(stmt: AstStatement): stmt is BindAuth
 }
 
 export function labelForKeyId(session: RdbSession, keyId: KeyId): string {
+    const named = session.keyNames?.nameOf(keyId);
+    if (named !== undefined) return `$${named}`;
     const record = session.keyVault?.list().find((key) => key.keyId === keyId);
     if (record !== undefined) return `$${record.label}`;
     return `#${keyId.slice(0, 8)}`;
@@ -382,8 +400,8 @@ export async function suggestAuthorsForFailure(
     return formatAuthorHint(candidates);
 }
 
-// The check for the statements only some keys sign: a catalog's or a
-// database's creators, and a schema's author on the schema's own line. Such a
+// The check for the statements only some keys sign: a database's creators, a
+// catalog's author, and a schema's author on the schema's own line. Such a
 // key always verifies: the object carries it.
 function creatorCheck(isCreator: boolean): Promise<AuthorCheck> {
     return Promise.resolve(isCreator ? 'accepted' : 'not-permitted');
@@ -394,34 +412,41 @@ export async function resolveAuthorsForAlterSchema(
     stmt: AlterSchemaStatement,
     context: LangBindContext,
 ): Promise<AuthorResolution> {
-    const schema = await context.resolveSchema(stmt.schema);
-    if (schema.schema === undefined) return { candidates: [] };
-    const at = await context.resolveVersion(stmt.at, { kind: 'schema', id: schema.id, schema: schema.schema });
-    const view = await schema.schema.getView(at, at);
     // Any identity may sign an ALTER SCHEMA that says FORK TO, or one that
-    // writes nothing (a merge back). Otherwise the statement continues the
-    // schema's own line, which only its author signs.
+    // writes nothing (a merge back). Otherwise the statement extends the name
+    // it alters, which the key of that name signs: the schema's author on the
+    // schema's own name. A name under `$me` is tried as each key's own.
     const anyone = stmt.fork !== undefined || (stmt.rules.length === 0 && stmt.params === undefined);
-    return resolveAuthorForGate(
-        session,
-        (keyId) => creatorCheck(anyone || keyId === view.getAuthor()),
-        [await session.currentAuthor()],
-    );
+    const check = async (keyId: KeyId): Promise<AuthorCheck> => {
+        let named;
+        try {
+            named = await context.resolveSchema(asKey(stmt.schema, keyId));
+        } catch {
+            return 'not-permitted';
+        }
+        if (named.schema === undefined) return 'not-permitted';
+        if (anyone) return 'accepted';
+        const owner = named.line?.author ?? named.schema.getAuthor();
+        return creatorCheck(keyId === owner);
+    };
+    return resolveAuthorForGate(session, check, [await session.currentAuthor()]);
 }
 
-// Catalog entries are signed by one of the catalog creators.
+// Catalog entries are signed by the catalog's author, and by nobody else.
 export async function resolveAuthorsForAlterCatalog(
     session: RdbSession,
     stmt: AlterCatalogStatement,
     context: LangBindContext,
 ): Promise<AuthorResolution> {
-    const catalog = await context.resolveCatalog(stmt.catalog);
-    if (catalog.catalog === undefined) return { candidates: [] };
-    return resolveAuthorForGate(
-        session,
-        (keyId) => creatorCheck(catalog.catalog!.isCreator(keyId)),
-        [await session.currentAuthor()],
-    );
+    const check = async (keyId: KeyId): Promise<AuthorCheck> => {
+        try {
+            const catalog = await context.resolveCatalog(asKey(stmt.catalog, keyId));
+            return creatorCheck(catalog.catalog !== undefined && keyId === catalog.catalog.getAuthor());
+        } catch {
+            return 'not-permitted';
+        }
+    };
+    return resolveAuthorForGate(session, check, [await session.currentAuthor()]);
 }
 
 // A database with creators only accepts deploys signed by one of them.
@@ -431,12 +456,21 @@ export async function resolveAuthorsForUpdateCatalog(
     context: LangBindContext,
 ): Promise<AuthorResolution> {
     const database = await context.resolveDatabase(stmt.database);
-    if (database.db === undefined || database.db.getCreators().length === 0) return { candidates: [] };
-    return resolveAuthorForGate(
-        session,
-        (keyId) => creatorCheck(database.db!.isCreator(keyId)),
-        [await session.currentAuthor()],
-    );
+    if (database.db === undefined) return { candidates: [] };
+    const creators = database.db.getCreators();
+    // A deploy needs a signer where the database declares creators. Its
+    // catalog may be named under `$me`, and then the signer is a key that has
+    // a catalog by that name.
+    const check = async (keyId: KeyId): Promise<AuthorCheck> => {
+        if (creators.length > 0 && !database.db!.isCreator(keyId)) return 'not-permitted';
+        try {
+            await context.resolveCatalog(asKey(stmt.catalog, keyId));
+            return 'accepted';
+        } catch {
+            return 'not-permitted';
+        }
+    };
+    return resolveAuthorForGate(session, check, [await session.currentAuthor()]);
 }
 
 export async function resolveAuthorsForBindStatement(
@@ -464,6 +498,12 @@ export async function suggestAuthorsForBindFailure(
     if (!isBindAuthorRetryStatement(stmt)) return undefined;
     try {
         const resolution = await resolveAuthorsForBindStatement(session, stmt, context);
+        // With no identity selected a BY does not say whose `$me` is: the key does, written in its place.
+        if (needsAnIdentity(diagnostics)) {
+            const labels = resolution.candidates.map((c) => `$${c.label}`);
+            if (labels.length === 0) return undefined;
+            return `hint: select an identity, or write ${labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} or ${labels[labels.length - 1]}`} in place of $me`;
+        }
         return formatAuthorHint(resolution.candidates);
     } catch {
         return undefined;

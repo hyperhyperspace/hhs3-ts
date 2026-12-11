@@ -9,24 +9,24 @@ import { serializePublicKeyToBase64 } from "@hhs3/mvt";
 import type { RCatalogImpl } from "@hhs3/rdb";
 import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
 import { formatReleases, type HostSetup } from "@hhs3/rhost";
-import { exportRelease, releaseFileName, serializeReleaseFile } from "@hhs3/rpack";
+import { exportRelease, parseReleaseFile, releaseFileName, serializeReleaseFile } from "@hhs3/rpack";
 import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import { createNodeSyncMeshFactory, initApp, KeyStore, openApp } from "@hhs3/rhost_node";
+import { parseRef } from "@hhs3/rdb_lang";
 
 const EDITOR_SQL = join(process.cwd(), '../rdb/examples/editor.sql');
 const SECOND_RELEASE = `
-    ALTER SCHEMA hhs:doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
-    ALTER CATALOG editor VERSION '1.1.0' AS (UPDATE SCHEMA hhs:doc TO LATEST ON doc) NOTE 'tags' BY $admin;
+    ALTER SCHEMA $me:hhs/doc VERSION '1.1.0' AS (ADD COLUMN pages.tag string NULL);
+    ALTER CATALOG $admin:editor VERSION '1.1.0' AS (UPDATE SCHEMA $admin:hhs/doc TO LATEST ON doc) NOTE 'tags' BY $admin;
 `;
-const THIRD_RELEASE = "ALTER CATALOG editor VERSION '1.2.0' PARAMS (:moderator identity) BY $admin;";
+const THIRD_RELEASE = "ALTER CATALOG $admin:editor VERSION '1.2.0' PARAMS (:moderator identity) BY $admin;";
 const hashSuite = createBasicCrypto().hash(HASH_SHA256);
 const PASS_ENV = 'RHOST_TEST_PASS';
 const HOST_FLAGS = ['--key', 'me', '--mesh', '{"scope":"localhost"}', '--passphrase-env', PASS_ENV];
 
-function nameRef(text: string) {
-    return { kind: 'name' as const, text, parts: text.split('.'), span: { start: 0, end: text.length, line: 1, column: 1 } };
-}
+// A name as a statement writes it: `$admin:editor`.
+const nameRef = (text: string) => parseRef(text);
 
 // 1.1.0 adds a column; 1.2.0 declares the identity param :moderator.
 type ReleasePaths = { v100: string; v110: string; v120: string };
@@ -43,7 +43,7 @@ function editorReleases(): Promise<ReleasePaths> {
             await runtime.session.createKey('admin', 'pw');
             runtime.session.selectAuthor('admin');
             await runtime.execute(await fs.readFile(EDITOR_SQL, 'utf8'));
-            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('editor'))).id;
+            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('$admin:editor'))).id;
             const write = async (version: string): Promise<string> => {
                 const catalog = (await runtime.workspace.replica.getObject(catalogId)) as unknown as RCatalogImpl;
                 const frontier = await (await catalog.getScopedDag()).getFrontier();
@@ -295,10 +295,12 @@ export const hostTests = [
                         return read.code === 0 && read.stdout.includes('from app');
                     }, "the app's row in the other process's SELECT");
 
+                    // The catalog is its developer's, a key this user has no label for: it is named by the start of that key's id
+                    const developer = String(parseReleaseFile(await fs.readFile(v110, 'utf8')).objects.at(-1)!.create['author']);
                     const deploy = await rdb([
                         '\\key unlock me pw',
                         '\\author me',
-                        "UPDATE CATALOG editor TO '1.1.0' ON app;",
+                        `UPDATE CATALOG #${developer.slice(0, 12)}:editor TO '1.1.0' ON app;`,
                     ].join('\n') + '\n');
                     assertEquals(deploy.code, 0, `the other process deploys 1.1.0 (${deploy.stdout}${deploy.stderr})`);
                     await waitFor(async () => formatReleases((await host.status()).deployed) === '1.1.0',

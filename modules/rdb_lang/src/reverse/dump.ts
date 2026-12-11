@@ -68,6 +68,7 @@ export async function dumpSchema(schema: RSchema & LoggableObject, options?: Dum
             ...options?.render,
             schemaRef: schema.getId(),
             schemaName: name,
+            schemaLine: { author: schema.getAuthor(), name },
             versionScope: { objectId: schema.getId(), objectName: name },
         },
     });
@@ -140,15 +141,19 @@ export async function dumpCatalog(catalog: RCatalogImpl & LoggableObject, option
 
     const sections: string[] = [];
     const schemaNames = new Map<B64Hash, string>();
+    const schemaOwners = new Map<B64Hash, string>();
     for (const id of schemaIds) {
         const schema = await options.loadSchema(id);
         schemaNames.set(id, schema.getName());
+        schemaOwners.set(id, schema.getAuthor());
         if (options.includeSchemas !== false) sections.push(await dumpSchema(schema, { ...options, render: { ...options.render } }));
     }
 
     const catalogName = catalog.getName();
     const base: RenderOptions = {
         resolveSchemaName: (id) => schemaNames.get(id),
+        resolveSchemaOwner: (id) => schemaOwners.get(id),
+        catalogAuthor: catalog.getAuthor(),
         ...options.render,
         catalogRef: catalog.getId(),
         catalogName,
@@ -222,6 +227,7 @@ export async function dumpDatabase(db: RDbImpl & LoggableObject, options: DumpDa
         databaseName,
         catalogRef: catalog.getId(),
         catalogName: catalog.getName(),
+        catalogAuthor: catalog.getAuthor(),
         resolveSchemaName: (id) => schemaNames.get(id),
         resolveGroupName: (id) => groupNames.get(id),
         ...options.render,

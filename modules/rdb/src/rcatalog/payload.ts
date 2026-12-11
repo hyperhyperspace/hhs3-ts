@@ -5,11 +5,14 @@
 // into an RDb, whose member groups are then computed from the release by the
 // normative instantiation in ../rdb/instantiate.ts.
 //
-// Every entry is signed by one of the creators the genesis declares:
+// A catalog has one author: the key that signs its genesis. Every entry is
+// signed by the author, and no other key's entry is valid. A catalog is closed
+// where a schema is open: the application's creator bounds what a database of
+// the application can run.
 //
-//   create   - the genesis, which is also the first release. Signed at the
-//              empty position (the genesis signature binds the payload to its
-//              own object id).
+//   create   - the genesis, which is also the first release. It carries the
+//              author's public key, and is signed at the empty position (the
+//              genesis signature binds the payload to its own object id).
 //   release  - a diff against its parents (the maximal releases in its causal
 //              past): the group definitions it adds (`add`, at their pins),
 //              the version changes of existing groups (`changes`), the FILES
@@ -29,16 +32,15 @@ import { B64Hash, KeyId, sha256, stringToUint8Array } from "@hhs3/crypto";
 import { createPayloadTypeFormat } from "@hhs3/mvt";
 
 import {
-    ColumnType, COLUMN_TYPES, Predicate, SchemaCreator, schemaCreatorFormat,
+    ColumnType, COLUMN_TYPES, Predicate,
     MAX_NAME_LENGTH, MAX_QUALIFIED_NAME_LENGTH, MAX_COLUMNS, MAX_TABLES,
     MAX_SEED_LENGTH, MAX_HASH_ALGORITHM_LENGTH, MAX_HASH_LENGTH,
-    MAX_KEY_ID_LENGTH, MAX_SIGNATURE_LENGTH, MAX_NOTE_LENGTH, MAX_CREATORS,
+    MAX_KEY_ID_LENGTH, MAX_SIGNATURE_LENGTH, MAX_NOTE_LENGTH, MAX_PUBLIC_KEY_LENGTH,
 } from "../rschema/payload.js";
 import { MAX_BINDINGS, MAX_INITIAL_ROWS_PER_TABLE, groupParamsFormat, tableMapsFormat, type GroupParams, type TableMaps } from "../rtable_group/payload.js";
 import { filesAccessFormat } from "../rfiles/access.js";
 import { MAX_SEMVER_LENGTH } from "../semver.js";
 
-export type { SchemaCreator } from "../rschema/payload.js";
 
 export const RCATALOG_TYPE_ID = 'hhs/rcatalog_v1';
 
@@ -193,7 +195,7 @@ export type CreateRCatalogPayload = CatalogReleaseBody & {
     action: 'create';
     type: string;
     name: string;
-    creators: SchemaCreator[];
+    authorKey: string;                     // the author's public key
     seed?: string;
     hashAlgorithm?: string;
 };
@@ -203,7 +205,7 @@ export const createRCatalogFormat: json.Format = {
     action: [json.Type.Constant, 'create'],
     type: createPayloadTypeFormat(RCATALOG_TYPE_ID),
     name: [json.Type.BoundedString, MAX_NAME_LENGTH],
-    creators: [json.Type.BoundedArray, schemaCreatorFormat, MAX_CREATORS],
+    authorKey: [json.Type.BoundedString, MAX_PUBLIC_KEY_LENGTH],
     seed: [json.Type.Option, [json.Type.BoundedString, MAX_SEED_LENGTH]],
     hashAlgorithm: [json.Type.Option, [json.Type.BoundedString, MAX_HASH_ALGORITHM_LENGTH]],
 };

@@ -1,6 +1,6 @@
-import type { B64Hash } from "@hhs3/crypto";
+import type { B64Hash, KeyId } from "@hhs3/crypto";
 import { formatValidationFailure, ValidationRejectedError, Version, version } from "@hhs3/mvt";
-import type { CatalogUpdateResult, RDbImpl, RSchema, RTableGroup, RTableView } from "@hhs3/rdb";
+import type { CatalogUpdateResult, RDbImpl, RSchema, RTableGroup, RTableView, SchemaLine } from "@hhs3/rdb";
 import { splitTableRef } from "@hhs3/rdb";
 import {
     bind,
@@ -9,6 +9,8 @@ import {
     LangBindContext,
     LangDiagnostic,
     LangExecutionResult,
+    nameOwner,
+    NameOwner,
     parseScript,
     ResolvedImportedSchema,
     ResolvedTableRef,
@@ -45,22 +47,24 @@ export type ExecuteTextOptions = AuthInteractionContext & {
     // Source mode (a catalog repository's target-catalog.sql): CREATE CATALOG may omit
     // VERSION, and takes catalogVersion. schemaVersion, when set, is the version
     // a CREATE SCHEMA with no VERSION is created at (the catalog's version).
-    // imports resolves IMPORT SCHEMA <name> VERSION '<v1>' [, '<v2>', ...]
-    // to an existing RSchema object and the position to pin it at.
+    // schemas gives a schema the source names without creating it: an import
+    // (IMPORT SCHEMA <name> VERSION ...), or the fork the source makes of one.
+    // It is an existing RSchema object and the position its groups pin.
+    // `owner` is the key the name is under.
     source?: {
         catalogVersion: string;
         schemaVersion?: string;
-        imports?: (name: string, versions: string[]) => ResolvedImportedSchema | undefined | Promise<ResolvedImportedSchema | undefined>;
+        schemas?: (name: string, owner: NameOwner) => ResolvedImportedSchema | undefined | Promise<ResolvedImportedSchema | undefined>;
     };
 };
 
 export function createBindContext(session: RdbSession): LangBindContext {
     const roots = session.workspace.roots;
-    return {
-        resolveSchema: (ref) => roots.resolveSchema(ref, rootCtx(session)),
+    const context: LangBindContext = {
+        resolveSchema: async (ref) => roots.resolveSchema(ref, rootCtx(session), await nameOwner(ref, context)),
         resolveGroup: (ref) => roots.resolveGroup(ref, rootCtx(session)),
         resolveDatabase: (ref) => roots.resolveDatabase(ref, rootCtx(session)),
-        resolveCatalog: (ref) => roots.resolveCatalog(ref, rootCtx(session)),
+        resolveCatalog: async (ref) => roots.resolveCatalog(ref, rootCtx(session), await nameOwner(ref, context)),
         resolveTable: (ref) => roots.resolveTable(ref, rootCtx(session)),
         resolveFiles: (ref) => roots.resolveFiles(ref, rootCtx(session)),
         get localFiles() { return session.localFiles; },
@@ -90,12 +94,13 @@ export function createBindContext(session: RdbSession): LangBindContext {
         resolveVariable: (name) => session.resolveVariable(name),
         resolvePublicKey: (labelOrPrefix) => session.resolvePublicKey(labelOrPrefix),
         hashSuite: () => session.workspace.replica.getHashSuite(),
-        resolveLogTarget: (ref) => roots.resolveLogTarget(ref, rootCtx(session)),
+        resolveLogTarget: async (ref) => roots.resolveLogTarget(ref, rootCtx(session), await nameOwner(ref, context)),
         currentAuthor: () => session.currentAuthor(),
         resolveAuthor: (ref) => session.resolveAuthor(ref),
         createUuid: () => session.createUuid(),
         createSeed: (kind, name) => session.createSeed(kind, name),
     };
+    return context;
 }
 
 export async function executeText(
@@ -109,38 +114,48 @@ export async function executeText(
 
     const results: StatementRunResult[] = [];
     const baseContext = createBindContext(session);
-    const importedSchemas = new Map<string, { schemaId: B64Hash; schema: RSchema; at: Version }>();
-    const importedPins = new Map<B64Hash, Version>();
+    // The schemas the source names without creating them (its imports, and its
+    // forks of them), and the pin of each, by the schema and the name: an
+    // import and a fork of it are two names of one object.
+    const importedPins = new Map<string, Version>();
+    const imported = new Set<string>();
     const declaredSchemas = new Set<string>();
+    const nameKey = (owner: NameOwner, name: string) => `${'keyId' in owner ? owner.keyId : `#${owner.prefix}`}:${name}`;
+    const pinKey = (schemaId: B64Hash, line: SchemaLine | undefined) => `${schemaId} ${line === undefined ? '' : `${line.author}:${line.name}`}`;
+    const named = async (name: string, owner: NameOwner): Promise<{ schemaId: B64Hash; schema: RSchema; at: Version; line: SchemaLine } | undefined> => {
+        const resolved = await source?.schemas?.(name, owner);
+        if (resolved === undefined) return undefined;
+        const schema = resolved.schema ?? (await session.workspace.replica.getObject(resolved.schemaId)) as unknown as RSchema | undefined;
+        if (schema === undefined) return undefined;
+        // the name as its key was written
+        const line = { author: ('keyId' in owner ? owner.keyId : `#${owner.prefix}`) as KeyId, name };
+        importedPins.set(pinKey(resolved.schemaId, line), resolved.at);
+        return { schemaId: resolved.schemaId, schema, at: resolved.at, line };
+    };
 
     const context: LangBindContext = source !== undefined
         ? {
             ...baseContext,
             defaultCatalogVersion: async () => source.catalogVersion,
             ...(source.schemaVersion !== undefined ? { defaultSchemaVersion: async () => source.schemaVersion } : {}),
-            resolveImport: async (name, versions) => {
-                if (declaredSchemas.has(name)) {
-                    throw new Error(`schema ${name} is defined twice`);
-                }
-                const resolved = await source.imports?.(name, versions);
-                if (resolved === undefined) return undefined;
-                const schemaObj = resolved.schema ?? (await session.workspace.replica.getObject(resolved.schemaId)) as unknown as RSchema | undefined;
-                if (schemaObj === undefined) return undefined;
-                declaredSchemas.add(name);
-                importedSchemas.set(name, { schemaId: resolved.schemaId, schema: schemaObj, at: resolved.at });
-                importedPins.set(resolved.schemaId, resolved.at);
-                return { schemaId: resolved.schemaId, schema: schemaObj, at: resolved.at };
+            resolveImport: async (name, _versions, owner) => {
+                const key = nameKey(owner, name);
+                if (imported.has(key)) throw new Error(`schema ${name} is defined twice`);
+                const found = await named(name, owner);
+                if (found !== undefined) imported.add(key);
+                return found;
             },
             resolveSchema: async (ref) => {
-                if (ref.kind === 'name') {
-                    const imp = importedSchemas.get(ref.text);
-                    if (imp !== undefined) return { id: imp.schemaId, schema: imp.schema };
+                const owner = await nameOwner(ref, baseContext);
+                if (ref.kind === 'name' && owner !== undefined) {
+                    const found = await named(ref.text, owner);
+                    if (found !== undefined) return { id: found.schemaId, schema: found.schema, line: found.line };
                 }
                 return baseContext.resolveSchema(ref);
             },
             resolveVersion: async (expr, scope) => {
                 if (scope.kind === 'schema' && (expr === undefined || expr.kind === 'latest')) {
-                    const pin = importedPins.get(scope.id);
+                    const pin = importedPins.get(pinKey(scope.id, scope.line));
                     if (pin !== undefined) return pin;
                 }
                 return baseContext.resolveVersion(expr, scope);

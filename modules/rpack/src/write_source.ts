@@ -21,19 +21,19 @@
 import type { AlterSchemaStatement, CreateCatalogStatement, CreateSchemaStatement, ImportSchemaStatement, SourceKeyLabels, TextSpan } from "@hhs3/rdb_lang";
 import type { TableDef } from "@hhs3/rdb";
 import {
-    parseScript, renderColumnDef, renderIdent, renderLiteral, renderMigrationRule, renderSchemaParamDecl, renderSchemaParamDecls, renderSourceCatalog, renderSourceFiles, renderSourceGroup, renderSourceParam, renderSourceParams,
-    renderSourceSchema, renderTableDef, renderTableOptions,
+    parseScript, renderColumnDef, renderLiteral, renderMigrationRule, renderSchemaParamDecl, renderSchemaParamDecls, renderSourceCatalog, renderSourceFiles, renderSourceGroup, renderSourceParam, renderSourceParams,
+    renderSourceSchema, renderTableDef, renderTableOptions, sourceName,
 } from "@hhs3/rdb_lang";
 
 import type { SchemaReleaseFile } from "./format.js";
 import type { KeyDirectory } from "./keys.js";
 import {
-    creatorsKey, filesKey, groupSourceKey, modelDifferences, orderByBindings, paramDifferences, sameColumn, sameConcurrentDeletes, sameIdProvider, sameParamDecl, sameRestrictions,
+    filesKey, groupSourceKey, modelDifferences, orderByBindings, paramDifferences, sameColumn, sameConcurrentDeletes, sameIdProvider, sameParamDecl, sameRestrictions,
     sameTable, tableDifferences, type CatalogModel, type SchemaModel,
 } from "./model.js";
 import { SOURCE_FILE } from "./project.js";
 import { diffTables } from "./schema_diff.js";
-import { isBlankSql, readSource } from "./source.js";
+import { isBlankSql, readSource, type SourceExpect } from "./source.js";
 
 export class WriteSourceError extends Error {
     constructor(message: string) {
@@ -175,33 +175,51 @@ function listEdits(
 function sourceSchema(schema: SchemaModel) {
     return {
         name: schema.name,
-        ...(schema.author !== undefined ? { author: schema.author } : {}),
         ...(schema.params !== undefined && schema.params.size > 0 ? { params: [...schema.params.values()] } : {}),
         ...(schema.hashAlgorithm !== undefined ? { hashAlgorithm: schema.hashAlgorithm } : {}),
         tables: [...schema.tables.values()],
     };
 }
 
-function renderSchemaEntry(schema: SchemaModel, labels?: SourceKeyLabels, versions?: string[]): string {
+// One schema of the target, as a source states it: a CREATE SCHEMA, an IMPORT
+// SCHEMA, or for the catalog's fork of an import, the ALTER SCHEMA ... FORK TO
+// that makes it from the import.
+function renderSchemaEntry(schema: SchemaModel, target: CatalogModel, versions?: string[]): string {
+    // a name that is imported is stated by its import, whatever it is a fork of
+    const taken = versions !== undefined && versions.length > 0;
+    if (schema.of !== undefined && !taken) {
+        const upstream = target.schemas.get(schema.of);
+        if (upstream === undefined) throw new WriteSourceError(`schema ${schema.name} is a fork of ${schema.of}, which the target does not have`);
+        const block = synthesizeFork(schema.of, schema.name, upstream.tables, schema.tables);
+        if (block.length === 0) throw new WriteSourceError(`schema ${schema.name} is a fork of ${schema.of} that no longer differs from it: its groups run ${schema.of}`);
+        return block;
+    }
     const listed = versions !== undefined && versions.length > 0
         ? versions
         : schema.origin?.kind === 'imported' ? schema.origin.versions : undefined;
-    if (listed === undefined) return renderSourceSchema(sourceSchema(schema), labels);
-    let text = `IMPORT SCHEMA ${renderIdent(schema.name)} VERSION ${listed.map((v) => renderLiteral(v)).join(', ')};`;
-    if (schema.origin?.kind === 'imported') {
-        const block = synthesizeFork(schema.name, schema.fork, schema.origin.upstream.tables, schema.tables);
-        if (block.length > 0) text += `\n\n${block}`;
+    if (listed === undefined) return renderSourceSchema(sourceSchema(schema));
+    return `IMPORT SCHEMA ${schema.name} VERSION ${listed.map((v) => renderLiteral(v)).join(', ')};`;
+}
+
+// The target's schemas in the order a source states them: each fork after the
+// import it is a fork of.
+function inSourceOrder(target: CatalogModel): SchemaModel[] {
+    const out: SchemaModel[] = [];
+    for (const schema of target.schemas.values()) {
+        if (schema.of !== undefined) continue;
+        out.push(schema, ...[...target.schemas.values()].filter((fork) => fork.of === schema.name));
     }
-    return text;
+    // a fork of nothing the target has: listed, so that rendering it says so
+    for (const schema of target.schemas.values()) if (!out.includes(schema)) out.push(schema);
+    return out;
 }
 
 // The whole target, rendered. `importedVersions` names schemas that are imported
 // even when the model carries no origin (a merged release's schema).
 export function renderSource(target: CatalogModel, labels?: SourceKeyLabels, importedVersions?: Map<string, string[]>): string {
-    const parts = [...target.schemas.values()].map((s) => renderSchemaEntry(s, labels, importedVersions?.get(s.name)));
+    const parts = inSourceOrder(target).map((s) => renderSchemaEntry(s, target, importedVersions?.get(s.name)));
     parts.push(renderSourceCatalog({
-        name: target.name,
-        creators: target.creators,
+        name: sourceName(target.name, target.author, labels),
         ...(target.seed !== undefined ? { seed: target.seed } : {}),
         ...(target.hashAlgorithm !== undefined ? { hashAlgorithm: target.hashAlgorithm } : {}),
         params: [...target.params.values()],
@@ -217,19 +235,19 @@ function statementEnd(text: string, span: TextSpan): number {
     return match === null ? span.end : span.end + match[0].length;
 }
 
-function importSchemaEdits(text: string, statement: ImportSchemaStatement, target: SchemaModel, labels: SourceKeyLabels, versions?: string[]): Edit[] {
+function importSchemaEdits(text: string, statement: ImportSchemaStatement, target: SchemaModel, versions?: string[]): Edit[] {
     const listed = versions ?? (target.origin?.kind === 'imported' ? target.origin.versions : undefined);
     if (listed !== undefined && listed.length > 0) {
         const same = statement.versions.length === listed.length && statement.versions.every((v, i) => v === listed[i]);
         if (same) return [];
         return [{ start: statement.versionsSpan.start, end: statement.versionsSpan.end, text: `VERSION ${listed.map((v) => renderLiteral(v)).join(', ')}` }];
     }
-    return [{ start: statement.span.start, end: statementEnd(text, statement.span), text: renderSourceSchema(sourceSchema(target), labels) }];
+    return [{ start: statement.span.start, end: statementEnd(text, statement.span), text: renderSourceSchema(sourceSchema(target)) }];
 }
 
-function schemaEdits(text: string, statement: CreateSchemaStatement, current: SchemaModel, target: SchemaModel, labels: SourceKeyLabels): Edit[] {
+function schemaEdits(text: string, statement: CreateSchemaStatement, current: SchemaModel, target: SchemaModel): Edit[] {
     if (current.author !== target.author || current.hashAlgorithm !== target.hashAlgorithm) {
-        return [{ start: statement.span.start, end: statementEnd(text, statement.span), text: renderSourceSchema(sourceSchema(target), labels) }];
+        return [{ start: statement.span.start, end: statementEnd(text, statement.span), text: renderSourceSchema(sourceSchema(target)) }];
     }
     const edits: Edit[] = [];
 
@@ -308,13 +326,13 @@ function schemaEdits(text: string, statement: CreateSchemaStatement, current: Sc
 }
 
 function catalogEdits(text: string, statement: CreateCatalogStatement, current: CatalogModel, target: CatalogModel, labels: SourceKeyLabels): Edit[] {
-    if (current.name !== target.name || creatorsKey(current.creators) !== creatorsKey(target.creators)
+    if (current.name !== target.name || current.author !== target.author
         || current.seed !== target.seed || current.hashAlgorithm !== target.hashAlgorithm) {
         return [{
             start: statement.span.start,
             end: statementEnd(text, statement.span),
             text: renderSourceCatalog({
-                name: target.name, creators: target.creators,
+                name: sourceName(target.name, target.author, labels),
                 ...(target.seed !== undefined ? { seed: target.seed } : {}),
                 ...(target.hashAlgorithm !== undefined ? { hashAlgorithm: target.hashAlgorithm } : {}),
                 params: [...target.params.values()], groups: orderByBindings([...target.groups.values()]),
@@ -391,42 +409,50 @@ export function stripCatalogVersion(text: string, stale: Set<string>): { text: s
     return { text };
 }
 
-// After the IMPORT version list is updated, a branch merge may need one ALTER
-// SCHEMA ... FORK TO that reproduces the merged tables from the imported
-// versions. The fork keeps the name the text gives it, or else the one the
-// target is on.
-async function reconcileImportedPatches(
+// The catalog's fork of an import is stated by the ALTER SCHEMA ... FORK TO on
+// it. After the rest of the text is written, each import gets the one that
+// takes its tables to those of the target's fork of it, and loses it when the
+// target has no fork of it.
+async function reconcileForks(
     text: string,
     target: CatalogModel,
     keys: KeyDirectory,
     signer: string,
-    imports: Map<string, SchemaReleaseFile> | undefined,
+    expect: SourceExpect,
 ): Promise<string> {
     let read;
     try {
-        read = await readSource(text, keys, signer, SOURCE_FILE, { imports });
+        read = await readSource(text, keys, signer, SOURCE_FILE, expect);
     } catch {
         return text;
     }
     const edits: Edit[] = [];
     for (const statement of read.script.statements) {
         if (statement.kind !== 'import-schema') continue;
-        const wanted = target.schemas.get(statement.name);
-        const current = read.model.schemas.get(statement.name);
-        if (wanted === undefined || current?.origin?.kind !== 'imported') continue;
-        if (tableDifferences(statement.name, current.tables, wanted.tables).length === 0
-            && paramDifferences(statement.name, current.params, wanted.params).length === 0) continue;
-        if (paramDifferences(statement.name, current.origin.upstream.params, wanted.params).length > 0) {
-            throw new WriteSourceError(`schema ${statement.name} changes its parameters, which a local ALTER SCHEMA cannot express`);
-        }
+        const name = read.named(statement.name, statement.nameKey, statement.span);
+        const imported = read.model.schemas.get(name);
+        if (imported === undefined || !target.schemas.has(name)) continue;
+        // the catalog's own fork of the import: a fork that the source imports is someone's package, and is left as it is
+        const taken = new Set(read.script.statements.flatMap((s) => (s.kind === 'import-schema' ? [read.named(s.name, s.nameKey, s.span)] : [])));
+        const wanted = [...target.schemas.values()].find((schema) => schema.of === name && !taken.has(schema.name));
+        const current = [...read.model.schemas.values()].find((schema) => schema.of === name);
         const alters = read.script.statements.filter((s): s is AlterSchemaStatement =>
-            s.kind === 'alter-schema' && s.schema.kind === 'name' && s.schema.text === statement.name);
-        const block = synthesizeFork(statement.name, alters[0]?.fork ?? wanted.fork, current.origin.upstream.tables, wanted.tables);
-        if (block.length === 0) {
+            s.kind === 'alter-schema' && s.schema.kind === 'name' && read.named(s.schema.text, s.schema.key, s.span) === name);
+        if (wanted === undefined) {
             for (const alter of alters) {
                 edits.push(removal(text, removalStart(text, alter.span.start), removalEnd(text, statementEnd(text, alter.span))));
             }
-        } else if (alters.length === 0) {
+            continue;
+        }
+        if (current !== undefined && current.name === wanted.name
+            && tableDifferences(name, current.tables, wanted.tables).length === 0
+            && paramDifferences(name, current.params, wanted.params).length === 0) continue;
+        if (paramDifferences(name, imported.params, wanted.params).length > 0) {
+            throw new WriteSourceError(`schema ${wanted.name} changes the parameters of ${name}, which an ALTER SCHEMA in ${SOURCE_FILE} cannot express`);
+        }
+        const block = synthesizeFork(name, wanted.name, imported.tables, wanted.tables);
+        if (block.length === 0) throw new WriteSourceError(`schema ${wanted.name} is a fork of ${name} that no longer differs from it: its groups run ${name}`);
+        if (alters.length === 0) {
             const end = statementEnd(text, statement.span);
             edits.push({ start: end, end, text: `\n\n${block}` });
         } else {
@@ -440,11 +466,9 @@ async function reconcileImportedPatches(
     return edits.length === 0 ? text : applyEdits(text, edits);
 }
 
-// The ALTER SCHEMA ... FORK TO that takes the imported versions' tables to
-// `target`, or nothing when they are the same. `fork` names the fork. A target
-// that differs with no name to go by (it is on the schema's own line under
-// another key) cannot be written as a fork here.
-function synthesizeFork(name: string, fork: string | undefined, upstream: Map<string, TableDef>, target: Map<string, TableDef>): string {
+// The ALTER SCHEMA ... FORK TO that takes the tables of the import `name` to
+// `target`, the tables of its fork `fork`, or nothing when they are the same.
+function synthesizeFork(name: string, fork: string, upstream: Map<string, TableDef>, target: Map<string, TableDef>): string {
     for (const [table, def] of upstream) {
         const wanted = target.get(table);
         if (wanted !== undefined && !sameIdProvider(def, wanted)) {
@@ -490,9 +514,8 @@ function synthesizeFork(name: string, fork: string | undefined, upstream: Map<st
     if (diff.refusals.length > 0) throw new WriteSourceError(diff.refusals.map((r) => r.message).join('; '));
     const lines = [...reset, ...diff.rules.map((rule) => `  ${renderMigrationRule(rule)},`)];
     if (lines.length === 0) return '';
-    if (fork === undefined) throw new WriteSourceError(`schema ${name} differs from its imported versions, and nothing names the fork it is on`);
     lines[lines.length - 1] = lines[lines.length - 1]!.replace(/,\s*$/, '');
-    return `ALTER SCHEMA ${renderIdent(name)} FORK TO ${renderIdent(fork)} AS (\n${lines.join('\n')}\n);`;
+    return `ALTER SCHEMA ${name} FORK TO ${fork} AS (\n${lines.join('\n')}\n);`;
 }
 
 // `text` edited to describe `target`. `keys` and `signer` read the text and
@@ -502,47 +525,56 @@ export async function writeSource(
     target: CatalogModel,
     keys: KeyDirectory,
     signer: string,
-    options: { imports?: Map<string, SchemaReleaseFile>; importedVersions?: Map<string, string[]> } = {},
+    options: { imports?: Map<string, SchemaReleaseFile>; importedVersions?: Map<string, string[]>; known?: string[] } = {},
 ): Promise<string> {
     const labels = keys.labels();
+    const expect: SourceExpect = { ...(options.imports !== undefined ? { imports: options.imports } : {}), ...(options.known !== undefined ? { known: options.known } : {}) };
     let result: string;
     if (isBlankSql(text)) {
         result = renderSource(target, labels, options.importedVersions);
     } else {
-        const read = await readSource(text, keys, signer, SOURCE_FILE, { imports: options.imports });
+        const read = await readSource(text, keys, signer, SOURCE_FILE, expect);
         const current = read.model;
         const edits: Edit[] = [];
         let catalog: CreateCatalogStatement | undefined;
         for (const statement of read.script.statements) {
             if (statement.kind === 'create-schema') {
-                const wanted = target.schemas.get(statement.name);
+                const name = read.named(statement.name, statement.nameKey, statement.span);
+                const wanted = target.schemas.get(name);
                 if (wanted === undefined) {
                     edits.push(removal(text, removalStart(text, statement.span.start), removalEnd(text, statementEnd(text, statement.span))));
                 } else {
-                    edits.push(...schemaEdits(text, statement, current.schemas.get(statement.name)!, wanted, labels));
+                    edits.push(...schemaEdits(text, statement, current.schemas.get(name)!, wanted));
                 }
             } else if (statement.kind === 'import-schema') {
-                const wanted = target.schemas.get(statement.name);
+                const name = read.named(statement.name, statement.nameKey, statement.span);
+                const wanted = target.schemas.get(name);
                 if (wanted === undefined) {
                     edits.push(removal(text, removalStart(text, statement.span.start), removalEnd(text, statementEnd(text, statement.span))));
+                    // with its import goes the catalog's fork of it
+                    for (const alter of read.script.statements) {
+                        if (alter.kind !== 'alter-schema' || alter.schema.kind !== 'name' || read.named(alter.schema.text, alter.schema.key, alter.span) !== name) continue;
+                        edits.push(removal(text, removalStart(text, alter.span.start), removalEnd(text, statementEnd(text, alter.span))));
+                    }
                 } else {
-                    edits.push(...importSchemaEdits(text, statement, wanted, labels, options.importedVersions?.get(statement.name)));
+                    edits.push(...importSchemaEdits(text, statement, wanted, options.importedVersions?.get(name)));
                 }
             } else if (statement.kind === 'create-catalog') {
                 catalog = statement;
                 edits.push(...catalogEdits(text, statement, current, target, labels));
             }
         }
-        const newSchemas = [...target.schemas.values()].filter((s) => !current.schemas.has(s.name));
+        // a fork is written with its import, by reconcileForks
+        const newSchemas = inSourceOrder(target).filter((schema) => !current.schemas.has(schema.name) && schema.of === undefined);
         if (newSchemas.length > 0 && catalog !== undefined) {
             const at = removalStart(text, catalog.span.start);
-            edits.push({ start: at, end: at, text: newSchemas.map((s) => `${renderSchemaEntry(s, labels, options.importedVersions?.get(s.name))}\n\n`).join('') });
+            edits.push({ start: at, end: at, text: newSchemas.map((schema) => `${renderSchemaEntry(schema, target, options.importedVersions?.get(schema.name))}\n\n`).join('') });
         }
         result = applyEdits(text, edits);
     }
-    result = await reconcileImportedPatches(result, target, keys, signer, options.imports);
+    result = await reconcileForks(result, target, keys, signer, expect);
 
-    const check = await readSource(result, keys, signer, SOURCE_FILE, { imports: options.imports });
+    const check = await readSource(result, keys, signer, SOURCE_FILE, expect);
     const left = modelDifferences(check.model, target);
     if (left.length > 0) throw new WriteSourceError(`the written ${SOURCE_FILE} doesn't describe the target (a bug in rpack): ${left.join('; ')}`);
     return result;

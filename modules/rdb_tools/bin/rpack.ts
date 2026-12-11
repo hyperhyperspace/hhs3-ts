@@ -26,6 +26,14 @@
 // whether a release file is good, and `inspect` lists what is in it. `index` rebuilds
 // a registry's index.json from its release files, in or out of a repository.
 // A registry is a folder, or for `import` a URL one is served at.
+//
+// A schema or a catalog is named by a key and a path: `$mb:comms/chat`. On a
+// command line the `$` may be left out, `mb:comms/chat`, since a shell would
+// expand it. The key is written by the start of its id, `#9c1f:comms/chat`,
+// or by a name: one of the repository's publishers (publishers.json, beside
+// rpack.json, which `rpack publisher` manages), one of the developer's own
+// (beside their keystore, which `rkeys publisher` manages), or the label of a
+// key in the keystore. Nothing else names a key: a pack carries no names.
 
 // First, before any better-sqlite3 code runs: refuses a Node it would crash on.
 import "../src/node_floor.js";
@@ -34,10 +42,11 @@ import { join, resolve } from "node:path";
 import { stderr, stdin, stdout } from "node:process";
 
 import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hhs3/crypto";
-import type { NameOrHashRef } from "@hhs3/rdb_lang";
+import { parseRef } from "@hhs3/rdb_lang";
 import { chooseKey, defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 import {
-    buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, indexRegistry, initProject, logReleases, newVersion,
+    addPublisher, buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, indexRegistry, initProject, KeyDirectory, listPublishers,
+    listRegistry, logReleases, newVersion, readReleaseNamed, registryKeys, registryName, removePublisher, resolveKey,
     parseRpackConfig, publishRelease, releaseFileName, releaseTag, releaseVersion, RpackError, serializeReleaseFile, setBase, SourceError,
     statusOf, verifyRelease, inspectRelease, formatInspectReport, VERSION_FILE, WORK_DIR,
     type RpackConfig, type RpackContext,
@@ -46,6 +55,7 @@ import {
 import { ttyPrompter } from "../src/host/tty_prompter.js";
 import { locate } from "../src/rpack/locate.js";
 import { NodeProject } from "../src/rpack/node_project.js";
+import { namesAt, readYourPublishers } from "../src/rpack/publishers_file.js";
 import { registryFolder, registryReader, resolveRegistryLocation, type RegistryLocation } from "../src/rpack/registry_location.js";
 import { stage as stageHost } from "../src/rpack/stage.js";
 import { Workspace } from "../src/workspace/workspace.js";
@@ -55,7 +65,10 @@ const USAGE = [
     '  init [--schema] <name> [--key <label>]',
     '  new <version> [--base <release> [+ <release>]...]',
     '  set base <release> [+ <release>]... [--force]',
-    '  import <schema> [<version>] [--registry <dir|url>] [--force]',
+    '  import <key>:<path>[#<schema id>] [<version>] [--registry <dir|url>] [--force] [--yes]',
+    '  publisher add <name> [<key id>] [--registry <dir|url>]',
+    '  publisher remove <name>',
+    '  publisher list',
     '  status',
     '  build',
     '  stage [--passphrase-stdin]',
@@ -63,8 +76,9 @@ const USAGE = [
     '  publish [<version>] [--registry <dir>] [--force]',
     '  index [--registry <dir>]',
     '  log',
-    '  verify <file>',
-    '  inspect <file>',
+    '  list [<key> | <key>:<path>] [--registry <dir|url>]',
+    '  verify (<file> | <key>:<path> [<version>] [--registry <dir|url>])',
+    '  inspect (<file> | <key>:<path> [<version>] [--registry <dir|url>])',
     '  export <store.db> <catalog> [<version>] [--out <dir>]',
 ].join('\n');
 
@@ -121,6 +135,23 @@ async function openKeys(global: Global): Promise<KeyStore> {
     return KeyStore.open(global.keystore, createBasicCrypto().hash(HASH_SHA256));
 }
 
+// The names a report shows keys by: the repository's when the command runs in
+// one, then the developer's. A report is still made with no keystore to read:
+// a key with no name is shown by the start of its id.
+async function keyLabels(global: Global): Promise<ReturnType<KeyDirectory['labels']>> {
+    let vault: KeyStore | undefined;
+    try {
+        vault = await openKeys(global);
+    } catch {
+        vault = undefined;
+    }
+    try {
+        return (await namesAt(global.start, global.keystore, vault)).labels();
+    } catch {
+        return {};
+    }
+}
+
 async function repository(global: Global): Promise<{ root: string; folder?: string }> {
     const located = await locate(global.start);
     if (located === undefined) throw new RpackError(`There is no ${CONFIG_FILE} here or above; start a catalog repository with rpack init`);
@@ -128,7 +159,7 @@ async function repository(global: Global): Promise<{ root: string; folder?: stri
 }
 
 async function context(global: Global): Promise<RpackContext> {
-    return { project: new NodeProject((await repository(global)).root), vault: await openKeys(global) };
+    return { project: new NodeProject((await repository(global)).root), vault: await openKeys(global), publishers: await readYourPublishers(global.keystore) };
 }
 
 // The repository and the version folder a command runs in.
@@ -138,7 +169,7 @@ async function inFolder(global: Global, command: string): Promise<{ ctx: RpackCo
         throw new RpackError(`rpack ${command} runs inside a version folder: cd ${WORK_DIR}/<version>, or pass -C ${WORK_DIR}/<version>`);
     }
     const project = new NodeProject(located.root);
-    return { ctx: { project, vault: await openKeys(global) }, project, folder: located.folder };
+    return { ctx: { project, vault: await openKeys(global), publishers: await readYourPublishers(global.keystore) }, project, folder: located.folder };
 }
 
 async function readStdin(): Promise<string> {
@@ -186,13 +217,16 @@ async function initCommand(global: Global, args: string[]): Promise<number> {
         const choice = await chooseKey(single(parsed, '--key'), keys, global.keystore, prompter,
             { command: 'rpack init', question: schema ? 'Which key signs the schema? It is its author.' : 'Which key signs the releases?' });
         let label: string;
+        let keyId: string;
         if (choice.kind === 'existing') {
             label = choice.record.label;
+            keyId = choice.record.keyId;
         } else {
-            await keys.create(choice.label, choice.passphrase);
+            keyId = (await keys.create(choice.label, choice.passphrase)).keyId;
             label = choice.label;
         }
-        print(await initProject(new NodeProject(global.start), name, label, schema ? { kind: 'schema' } : {}));
+        // The repository's publishers record the key under its label, so `$<label>` in its sources is that key for everyone.
+        print(await initProject(new NodeProject(global.start), name, label, { ...(schema ? { kind: 'schema' as const } : {}), keyId }));
         return 0;
     } finally {
         prompter.close();
@@ -314,18 +348,72 @@ async function indexCommand(global: Global, args: string[]): Promise<number> {
     return 0;
 }
 
-async function importCommand(global: Global, args: string[]): Promise<number> {
-    const parsed = parseArgs(args, ['--registry'], ['--force']);
-    const [schemaName, versionSelector, ...rest] = parsed.positional;
-    if (schemaName === undefined) throw new UsageError('Import needs a schema name');
+// The repository's own names for keys: `rpack publisher add <name> [<key id>]`,
+// `remove <name>`, `list`. With no key id, `add` takes a name the developer
+// already has, with its key.
+async function publisherCommand(global: Global, args: string[]): Promise<number> {
+    const parsed = parseArgs(args, ['--registry'], []);
+    const [action, name, key, ...rest] = parsed.positional;
+    const ctx = await context(global);
+    if (action === 'list') {
+        if (name !== undefined) throw new UsageError(`Unexpected argument '${name}'`);
+        print(await listPublishers(ctx));
+        return 0;
+    }
+    if (action !== 'add' && action !== 'remove') {
+        throw new UsageError(action === undefined ? 'Publisher needs what to do: add, remove or list' : `Unknown action '${action}'`);
+    }
+    if (name === undefined) throw new UsageError(`Publisher ${action} needs a name`);
+    if (action === 'remove') {
+        if (key !== undefined) throw new UsageError(`Unexpected argument '${key}'`);
+        print(await removePublisher(ctx, name));
+        return 0;
+    }
     noArguments(rest);
-    const { project, folder } = await inFolder(global, 'import');
+    // The start of a key id is completed among the keys the registry has
+    // packages under, where there is one to read.
+    let known: string[] = [];
+    if (key !== undefined) {
+        const located = await repository(global);
+        const config = await readRepoConfig(new NodeProject(located.root));
+        try {
+            known = await registryKeys(registryReader(registryOf(located.root, config, single(parsed, '--registry')), warn));
+        } catch (err) {
+            if (single(parsed, '--registry') !== undefined) throw err;
+        }
+    }
+    print(await addPublisher(ctx, name, key, { known }));
+    return 0;
+}
+
+async function importCommand(global: Global, args: string[]): Promise<number> {
+    const parsed = parseArgs(args, ['--registry'], ['--force', '--yes']);
+    const [schemaName, versionSelector, ...rest] = parsed.positional;
+    if (schemaName === undefined) throw new UsageError("Import needs a schema's name, as in mb:comms/chat");
+    noArguments(rest);
+    const { ctx, project, folder } = await inFolder(global, 'import');
     const located = await repository(global);
     const config = await readRepoConfig(project);
     const registry = registryReader(registryOf(located.root, config, single(parsed, '--registry')), warn);
-    const res = await importSchema(project, registry, folder, schemaName, versionSelector, { force: parsed.switches.has('--force') });
-    print(res.lines);
-    return 0;
+    // The key in the name is one the repository or the developer has a name
+    // for, or is given by the start of its id. A name the repository lacks is
+    // added to its publishers once whoever runs the command says so.
+    const keys = KeyDirectory.of({ ...(ctx.vault !== undefined ? { vault: ctx.vault } : {}), ...(ctx.publishers !== undefined ? { mine: ctx.publishers } : {}) });
+    const prompter = ttyPrompter();
+    try {
+        const confirm = parsed.switches.has('--yes')
+            ? async () => true
+            : prompter.interactive
+                ? async (question: string) => /^y(es)?$/i.test(await prompter.ask(`${question} y/n `))
+                : undefined;
+        const res = await importSchema(project, registry, folder, schemaName, versionSelector, {
+            force: parsed.switches.has('--force'), keys, ...(confirm !== undefined ? { confirm } : {}),
+        });
+        print(res.lines);
+        return 0;
+    } finally {
+        prompter.close();
+    }
 }
 
 async function logCommand(global: Global, args: string[]): Promise<number> {
@@ -334,31 +422,93 @@ async function logCommand(global: Global, args: string[]): Promise<number> {
     return 0;
 }
 
-function ref(text: string): NameOrHashRef {
-    const span = { start: 0, end: text.length, line: 1, column: 1 };
-    return text.startsWith('#')
-        ? { kind: 'hash', prefix: text.slice(1), span }
-        : { kind: 'name', text, parts: text.split('.'), span };
+// The names a command that reads a registry goes by, and the registry it
+// reads: the repository's, when it runs in one, and the developer's own.
+// These commands run outside a repository too.
+async function registryAndNames(global: Global, flag: string | undefined) {
+    const located = await locate(global.start);
+    const config = located !== undefined ? await readRepoConfig(new NodeProject(located.root)) : undefined;
+    const registry = registryReader(registryOf(located?.root ?? global.start, config, flag), warn);
+    let vault: KeyStore | undefined;
+    try {
+        vault = await openKeys(global);
+    } catch {
+        vault = undefined;
+    }
+    const keys = await namesAt(global.start, global.keystore, vault);
+    return { registry, keys, config };
 }
 
-async function verifyCommand(args: string[]): Promise<number> {
-    const [file, ...rest] = args;
-    if (file === undefined) throw new UsageError('Verify needs a file');
+// What a registry holds: its keys, the packages of one key, or the releases
+// of one package. A key is shown by the name the reader has for it.
+async function listCommand(global: Global, args: string[]): Promise<number> {
+    const parsed = parseArgs(args, ['--registry'], []);
+    const [what, ...rest] = parsed.positional;
     noArguments(rest);
-    const report = await verifyRelease(await readFile(file, 'utf8'));
-    print(formatVerifyReport(report), report.ok ? stdout : stderr);
+    const { registry, keys, config } = await registryAndNames(global, single(parsed, '--registry'));
+    const labels = keys.labels();
+    if (what === undefined) {
+        print(await listRegistry(registry, undefined, labels));
+        return 0;
+    }
+    const known = await registryKeys(registry);
+    if (what.includes(':')) {
+        print(await listRegistry(registry, { name: registryName(what, keys, config, known) }, labels));
+        return 0;
+    }
+    // a key alone: by a name, or by the start of its id
+    let key: string;
+    try {
+        key = resolveKey(what.startsWith('#') || what.startsWith('$') ? what : `$${what}`, { keys, known });
+    } catch (err) {
+        throw new RpackError(err instanceof Error ? err.message : String(err));
+    }
+    print(await listRegistry(registry, { key }, labels));
+    return 0;
+}
+
+// The release file a command is given: a file, or a name and a version, which
+// is looked up in the registry.
+async function releaseText(global: Global, args: string[], command: string): Promise<string> {
+    const parsed = parseArgs(args, ['--registry'], []);
+    const [target, version, ...rest] = parsed.positional;
+    if (target === undefined) throw new UsageError(`${command} needs a file, or a name and a version`);
+    noArguments(rest);
+    let onDisk = true;
+    try {
+        await access(target);
+    } catch {
+        onDisk = false;
+    }
+    if (onDisk) {
+        if (version !== undefined) throw new UsageError(`Unexpected argument '${version}': ${target} is a file`);
+        return readFile(target, 'utf8');
+    }
+    if (!target.includes(':')) throw new RpackError(`There is no file ${target}, and it is not a name: a name says whose it is, as in mb:comms/chat`);
+    const { registry, keys, config } = await registryAndNames(global, single(parsed, '--registry'));
+    try {
+        return (await readReleaseNamed(registry, registryName(target, keys, config, await registryKeys(registry)), version)).text;
+    } catch (err) {
+        throw new RpackError(err instanceof Error ? err.message : String(err));
+    }
+}
+
+async function verifyCommand(global: Global, args: string[]): Promise<number> {
+    const text = await releaseText(global, args, 'Verify');
+    const labels = await keyLabels(global);
+    const report = await verifyRelease(text, { labels });
+    print(formatVerifyReport(report, { labels }), report.ok ? stdout : stderr);
     return report.ok ? 0 : 1;
 }
 
 // What a release file holds: its release, and every entry of each schema in
-// it with its version, its line and its signer. It verifies the file too, and
-// fails as `verify` does, after listing what it could read.
-async function inspectCommand(args: string[]): Promise<number> {
-    const [file, ...rest] = args;
-    if (file === undefined) throw new UsageError('Inspect needs a file');
-    noArguments(rest);
-    const report = await inspectRelease(await readFile(file, 'utf8'));
-    print(formatInspectReport(report), report.ok ? stdout : stderr);
+// it with its version and its name, which says who signed it. It verifies the
+// file too, and fails as `verify` does, after listing what it could read.
+async function inspectCommand(global: Global, args: string[]): Promise<number> {
+    const text = await releaseText(global, args, 'Inspect');
+    const labels = await keyLabels(global);
+    const report = await inspectRelease(text, { labels });
+    print(formatInspectReport(report, { labels }), report.ok ? stdout : stderr);
     return report.ok ? 0 : 1;
 }
 
@@ -379,7 +529,7 @@ async function exportCommand(args: string[]): Promise<number> {
 
     const workspace = await Workspace.open({ path: storePath });
     try {
-        const root = await workspace.roots.resolveCatalog(ref(catalogName));
+        const root = await workspace.roots.resolveCatalog(parseRef(catalogName.includes(':') && !/^[$#]/.test(catalogName) ? `$${catalogName}` : catalogName));
         if (root.catalog === undefined) throw new Error(`catalog '${catalogName}' is not loaded`);
         const catalog = root.catalog;
         const index = await catalog.getIndex();
@@ -434,6 +584,7 @@ async function main(): Promise<void> {
     else if (command === 'new') process.exitCode = await newCommand(global, args);
     else if (command === 'set') process.exitCode = await setCommand(global, args);
     else if (command === 'import') process.exitCode = await importCommand(global, args);
+    else if (command === 'publisher') process.exitCode = await publisherCommand(global, args);
     else if (command === 'status') process.exitCode = await statusCommand(global, args);
     else if (command === 'build') process.exitCode = await buildCommand(global, args);
     else if (command === 'release') process.exitCode = await releaseCommand(global, args);
@@ -441,8 +592,9 @@ async function main(): Promise<void> {
     else if (command === 'index') process.exitCode = await indexCommand(global, args);
     else if (command === 'stage') process.exitCode = await stageCommand(global, args);
     else if (command === 'log') process.exitCode = await logCommand(global, args);
-    else if (command === 'verify') process.exitCode = await verifyCommand(args);
-    else if (command === 'inspect') process.exitCode = await inspectCommand(args);
+    else if (command === 'list') process.exitCode = await listCommand(global, args);
+    else if (command === 'verify') process.exitCode = await verifyCommand(global, args);
+    else if (command === 'inspect') process.exitCode = await inspectCommand(global, args);
     else if (command === 'export') process.exitCode = await exportCommand(args);
     else throw new UsageError(command === undefined ? 'A command is required' : `Unknown command '${command}'`);
 }

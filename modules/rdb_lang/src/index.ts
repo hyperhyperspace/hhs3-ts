@@ -6,6 +6,7 @@ export * from "./syntax/lexer.js";
 export * from "./syntax/script.js";
 
 export * from "./bind/context.js";
+export * from "./bind/names.js";
 export * from "./bind/bind.js";
 
 export * from "./compile/create.js";

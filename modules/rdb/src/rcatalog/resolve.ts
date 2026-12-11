@@ -25,7 +25,7 @@ import type { Version } from "@hhs3/mvt";
 
 import {
     CatalogGroupDef, CatalogFilesDef, CatalogParamDecl, CatalogReleaseBody, CreateRCatalogPayload,
-    CatalogDeclarePayload, SchemaCreator, catalogGroupHash, catalogFilesHash,
+    CatalogDeclarePayload, catalogGroupHash, catalogFilesHash,
 } from "./payload.js";
 import { compareSemver } from "./semver.js";
 
@@ -173,7 +173,7 @@ export class CatalogIndex {
 
     getGenesisHash(): B64Hash { return this.genesisHash; }
     getGenesis(): CreateRCatalogPayload { return this.genesis; }
-    getCreators(): SchemaCreator[] { return this.genesis.creators; }
+    getAuthor(): KeyId { return this.genesis.author; }
 
     hasEntry(hash: B64Hash): boolean { return this.byHash.has(hash); }
 

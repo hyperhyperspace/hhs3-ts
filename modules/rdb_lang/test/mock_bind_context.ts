@@ -11,6 +11,7 @@ import type {
     HashScope, LangBindContext, LangValue, LocalFileAccess, ResolvedCatalogRef, ResolvedDatabaseRef, ResolvedFilesRef, ResolvedGroupRef,
     ResolvedLogTarget, ResolvedSchemaRef, ResolvedTableRef, VersionScope,
 } from "../src/bind/context.js";
+import { catalogsNamed, nameOwner, oneNamed, schemasNamed, unkeyedName } from "../src/bind/names.js";
 import type { HashRef, NameOrHashRef, NameRef, TableRef, VersionExpr } from "../src/syntax/ast.js";
 
 type ScopedObject = RObject & { getScopedDag(): Promise<{ getFrontier(): Promise<Version>; loadAllEntries(): AsyncIterable<{ hash: B64Hash }> }> };
@@ -20,6 +21,10 @@ export type TestBindContext = LangBindContext & {
     registerGroup(name: string, group: RTableGroup & ScopedObject): void;
     registerDatabase(name: string, db: RDbImpl & ScopedObject): void;
     registerCatalog(name: string, catalog: RCatalogImpl & ScopedObject): void;
+    // For a test's own lookups: the one schema or catalog with a path, under
+    // whatever key.
+    schemaAt(path: string): Promise<RSchema & ScopedObject>;
+    catalogAt(path: string): RCatalogImpl & ScopedObject;
     setCurrentDatabase(id: B64Hash | undefined): void;
     setCurrentGroup(id: B64Hash | undefined): void;
     localFiles?: LocalFileAccess;
@@ -134,15 +139,37 @@ export function createTestBindContext(ctx: RContext, vars: { [name: string]: Lan
     };
 
     const bindContext: TestBindContext = {
-        registerSchema(name, schema) { schemas.set(name, schema); },
+        // Schemas and catalogs are kept by id: two keys may each have one under
+        // the same path, and a name is looked up by its key and its path.
+        registerSchema(_name, schema) { schemas.set(schema.getId(), schema); },
         registerGroup(name, group) { groups.set(name, group); },
         registerDatabase(name, db) { dbs.set(name, db); },
-        registerCatalog(name, catalog) { catalogs.set(name, catalog); },
+        registerCatalog(_name, catalog) { catalogs.set(catalog.getId(), catalog); },
         setCurrentDatabase(id) { currentDatabase = id; },
         setCurrentGroup(id) { currentGroup = id; },
         resolveFiles: resolveFilesRef,
 
+        async schemaAt(path: string) {
+            const found = [...schemas.values()].filter((schema) => schema.getName() === path);
+            if (found.length !== 1) throw new Error(`${found.length} schemas have the path '${path}'`);
+            return found[0];
+        },
+
+        catalogAt(path: string) {
+            const found = [...catalogs.values()].filter((catalog) => catalog.getName() === path);
+            if (found.length !== 1) throw new Error(`${found.length} catalogs have the path '${path}'`);
+            return found[0];
+        },
+
         async resolveSchema(ref: NameOrHashRef): Promise<ResolvedSchemaRef> {
+            if (ref.kind === 'name' && !schemas.has(ref.text)) {
+                const all = [...schemas.values()];
+                const anyKey = (await schemasNamed(all, ref.text, undefined)).map((named) => named.line.author);
+                if (ref.key === undefined) throw unkeyedName('schema', ref, anyKey);
+                const owner = await nameOwner(ref, bindContext);
+                const { schema, line } = oneNamed(await schemasNamed(all, ref.text, owner), 'schema', ref, (named) => named.schema.getId(), anyKey);
+                return { id: schema.getId(), schema: schema as RSchema & ScopedObject, line };
+            }
             const schema = findByIdOrName(schemas, ref, 'schema');
             return { id: schema.getId(), schema };
         },
@@ -155,6 +182,14 @@ export function createTestBindContext(ctx: RContext, vars: { [name: string]: Lan
         },
 
         async resolveCatalog(ref: NameOrHashRef): Promise<ResolvedCatalogRef> {
+            if (ref.kind === 'name' && !catalogs.has(ref.text)) {
+                const all = [...catalogs.values()];
+                const anyKey = catalogsNamed(all, ref.text, undefined).map((found) => found.getAuthor());
+                if (ref.key === undefined) throw unkeyedName('catalog', ref, anyKey);
+                const owner = await nameOwner(ref, bindContext);
+                const catalog = oneNamed(catalogsNamed(all, ref.text, owner), 'catalog', ref, (found) => found.getId(), anyKey);
+                return { id: catalog.getId(), catalog };
+            }
             const catalog = findByIdOrName(catalogs, ref, 'catalog');
             return { id: catalog.getId(), catalog };
         },
@@ -228,6 +263,10 @@ export function createTestBindContext(ctx: RContext, vars: { [name: string]: Lan
                     : (() => { throw new Error(`Unknown version alias '${m.text}'`); })()));
             }
             if (expr?.kind === 'hash') return version(resolveHashPrefix(expr.hash.prefix, await entryHashes(obj)));
+            // LATEST for a schema referred to by name is the latest of that name
+            if (scope.kind === 'schema' && scope.schema !== undefined && scope.line !== undefined) {
+                return (await scope.schema.getLineVersion(scope.line)) ?? version();
+            }
             return obj === undefined ? version() : await (await obj.getScopedDag()).getFrontier();
         },
 
@@ -282,9 +321,10 @@ export function createTestBindContext(ctx: RContext, vars: { [name: string]: Lan
             const tryFind = <T extends RObject>(map: Map<string, T>): T | undefined => {
                 try { return findByIdOrName(map, ref, 'object'); } catch { return undefined; }
             };
-            const schema = tryFind(schemas);
+            // a schema or a catalog by its name, under the session's author
+            const schema = await bindContext.resolveSchema(ref).then((found) => found.schema, () => undefined);
             if (schema !== undefined) return { kind: 'schema', id: schema.getId(), object: schema as any };
-            const catalog = tryFind(catalogs);
+            const catalog = await bindContext.resolveCatalog(ref).then((found) => found.catalog, () => undefined);
             if (catalog !== undefined) return { kind: 'catalog', id: catalog.getId(), object: catalog as any };
             const db = tryFind(dbs);
             if (db !== undefined) return { kind: 'database', id: db.getId(), object: db as any };

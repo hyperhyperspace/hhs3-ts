@@ -10,7 +10,7 @@ import { produceRelease, type ProducedRelease } from "../src/produce.js";
 import type { Released, ReleaseInfo } from "../src/released.js";
 import { readSource } from "../src/source.js";
 
-export const USER_SCHEMA = `CREATE SCHEMA hhs:user BY $dev AS (
+export const USER_SCHEMA = `CREATE SCHEMA $dev:hhs/user AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY,
@@ -25,7 +25,7 @@ export const USER_SCHEMA = `CREATE SCHEMA hhs:user BY $dev AS (
     ALLOW delete IF caps.grantee = $author OR EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );`;
 
-export const DOC_SCHEMA = `CREATE SCHEMA hhs:doc BY $dev AS (
+export const DOC_SCHEMA = `CREATE SCHEMA $dev:hhs/doc AS (
   -- the pages of a document
   TABLE pages (
     title string,
@@ -41,14 +41,14 @@ export const DOC_SCHEMA = `CREATE SCHEMA hhs:doc BY $dev AS (
 );`;
 
 export const EDITOR_CATALOG = `-- :admin becomes the first manager.
-CREATE CATALOG editor CREATORS ($dev) PARAMS (:admin identity) AS (
-  TABLEGROUP user USING SCHEMA hhs:user
+CREATE CATALOG $dev:editor PARAMS (:admin identity) AS (
+  TABLEGROUP user USING SCHEMA $dev:hhs/user
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :admin, publicKey = publicKey(:admin), name = 'Admin'),
       caps (label = 'manager', grantee = :admin)
     ),
-  TABLEGROUP doc USING SCHEMA hhs:doc
+  TABLEGROUP doc USING SCHEMA $dev:hhs/doc
     BIND user => user
     USING IDENTITIES user.identities
 );`;
@@ -72,13 +72,18 @@ export async function devKeys(labels: string[] = ['dev', 'alice']): Promise<DevK
     return { vault, keys: KeyDirectory.fromVault(vault) };
 }
 
-// A schema's view, from a scratch runtime that creates it.
+// A schema's view, from a scratch runtime that creates it. `name` is the
+// schema's, as `$dev:hhs/doc`.
 export async function schemaView(vault: MemoryKeyVault, sql: string, name: string): Promise<{ view: RSchemaView; close: () => Promise<void> }> {
     const runtime = await RdbRuntime.openMemory({ keyVault: vault });
     await runtime.session.unlockKey('dev', PASSPHRASE);
     runtime.session.selectAuthor('dev');
     await runtime.execute(sql);
-    const root = await runtime.workspace.roots.resolveSchema({ kind: 'name', text: name, parts: [name], span: { start: 0, end: 0, line: 1, column: 1 } });
+    const span = { start: 0, end: 0, line: 1, column: 1 };
+    const path = name.slice(name.indexOf(':') + 1);
+    const root = await runtime.workspace.roots.resolveSchema({
+        kind: 'name', text: path, parts: path.split('/'), key: { kind: 'variable', name: name.slice(1, name.indexOf(':')), span }, span,
+    });
     const view = await (root.schema as RSchema).getView();
     return { view, close: () => runtime.close() };
 }

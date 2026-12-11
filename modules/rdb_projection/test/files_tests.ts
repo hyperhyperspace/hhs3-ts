@@ -120,9 +120,8 @@ async function filesEnv(seed: string, opts: {
     const dev = await makeIdentity();
     const admin = await makeIdentity();
     const bob = await makeIdentity();
-    const creators = [{ keyId: dev.keyId, publicKey: dev.publicKey }];
 
-    const schema = (await ctx.createObject(await RSchemaImpl.create({ name: 'hhs:users', author: dev, tables: usersSchemaTables() }))) as RSchemaImpl;
+    const schema = (await ctx.createObject(await RSchemaImpl.create({ name: 'hhs/users', author: dev, tables: usersSchemaTables() }))) as RSchemaImpl;
     const userDef: CatalogGroupDef = {
         name: 'user', seedSource: 'rdb', schemaRef: schema.getId(), schemaVersion: json.toSet([...await (await schema.getScopedDag()).getFrontier()]),
         idProvider: 'identities',
@@ -137,7 +136,7 @@ async function filesEnv(seed: string, opts: {
         canWrite: { p: 'exists', table: 'user.caps', where: { label: WRITER, grantee: '$author' } },
     };
     const catalog = (await ctx.createObject(await RCatalogImpl.create({
-        name: `${seed}_catalog`, creators, author: dev, version: '1.0.0', add: [userDef], files: [media], params: [{ name: 'admin', type: 'identity' }],
+        name: `${seed}_catalog`, author: dev, version: '1.0.0', add: [userDef], files: [media], params: [{ name: 'admin', type: 'identity' }],
     }))) as RCatalogImpl;
     const rdb = (await ctx.createObject(await RDbImpl.create({
         seed, catalog: catalog.getId(), release: catalog.getId(),

@@ -7,7 +7,7 @@ import type {
     TableDef, ColumnDef, FKs, IdProvider, Predicate, MigrationRule, SchemaParamDecl,
 } from "./payload.js";
 import type { IncarnationId } from "./incarnation.js";
-import type { SchemaContribution } from "./resolve.js";
+import type { SchemaContribution, SchemaLine } from "./resolve.js";
 
 // Options of a schema update. `version` is the update's schema version; it
 // must be above every version at `at`, and defaults to the next patch above
@@ -67,7 +67,17 @@ export interface RSchema extends RObject {
     previewUpdate(migration: MigrationRule[], options?: SchemaUpdateOptions): Promise<UpdatePreview>;
 
     getName(): string;
+    // The key that signed the create: with getName(), the schema's own name.
+    getAuthor(): KeyId;
     hashAlgorithm(): string | undefined;
+
+    // Every name the schema has entries under: its own, then its forks'.
+    getLines(): Promise<SchemaLine[]>;
+
+    // Where a name is: the highest entries its key signed under its path.
+    // Undefined when the schema has no entry under that name. This is what
+    // LATEST means for a name, where the frontier holds everyone's entries.
+    getLineVersion(line: SchemaLine): Promise<Version | undefined>;
 }
 
 // A view over the effective schema at a version: the result of the per-slot

@@ -59,7 +59,6 @@ async function compileCreateDatabase(bound: BoundCreateDatabase): Promise<Create
 async function compileCreateCatalog(bound: BoundCreateCatalog): Promise<CreatePlan> {
     const payload = await RCatalogImpl.create({
         name: bound.ast.name,
-        creators: bound.creators,
         author: bound.author,
         version: bound.version,
         ...(bound.add.length > 0 ? { add: bound.add } : {}),

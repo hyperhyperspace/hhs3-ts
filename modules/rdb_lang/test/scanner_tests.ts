@@ -17,7 +17,7 @@ export const scannerTests = {
         {
             name: '[SCAN02] no-terminator without trailing semicolon',
             invoke: async () => {
-                assertEquals(scanStatement('CREATE TABLEGROUP users USING SCHEMA s').kind, 'no-terminator');
+                assertEquals(scanStatement('CREATE TABLEGROUP users USING SCHEMA $me:s').kind, 'no-terminator');
                 assertEquals(scanStatement('LOG shop LIMIT 10').kind, 'no-terminator');
                 assertEquals(scanStatement('').kind, 'no-terminator');
             },
@@ -65,7 +65,7 @@ export const scannerTests = {
         {
             name: '[SCAN07] unclosed bracket is incomplete-bracket',
             invoke: async () => {
-                const r = scanStatement('CREATE SCHEMA s AS (\n  TABLE t (v string)');
+                const r = scanStatement('CREATE SCHEMA $me:s AS (\n  TABLE t (v string)');
                 assertEquals(r.kind, 'incomplete-bracket');
                 // Outer AS ( is still open (depth 1); the TABLE (...) paren closed itself
                 if (r.kind === 'incomplete-bracket') assertEquals(r.depth, 1);
@@ -89,7 +89,7 @@ export const scannerTests = {
         {
             name: '[SCAN09] multiline CREATE SCHEMA is incomplete until closing );',
             invoke: async () => {
-                const partial = `CREATE SCHEMA s BY $admin AS (
+                const partial = `CREATE SCHEMA $admin:s AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY

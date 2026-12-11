@@ -6,7 +6,7 @@ import {
     BundleStatement, BundleWriteStatement, CatalogChangeExpr, CatalogFilesExpr, CatalogGroupExpr, CatalogParamDeclExpr,
     ColumnDecl, ColumnConstraintsExpr, ColumnTypeName, CreateCatalogStatement, CreateDatabaseStatement, CreateSchemaStatement,
     DeleteStatement, GetFileStatement, HashRef, ImportSchemaStatement, InitialRow,
-    InsertStatement, KeyOwnerExpr, ListFilesStatement, LogStatement, MigrationRuleExpr, NameOrHashRef, NameRef, OperandExpr, ParamAssignment,
+    InsertStatement, KeyOwnerExpr, KeyRef, ListFilesStatement, LogStatement, MigrationRuleExpr, NameOrHashRef, NameRef, OperandExpr, ParamAssignment,
     PutFileStatement,
     PredicateExpr, ReleaseSelector, SchemaParamDeclExpr, SelectStatement, SetViewStatement, TableDecl, TableOption, TableRef,
     UpdateCatalogStatement, UpdateRefStatement, UpdateStatement, ValueExpr, VersionExpr, VersionMember,
@@ -362,9 +362,9 @@ class Parser {
     }
 
     private parseCreateCatalog(start: TextSpan): CreateCatalogStatement {
-        const name = this.expectIdentifierText('catalog name');
+        const { name, key: nameKey } = this.parseNewName('catalog name');
         let seed: string | undefined;
-        let creators: ValueExpr[] = [];
+        let author: AuthorExpr | undefined;
         let version: string | undefined;
         let versionSpan: TextSpan | undefined;
         let params: CatalogParamDeclExpr[] = [];
@@ -375,8 +375,13 @@ class Parser {
                 hashAlgorithm = hashTok.value as string;
             } else if (this.matchKeyword('SEED')) {
                 seed = this.expectKind('string', 'SEED value').value as string;
-            } else if (this.matchKeyword('CREATORS')) {
-                creators = this.parseCreatorList().creators;
+            } else if (this.matchKeyword('BY')) {
+                author = this.parseAuthor();
+            } else if (this.checkKeyword('CREATORS')) {
+                this.diagnostics.add('PARSE_UNEXPECTED_TOKEN',
+                    'CREATE CATALOG takes no CREATORS: a catalog is signed by its author (BY ...), and only its author releases it', this.peek().span);
+                this.advance();
+                this.parseCreatorList();
             } else if (this.checkKeyword('VERSION')) {
                 const keyword = this.advance().span;
                 const tok = this.expectKind('string', "VERSION '<semver>'");
@@ -405,7 +410,8 @@ class Parser {
         let end = this.expectPunctuation(')').span;
         const body = combineSpans(bodyStart, end);
         let note: string | undefined;
-        let author: AuthorExpr | undefined;
+        // BY goes after the body, as on every signed statement. It is also
+        // taken before AS.
         while (!this.isEof() && !this.checkPunctuation(';')) {
             if (this.matchKeyword('NOTE')) {
                 const tok = this.expectKind('string', 'NOTE text');
@@ -426,7 +432,8 @@ class Parser {
             this.diagnostics.add('PARSE_EXPECTED_TOKEN', "CREATE CATALOG requires VERSION '<semver>'", combineSpans(start, end));
             version = '';
         }
-        const stmt: CreateCatalogStatement = { kind: 'create-catalog', name, creators, params, groups, files, body, span: combineSpans(start, end) };
+        const stmt: CreateCatalogStatement = { kind: 'create-catalog', name, params, groups, files, body, span: combineSpans(start, end) };
+        if (nameKey !== undefined) stmt.nameKey = nameKey;
         if (version !== undefined) stmt.version = version;
         if (versionSpan !== undefined) stmt.versionSpan = versionSpan;
         if (seed !== undefined) stmt.seed = seed;
@@ -581,7 +588,7 @@ class Parser {
 
     private parseImportSchema(start: TextSpan): ImportSchemaStatement {
         this.expectKeyword('SCHEMA');
-        const name = this.expectIdentifierText('schema name');
+        const { name, key: nameKey } = this.parseNewName('schema name');
         const kw = this.expectKeyword('VERSION').span;
         const versions: string[] = [];
         const first = this.expectKind('string', "VERSION '<semver>'");
@@ -595,6 +602,7 @@ class Parser {
         return {
             kind: 'import-schema',
             name,
+            ...(nameKey !== undefined ? { nameKey } : {}),
             versions,
             versionsSpan: combineSpans(kw, end),
             span: combineSpans(start, end),
@@ -602,7 +610,7 @@ class Parser {
     }
 
     private parseCreateSchema(start: TextSpan): CreateSchemaStatement {
-        const name = this.expectIdentifierText('schema name');
+        const { name, key: nameKey } = this.parseNewName('schema name');
         let author: AuthorExpr | undefined;
         let version: string | undefined;
         let params: SchemaParamDeclExpr[] | undefined;
@@ -650,6 +658,7 @@ class Parser {
         const stmt: CreateSchemaStatement = {
             kind: 'create-schema', name, tables, body: combineSpans(bodyStart, close.span), span: combineSpans(start, end),
         };
+        if (nameKey !== undefined) stmt.nameKey = nameKey;
         if (author !== undefined) stmt.author = author;
         if (version !== undefined) stmt.version = version;
         if (params !== undefined) stmt.params = params;
@@ -1110,6 +1119,7 @@ class Parser {
         this.expectKeyword('SCHEMA');
         const schema = this.parseNameOrHash();
         let fork: string | undefined;
+        let forkKey: KeyRef | undefined;
         let version: string | undefined;
         let base: VersionExpr | undefined;
         let params: SchemaParamDeclExpr[] | undefined;
@@ -1120,7 +1130,7 @@ class Parser {
             if (this.checkContextual('FORK')) {
                 this.advance();
                 this.expectKeyword('TO');
-                fork = this.expectIdentifierText('fork name');
+                ({ name: fork, key: forkKey } = this.parseNewName('fork name'));
                 end = this.previous().span;
             } else if (this.checkContextual('BASE')) {
                 this.advance();
@@ -1171,6 +1181,7 @@ class Parser {
         }
         const stmt: AlterSchemaStatement = { kind: 'alter-schema', schema, rules, span: combineSpans(start, end) };
         if (fork !== undefined) stmt.fork = fork;
+        if (forkKey !== undefined) stmt.forkKey = forkKey;
         if (base !== undefined) stmt.base = base;
         if (version !== undefined) stmt.version = version;
         if (params !== undefined) stmt.params = params;
@@ -2007,8 +2018,39 @@ class Parser {
 
     private parseNameOrHash(): NameOrHashRef {
         if (this.checkKind('hash')) return this.parseHashRef();
+        if (this.checkKind('name')) {
+            const tok = this.advance();
+            const { key, path } = this.keyedName(tok);
+            return { ...this.nameRef(path, tok.span), key };
+        }
         const tok = this.expectIdentifierToken('name or hash reference');
         return this.nameRef(tok.text, tok.span);
+    }
+
+    // The name a statement creates or imports: `$key:path`. The key is always
+    // written: it says whose the name is, and it is the key that signs.
+    private parseNewName(label: string): { name: string; key?: KeyRef } {
+        if (this.checkKind('name')) {
+            const { key, path } = this.keyedName(this.advance());
+            return { name: path, key };
+        }
+        if (this.checkKind('identifier')) {
+            const tok = this.advance();
+            this.diagnostics.add('PARSE_EXPECTED_TOKEN',
+                `The ${label} '${tok.text}' has no key: a name says whose it is, as in $me:${tok.text} or $label:${tok.text}`, tok.span);
+            return { name: tok.text };
+        }
+        return { name: this.expectIdentifierText(label) };
+    }
+
+    // `$label:path` or `#keyid:path`, as the lexer read it.
+    private keyedName(tok: Token): { key: KeyRef; path: string } {
+        const colon = tok.text.indexOf(':');
+        const written = tok.text.substring(1, colon);
+        const key: KeyRef = tok.text.startsWith('$')
+            ? { kind: 'variable', name: written, span: tok.span }
+            : { kind: 'hash', prefix: written, span: tok.span };
+        return { key, path: tok.text.substring(colon + 1) };
     }
 
     private parseHashRef(): HashRef {
@@ -2235,6 +2277,22 @@ class Parser {
         if (!this.isEof()) this.pos += 1;
         return this.previous();
     }
+}
+
+// A name or a hash written on its own, as a command takes it outside a
+// statement: `$mb:comms/chat`, `#9c1f:comms/chat`, an alias, or `#hash`.
+// Nothing is checked here: what it names is looked up by whoever asked.
+export function parseRef(text: string): NameOrHashRef {
+    const span: TextSpan = { start: 0, end: text.length, line: 1, column: 1 };
+    const colon = text.indexOf(':');
+    if (colon > 1 && (text.startsWith('$') || text.startsWith('#'))) {
+        const written = text.substring(1, colon);
+        const key: KeyRef = text.startsWith('$') ? { kind: 'variable', name: written, span } : { kind: 'hash', prefix: written, span };
+        const path = text.substring(colon + 1);
+        return { kind: 'name', text: path, parts: path.split('.'), key, span };
+    }
+    if (text.startsWith('#')) return { kind: 'hash', prefix: text.slice(1), span };
+    return { kind: 'name', text, parts: text.split('.'), span };
 }
 
 export function parseScript(text: string, options?: ParseOptions): Result<AstScript> {

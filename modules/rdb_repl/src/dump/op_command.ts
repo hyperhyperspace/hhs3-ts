@@ -1,6 +1,6 @@
 import type { B64Hash } from "@hhs3/crypto";
 import type { RTableGroup } from "@hhs3/rdb";
-import { dumpGroupEntry, type LoggableObject } from "@hhs3/rdb_lang";
+import { dumpGroupEntry, parseRef, type LoggableObject } from "@hhs3/rdb_lang";
 import { rootCtx } from "@hhs3/rdb_runtime";
 import type { ReplSession } from "../session.js";
 import { createDumpRenderOptions } from "./alias_context.js";
@@ -62,12 +62,7 @@ async function resolveEntry(session: ReplSession, groupName: string, hashRef: st
     };
 }
 
-function ref(text: string) {
-    const span = { start: 0, end: text.length, line: 1, column: 1 };
-    return text.startsWith('#')
-        ? { kind: 'hash' as const, prefix: text.slice(1), span }
-        : { kind: 'name' as const, text, parts: text.split('.'), span };
-}
+const ref = (text: string) => parseRef(text);
 
 function hashRefObj(text: string) {
     return { kind: 'hash' as const, prefix: text.slice(1), span: { start: 0, end: text.length, line: 1, column: 1 } };

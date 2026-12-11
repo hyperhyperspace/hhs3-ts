@@ -19,8 +19,10 @@ import { hostKey, openClient, openProjection, projectionPath } from "../src/inde
 const EDITOR_SQL = join(process.cwd(), '../rdb/examples/editor.sql');
 const hashSuite = createBasicCrypto().hash(HASH_SHA256);
 
-function nameRef(text: string) {
-    return { kind: 'name' as const, text, parts: text.split('.'), span: { start: 0, end: text.length, line: 1, column: 1 } };
+// The name a statement writes as `$<label>:<path>`: `$admin:editor`.
+function nameRef(label: string, path: string) {
+    const span = { start: 0, end: 0, line: 1, column: 1 };
+    return { kind: 'name' as const, text: path, parts: [path], key: { kind: 'variable' as const, name: label, span }, span };
 }
 
 let release: Promise<string> | undefined;
@@ -35,7 +37,7 @@ function editorRelease(): Promise<string> {
             await runtime.session.createKey('admin', 'pw');
             runtime.session.selectAuthor('admin');
             await runtime.execute(await fs.readFile(EDITOR_SQL, 'utf8'));
-            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('editor'))).id;
+            const catalogId = (await runtime.workspace.roots.resolveCatalog(nameRef('admin', 'editor'))).id;
             const catalog = (await runtime.workspace.replica.getObject(catalogId)) as unknown as RCatalogImpl;
             const frontier = await (await catalog.getScopedDag()).getFrontier();
             const [hash] = (await catalog.getIndex()).findReleasesByVersion('1.0.0', frontier);

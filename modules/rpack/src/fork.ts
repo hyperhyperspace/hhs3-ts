@@ -2,17 +2,19 @@
 // the release writes on it, if any.
 //
 // The schema's entries are its author's, installed as they are. A catalog
-// never extends that line. What it changes is a fork: one entry, signed with
-// the release's key, that carries the rules of the source's ALTER SCHEMA and
-// its FORK TO name, with the imported versions as its base. Written again on
-// newer imported versions, it replaces the fork's earlier entry.
+// never extends that name. What it changes is a fork: another name in the same
+// schema object, under the release's key. A group runs one or the other, and
+// each is planned here on its own: the import as it came, and the fork, which
+// is one entry that carries the rules of the source's ALTER SCHEMA, with the
+// imported versions as its base. Written again on newer imported versions, it
+// replaces the fork's earlier entry.
 //
 //   - The pin never moves back, so the release starts from the parents' pin
 //     together with the imported versions: its position.
-//   - With no rules, the catalog is on the imported versions alone. The
-//     position is kept when nothing of a fork is live there. Otherwise the fork
-//     merges back: an entry on the position with the imported versions as its
-//     base and no rules.
+//   - The import is the imported versions alone. The position is kept when
+//     nothing of a fork is live there. Otherwise groups that ran the fork now
+//     run the import, and the fork merges back: an entry on the position with
+//     the imported versions as its base and no rules.
 //   - With rules, the release writes the fork's entry on the position. It
 //     writes nothing when the parents are already there: nothing new is
 //     imported, and their pin has that schema under that name.
@@ -27,10 +29,11 @@ import {
     slotsTouchedByRule, slotsWrittenBetween,
     type ColumnDef, type MigrationRule, type RSchemaImpl, type RSchemaView, type Returning, type SchemaContribution,
 } from "@hhs3/rdb";
-import { renderLiteral } from "@hhs3/rdb_lang";
+import { renderLiteral, type SourceKeyLabels } from "@hhs3/rdb_lang";
 
 import { holdsEntry } from "./format.js";
 import { paramsOf, tablesOf, type SchemaModel, type SourceRule } from "./model.js";
+import { pathOf, shownName } from "./names.js";
 import { SOURCE_FILE } from "./project.js";
 import type { Refusal } from "./schema_diff.js";
 import { describeSchemaAt } from "./schema_line.js";
@@ -44,7 +47,7 @@ export type ForkItem = { what: string; note: string };
 export type ForkReport = {
     schema: string;
     fork: string;
-    // What it is on: `mb:chat 1.2.2`.
+    // What it is on: `mb/chat 1.2.2`.
     on: string;
     // What the imported versions have and the fork lacks or has changed. Each
     // says what puts it back. Empty when the fork is mergeable.
@@ -57,13 +60,13 @@ export type ForkReport = {
 export type ForkEntry = {
     rules: SourceRule[];
     version: string;
-    // The fork's name. A merge back has none.
+    // The fork's name, as the sources write it. A merge back has none.
     fork?: string;
     // Where it is written, and its base: the imported versions, left out when
     // they are the whole position.
     at: B64Hash[];
     base?: B64Hash[];
-    // What the imported versions are, for showing: `mb:chat 1.2.2`.
+    // What the imported versions are, for showing: `mb/chat 1.2.2`.
     on: string;
 };
 
@@ -207,13 +210,18 @@ function sameVersion(a: Version, b: Version): boolean {
     return a.size === b.size && [...a].every((hash) => b.has(hash));
 }
 
-// Plans an imported schema for a release. `schema` is the installed object,
-// with the imported versions' entries, and `pinned` is the parents' pin of it:
-// empty when the parents don't have it.
-export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinned: B64Hash[]): Promise<ImportPlan> {
-    if (wanted.origin?.kind !== 'imported') throw new Error(`schema ${wanted.name} is not imported`);
-    const { packs, rules: written } = wanted.origin;
-    const name = wanted.name;
+// Plans one name of an imported schema for a release: the import itself, or
+// the catalog's fork of it. `schema` is the installed object, with the imported
+// versions' entries, and `pinned` is where the parents have the groups that
+// now run this name: empty when there are none.
+export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinned: B64Hash[], labels: SourceKeyLabels = {}): Promise<ImportPlan> {
+    const origin = wanted.origin;
+    if (origin === undefined || origin.kind === 'inline') throw new Error(`schema ${wanted.name} is not imported`);
+    const packs = origin.packs;
+    const written: SourceRule[] = origin.kind === 'fork' ? origin.rules : [];
+    // `name` is the import, and `fork` the catalog's fork of it when that is what is planned.
+    const fork = origin.kind === 'fork' ? wanted.name : undefined;
+    const name = origin.kind === 'fork' ? wanted.of! : wanted.name;
     const dag = await schema.getScopedDag();
 
     const heads = versionOf(...packs.map((pack) => pack.manifest.release));
@@ -221,7 +229,7 @@ export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinne
     const base = sameVersion(position, heads) ? undefined : heads;
     const upstream = await schema.getView(heads, heads);
     const current = await schema.getView(position, position);
-    const on = await describeSchemaAt(schema, heads);
+    const on = await describeSchemaAt(schema, heads, labels);
 
     const plan: ImportPlan = { position: [...position].sort(), lost: [], warnings: [], refusals: [] };
 
@@ -246,13 +254,14 @@ export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinne
     }
     if (unrestored.length > 0) {
         // The fork the parents are on, as it stands: what the report is about.
-        const standing = local[local.length - 1]?.name ?? name;
+        const last = local[local.length - 1];
+        const standing = last === undefined ? name : shownName({ key: last.author, path: last.name }, labels);
         plan.report = reportFork(name, standing, on, current, upstream);
         const say = unrestored.map((item) => restoreOf(item, upstream)).join(', ');
-        if (wanted.fork === undefined) {
-            // no ALTER SCHEMA: the release would merge the fork back
+        if (fork === undefined) {
+            // groups that ran the fork now run the import: the release would merge the fork back
             plan.refusals.push({
-                message: `schema ${name}: ${SOURCE_FILE} has no ALTER SCHEMA for it, which merges the fork ${standing} back into ${on}, and the fork is not mergeable: `
+                message: `schema ${name}: groups that ran its fork ${standing} run it as imported in ${SOURCE_FILE}, which merges the fork back into ${on}, and the fork is not mergeable: `
                     + `it lacks ${unrestored.map(nameOf).join(', ')}`,
                 hint: `release the fork once more first, with ${say} in ALTER SCHEMA ${name} FORK TO ${standing}; then the merge is a release of its own`,
             });
@@ -260,7 +269,7 @@ export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinne
             plan.refusals.push({
                 message: `schema ${name}: ${unrestored.map(nameOf).join(', ')} would come back, with what ${unrestored.length === 1 ? 'it' : 'they'} held: `
                     + `an earlier release of the fork dropped or reset ${unrestored.length === 1 ? 'it' : 'them'}, and ${SOURCE_FILE} no longer does`,
-                hint: `say ${say} in ALTER SCHEMA ${name} FORK TO ${wanted.fork}; nothing comes back unless it is restored by name`,
+                hint: `say ${say} in ALTER SCHEMA ${name} FORK TO ${fork}; nothing comes back unless it is restored by name`,
             });
         }
         return plan;
@@ -273,9 +282,9 @@ export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinne
     //    (nothing new is imported, and their pin has that schema under that name).
     if (!forked && local.length === 0) return plan;
     const preview = await schema.previewUpdate(rules.map((r) => r.rule), where);
-    if (forked) plan.report = reportFork(name, wanted.fork!, on, preview.view, upstream);
+    if (forked) plan.report = reportFork(name, fork!, on, preview.view, upstream);
     const moved = !sameVersion(position, versionOf(...pinned));
-    if (forked && !moved && stateKey(current) === stateKey(preview.view) && local.length > 0 && local.every((c) => c.name === wanted.fork)) return plan;
+    if (forked && !moved && stateKey(current) === stateKey(preview.view) && local.length > 0 && local.every((c) => c.name === pathOf(fork!))) return plan;
 
     // 3. The entry: the fork's, or with no rules, the one that puts the schema
     //    back on the imported versions alone. The schema has the last word.
@@ -287,7 +296,7 @@ export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinne
     plan.entry = {
         rules,
         version: preview.view.getVersions()[0]!,
-        ...(forked ? { fork: wanted.fork! } : {}),
+        ...(forked ? { fork: fork! } : {}),
         at: plan.position,
         ...(base !== undefined ? { base: [...base].sort() } : {}),
         on,
@@ -302,7 +311,7 @@ export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinne
         if (forked) {
             const incoming = slotsWrittenBetween(await schema.loadEntries(), versionOf(...pinned), position);
             for (const slot of overridden(incoming, rules)) {
-                plan.warnings.push(`schema ${name}: the newly imported versions change ${describeSlot(slot)}, which the fork ${wanted.fork} also writes: the fork's rule stands`);
+                plan.warnings.push(`schema ${name}: the newly imported versions change ${describeSlot(slot)}, which the fork ${fork} also writes: the fork's rule stands`);
             }
         }
     }

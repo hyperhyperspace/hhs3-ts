@@ -5,6 +5,17 @@
 // A schema repository releases one schema. Each release is an entry of it,
 // signed with rpack.json's key: the create for the first, an update for every
 // other. The key that signs the first is the schema's author.
+//
+// A repository may release a fork instead: its target-schema.sql imports a
+// schema and alters it, as a catalog's source does,
+//
+//   IMPORT SCHEMA $mb:comms/chat VERSION '1.2.2';
+//   ALTER SCHEMA $mb:comms/chat FORK TO $me:comms/chat AS ( ... );
+//
+// and each release is an entry of the imported schema, under the fork's name,
+// placed as a catalog's fork of an import is (fork.ts). The schema object is
+// its author's, so its entries are in the fork's release files too: the
+// repository's releases are the entries that are not its imports'.
 
 import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
 import { createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
@@ -17,18 +28,19 @@ import {
 import {
     compileSchemaParamDecls, compileTable, parseScript, renderIdent, renderLiteral, renderMigrationRule,
     renderSchemaParamDecls, renderSourceSchema, columnsOfFromTableDecls,
-    type CreateSchemaStatement, type TextSpan,
+    type AlterSchemaStatement, type CreateSchemaStatement, type ImportSchemaStatement, type SourceKeyLabels, type TextSpan,
 } from "@hhs3/rdb_lang";
 import type { Replica } from "@hhs3/replica";
 
 import { exportSchemaRelease } from "./export.js";
-import { releaseName, releaseTag, serializeReleaseFile, type SchemaReleaseFile } from "./format.js";
+import { releaseName, releaseTag, sanitizedReleasePrefix, serializeReleaseFile, type SchemaReleaseFile } from "./format.js";
 import { installSchemaRelease } from "./install.js";
+import { formatForkReport, planImport, type ForkReport } from "./fork.js";
 import { paramDifferences, paramsOf, tableDifferences, tablesOf, type SchemaModel, type SourceRule } from "./model.js";
 import { SCHEMA_SOURCE_FILE, UPGRADE_MANUAL_FILE } from "./project.js";
 import { describeRelease, ReleaseSelectionError, sortReleases, type ReleaseInfo } from "./released.js";
 import { diffSchemaParams, diffTables, isBreaking, type Refusal } from "./schema_diff.js";
-import { formatWhere, isBlankSql, readNext, SourceError, unitKey, type Locator, type SourceIssue, type Where } from "./source.js";
+import { formatWhere, isBlankSql, readImport, readNext, SourceError, unitKey, type Locator, type Namer, type SourceIssue, type Where } from "./source.js";
 import { memoryReplica, verifyRelease } from "./verify.js";
 
 const SCHEMA_UPGRADE_HEADER = [
@@ -50,9 +62,12 @@ function whereOf(file: string, span: TextSpan | undefined): Where | undefined {
     return span === undefined ? undefined : { file, line: span.line, column: span.column };
 }
 
+// `expectedName` is the schema's path and `expectedKey` the label of the key it
+// is under, both from rpack.json: the source says `$<key>:<path>`, or `$me:`.
 export function readSchemaSource(
     text: string,
     expectedName: string,
+    expectedKey: string,
     file = SCHEMA_SOURCE_FILE,
     expectedVersion?: string,
 ): ReadSchemaSource {
@@ -84,9 +99,16 @@ export function readSchemaSource(
             where: whereOf(file, stmt.span),
         });
     }
+    // The schema is under the key that signs its releases: rpack.json's.
+    if (stmt.nameKey === undefined || stmt.nameKey.kind !== 'variable' || (stmt.nameKey.name !== expectedKey && stmt.nameKey.name !== 'me')) {
+        issues.push({
+            message: `${file} creates a schema under another key than rpack.json's, which signs its releases: write $${expectedKey}:${expectedName} or $me:${expectedName}`,
+            where: whereOf(file, stmt.span),
+        });
+    }
     if (stmt.author !== undefined) {
         issues.push({
-            message: `remove BY from ${file}; rpack.json's key signs the schema's releases, and the first one makes it the author`,
+            message: `remove BY from ${file}; the key in the schema's name signs it`,
             where: whereOf(file, stmt.span),
         });
     }
@@ -165,6 +187,9 @@ export type SchemaBaseState = {
 // Each entry is a release, and the entries below it are its parents.
 export class ReleasedSchemas {
     private infos = new Map<B64Hash, ReleaseInfo>();
+    // The entries of the schema a fork's repository imports: its author's,
+    // and no releases of this repository.
+    private readonly foreign = new Set<B64Hash>();
 
     private constructor(readonly ctx: Replica, readonly schemaName: string, private id: B64Hash | undefined) {}
 
@@ -173,16 +198,30 @@ export class ReleasedSchemas {
     }
 
     // Installs every file, which checks its signatures; they must all be
-    // releases of one schema, named `name`.
-    static async open(files: SchemaReleaseFile[], name: string): Promise<ReleasedSchemas> {
+    // releases of one schema, named `name`. `upstream` are the release files
+    // a fork's repository imports: the schema it forks, as its author
+    // released it.
+    static async open(files: SchemaReleaseFile[], name: string, upstream: SchemaReleaseFile[] = []): Promise<ReleasedSchemas> {
         const ctx = memoryReplica();
         let id: B64Hash | undefined;
+        const foreign = new Set<B64Hash>();
         try {
+            for (const pack of upstream) {
+                if (id !== undefined && pack.manifest.schema !== id) throw new Error('imports/ holds releases of two schemas, and a fork is of one');
+                id = pack.manifest.schema;
+                await installSchemaRelease(ctx, pack);
+                for (const object of pack.objects) {
+                    foreign.add(object.id);
+                    for (const entry of object.entries) foreign.add(entry.hash);
+                }
+            }
             for (const file of files) {
                 const { manifest } = file;
                 if (manifest.name !== name) throw new Error(`releases/ holds a release of schema '${manifest.name}', not '${name}'`);
                 if (id !== undefined && manifest.schema !== id) {
-                    throw new Error(`releases/ holds releases of two schemas named ${name} (#${id.slice(0, 8)} and #${manifest.schema.slice(0, 8)})`);
+                    throw new Error(upstream.length > 0
+                        ? `releases/ holds a release of schema #${manifest.schema.slice(0, 8)}, and imports/ the schema #${id.slice(0, 8)}: a fork's releases are entries of the schema it imports`
+                        : `releases/ holds releases of two schemas named ${name} (#${id.slice(0, 8)} and #${manifest.schema.slice(0, 8)})`);
                 }
                 id = manifest.schema;
                 try {
@@ -196,8 +235,14 @@ export class ReleasedSchemas {
             throw err;
         }
         const released = new ReleasedSchemas(ctx, name, id);
+        for (const hash of foreign) released.foreign.add(hash);
         await released.refresh();
         return released;
+    }
+
+    // Whether the repository releases a fork of a schema it imports.
+    get forks(): boolean {
+        return this.foreign.size > 0;
     }
 
     async close(): Promise<void> {
@@ -215,14 +260,33 @@ export class ReleasedSchemas {
         if (id !== undefined) this.id = id;
         this.infos = new Map();
         if (this.id === undefined) return;
-        for (const entry of await (await this.schema()).loadEntries()) {
+        const entries = await (await this.schema()).loadEntries();
+        const prevs = new Map(entries.map((entry) => [entry.hash, [...json.fromSet(entry.header.prevEntryHashes)]]));
+        // The releases an entry is written on: the entries below it, and for
+        // a fork, through the imported schema's own entries, the nearest of
+        // the repository's.
+        const parentsOf = (hash: B64Hash): B64Hash[] => {
+            const found = new Set<B64Hash>();
+            const seen = new Set<B64Hash>();
+            const queue = [...(prevs.get(hash) ?? [])];
+            while (queue.length > 0) {
+                const prev = queue.pop()!;
+                if (seen.has(prev)) continue;
+                seen.add(prev);
+                if (this.foreign.has(prev)) queue.push(...(prevs.get(prev) ?? []));
+                else found.add(prev);
+            }
+            return [...found].sort();
+        };
+        for (const entry of entries) {
+            if (this.foreign.has(entry.hash)) continue;
             const facts = entry.payload as { version: string; note?: string };
             const info: ReleaseInfo = {
                 hash: entry.hash,
                 version: facts.version,
                 tag: releaseTag(entry.hash),
                 name: releaseName(this.schemaName, facts.version, entry.hash),
-                parents: [...json.fromSet(entry.header.prevEntryHashes)].sort(),
+                parents: parentsOf(entry.hash),
             };
             if (facts.note !== undefined) info.note = facts.note;
             this.infos.set(entry.hash, info);
@@ -245,7 +309,7 @@ export class ReleasedSchemas {
             const matches = this.releases().filter((r) => r.hash.startsWith(text.slice(1)));
             return this.single(selector, matches);
         }
-        const prefix = `${this.schemaName.replace(/:/g, '_')}-`;
+        const prefix = `${sanitizedReleasePrefix(this.schemaName)}-`;
         if (text.startsWith(prefix)) text = text.slice(prefix.length);
         const dash = text.indexOf('-');
         const wanted = dash === -1 ? text : text.slice(0, dash);
@@ -325,10 +389,204 @@ export type SchemaReleaseDraft = {
     refusals: Refusal[];
     desired: SchemaModel;
     base?: SchemaBaseState;
+    // A fork's repository: the release is an entry of the imported schema.
+    fork?: ForkDraft;
 };
+
+// The entry a fork's repository releases: the names of the import and of the
+// fork as the source writes them, the imported versions, where the entry is
+// written and its base, and where the fork stands against what it is on.
+export type ForkDraft = {
+    of: string;
+    name: string;
+    schemaId: B64Hash;
+    versions: string[];
+    packs: SchemaReleaseFile[];
+    at: B64Hash[];
+    base?: B64Hash[];
+    on: string;
+    report?: ForkReport;
+};
+
+// A fork's target-schema.sql, read: the import, and the fork of it this
+// repository releases, with its rules.
+export type ReadForkSource = {
+    text: string;
+    importName: string;
+    forkName: string;
+    // The fork: `origin` is of kind 'fork', with the imported versions, their
+    // release files, and the source's rules.
+    model: SchemaModel;
+};
+
+// Whether a schema repository's source is a fork's: it imports a schema.
+export function isForkSource(text: string): boolean {
+    // IMPORT SCHEMA is read in source mode, as a catalog's source is.
+    const parsed = parseScript(text, { catalogVersionOptional: true });
+    return parsed.ok && parsed.value.statements.some((s) => s.kind === 'import-schema' || s.kind === 'alter-schema');
+}
+
+// Reads a fork's source. `expect` is the repository's name and the label of
+// its key, from rpack.json, and `named` turns a name a statement writes into
+// the repository's text for it. `imports` are the release files rpack.json
+// locks, by `<name>@<version>`.
+export async function readForkSource(
+    text: string,
+    expect: { name: string; key: string },
+    named: Namer,
+    imports: Map<string, SchemaReleaseFile>,
+    file = SCHEMA_SOURCE_FILE,
+): Promise<ReadForkSource> {
+    const parsed = parseScript(text, { catalogVersionOptional: true });
+    if (!parsed.ok) {
+        throw new SourceError(parsed.diagnostics.map((d) => ({ message: d.message, ...(d.span !== undefined ? { where: whereOf(file, d.span) } : {}) })));
+    }
+    const issues: SourceIssue[] = [];
+    const importing: ImportSchemaStatement[] = [];
+    const alters: AlterSchemaStatement[] = [];
+    for (const statement of parsed.value.statements) {
+        if (statement.kind === 'import-schema') importing.push(statement);
+        else if (statement.kind === 'alter-schema') alters.push(statement);
+        else {
+            issues.push({
+                message: `a fork's ${file} holds an IMPORT SCHEMA and the ALTER SCHEMA ... FORK TO statements that make the fork of it, and nothing else`,
+                where: whereOf(file, statement.span),
+            });
+        }
+    }
+    if (importing.length !== 1) {
+        issues.push({ message: importing.length === 0 ? `${file} alters a schema it does not import: a fork states the schema it is of with IMPORT SCHEMA` : `${file} imports ${importing.length} schemas, and a fork is of one` });
+    }
+    if (issues.length > 0) throw new SourceError(issues);
+
+    const statement = importing[0]!;
+    const importName = named(statement.name, statement.nameKey, statement.span);
+    const own = named(expect.name, { kind: 'variable', name: 'me', span: statement.span }, statement.span);
+    for (const alter of alters) {
+        const where = whereOf(file, alter.span);
+        if (alter.schema.kind !== 'name' || named(alter.schema.text, alter.schema.key, alter.span) !== importName) {
+            issues.push({ message: `ALTER SCHEMA alters the schema the fork is of, ${importName}`, where });
+            continue;
+        }
+        if (alter.fork === undefined) {
+            issues.push({ message: `ALTER SCHEMA ${importName} changes a schema of someone else's, which makes a fork of it: add FORK TO ${own}, the name this repository releases`, where });
+            continue;
+        }
+        const fork = named(alter.fork, alter.forkKey, alter.span);
+        if (fork !== own) issues.push({ message: `ALTER SCHEMA ${importName} FORK TO ${fork}: this repository releases ${own} (rpack.json's name, under its key '${expect.key}')`, where });
+        else if (fork === importName) issues.push({ message: `ALTER SCHEMA ${importName} FORK TO ${fork}: that is the import's own name, and a fork under the same key takes another path`, where });
+        if (alter.version !== undefined) issues.push({ message: 'remove VERSION; the release gives the fork its version', where });
+        if (alter.params !== undefined && alter.params.length > 0) issues.push({ message: 'remove PARAMS; a fork cannot declare schema parameters', where });
+        if (alter.note !== undefined) issues.push({ message: "remove NOTE; version.json's note is the release's", where });
+        if (alter.author !== undefined) issues.push({ message: "remove BY; the key in the fork's name signs it", where });
+        if (alter.at !== undefined) issues.push({ message: 'remove AT; the fork is written on the imported versions', where });
+        if (alter.base !== undefined) issues.push({ message: 'remove BASE; the fork is written on the imported versions', where });
+    }
+    if (issues.length > 0) throw new SourceError(issues);
+
+    // The import and the fork are read in a scratch replica, where the fork's
+    // rules are tried under a key made for it.
+    const scratch = memoryReplica();
+    try {
+        const anyone = await createIdentity(SIGNING_ED25519, scratch.getHashSuite());
+        const read = await readImport(scratch, importName, statement, alters, alters.length > 0 ? own : undefined, imports, anyone, file);
+        const upstream = read.model;
+        const model: SchemaModel = read.fork?.model ?? {
+            name: own,
+            of: importName,
+            ...(upstream.author !== undefined ? { author: upstream.author } : {}),
+            ...(upstream.params !== undefined ? { params: upstream.params } : {}),
+            tables: upstream.tables,
+            origin: {
+                kind: 'fork',
+                versions: [...statement.versions],
+                packs: upstream.origin !== undefined && upstream.origin.kind === 'imported' ? upstream.origin.packs : [],
+                upstream: { tables: upstream.tables, params: upstream.params ?? new Map() },
+                rules: [],
+            },
+        };
+        return { text, importName, forkName: own, model };
+    } finally {
+        await scratch.destroy();
+    }
+}
+
+// Drafts a fork's release: the entry that puts the fork's rules on the
+// imported versions, at the folder's version. `parents` are the repository's
+// earlier releases the folder builds on: the fork as it was.
+export async function draftForkRelease(inputs: {
+    schema: string;
+    version: string;
+    parents: ReleaseInfo[];
+    released: ReleasedSchemas;
+    source: ReadForkSource;
+    nextText: string | undefined;
+    labels?: SourceKeyLabels;
+}): Promise<SchemaReleaseDraft> {
+    const { schema, version, parents, released, source } = inputs;
+    const plan: SchemaReleaseDraft = {
+        schema, version, parents, first: parents.length === 0, rules: [], params: [], warnings: [], refusals: [], desired: source.model,
+    };
+    const refuse = (message: string, extra: { hint?: string; where?: Where } = {}) => plan.refusals.push({ message, ...extra });
+
+    if (!isValidSemver(version)) refuse(`'${version}' is not a version (major.minor.patch)`);
+    for (const parent of parents) {
+        if (isValidSemver(version) && compareSemver(version, parent.version) <= 0) refuse(`${version} is not above its parent ${describeRelease(parent)}`);
+    }
+    const same = released.releases().filter((r) => r.version === version);
+    if (same.length > 0) refuse(`release ${version} already exists (${same.map((r) => r.tag).join(', ')})`);
+    if (plan.first && released.releases().length > 0) refuse(`every release after the first has parents, and no release is below ${version}`);
+    if (!isBlankSql(inputs.nextText)) {
+        refuse(`${UPGRADE_MANUAL_FILE} is not read in a fork's repository: what the fork changes is in ${SCHEMA_SOURCE_FILE}, in ALTER SCHEMA ${source.importName} FORK TO ${source.forkName}`);
+    }
+    if (plan.refusals.length > 0) return plan;
+
+    const origin = source.model.origin;
+    if (origin === undefined || origin.kind !== 'fork') throw new Error('a fork source has a fork model');
+    for (const pack of origin.packs) await installSchemaRelease(released.ctx, pack);
+    const schemaId = origin.packs[0]!.manifest.schema;
+    const object = (await released.ctx.getObject(schemaId)) as unknown as RSchemaImpl;
+
+    const placed = await planImport(object, source.model, parents.map((p) => p.hash), inputs.labels);
+    plan.refusals.push(...placed.refusals);
+    plan.warnings.push(...placed.warnings);
+    if (placed.refusals.length > 0) return plan;
+    const entry = placed.entry;
+    if (entry === undefined || entry.fork === undefined) {
+        refuse(origin.rules.length === 0
+            ? `${SCHEMA_SOURCE_FILE} imports ${source.importName} and changes nothing: a fork states what it changes in ALTER SCHEMA ${source.importName} FORK TO ${source.forkName}`
+            : `nothing to release: ${SCHEMA_SOURCE_FILE} describes ${parents.map(describeRelease).join(' + ')} as it is`);
+        return plan;
+    }
+
+    // The entry as the schema would take it, at the folder's version.
+    const preview = await object.previewUpdate(entry.rules.map((r) => r.rule), {
+        version, name: schema, at: versionOf(...entry.at), ...(entry.base !== undefined ? { base: versionOf(...entry.base) } : {}),
+    });
+    if (preview.refused !== undefined) {
+        refuse(`ALTER SCHEMA ${source.importName} FORK TO ${source.forkName}: ${preview.refused}`);
+        return plan;
+    }
+    plan.rules = entry.rules;
+    plan.desired = { name: schema, params: paramsOf(preview.view), tables: tablesOf(preview.view), origin: { kind: 'inline' } };
+    plan.fork = {
+        of: source.importName, name: source.forkName, schemaId, versions: origin.versions, packs: origin.packs,
+        at: entry.at, ...(entry.base !== undefined ? { base: entry.base } : {}), on: entry.on,
+        ...(placed.report !== undefined ? { report: placed.report } : {}),
+    };
+
+    if (parents.length > 0 && placed.lost.length > 0) {
+        const highest = parents.reduce((a, b) => (compareSemver(a.version, b.version) >= 0 ? a : b));
+        const major = (v: string) => parseSemver(v)?.major ?? 0;
+        if (major(version) <= major(highest.version)) plan.warnings.push(`${schema} ${placed.lost.join(', ')}, and ${version} is not a major bump from ${highest.version}`);
+    }
+    return plan;
+}
 
 export async function draftSchemaRelease(inputs: {
     schema: string;
+    // The label of the repository's key, which the schema is under.
+    key: string;
     version: string;
     parents: ReleaseInfo[];
     released: ReleasedSchemas;
@@ -395,6 +653,13 @@ export async function draftSchemaRelease(inputs: {
         hand = readNext(
             inputs.nextText ?? '',
             (name) => (name === schema ? { view: base.view, restorable } : undefined),
+            // the repository's one schema, by its path: its key is the repository's
+            (path, key, span) => {
+                if (key === undefined || key.kind !== 'variable' || (key.name !== inputs.key && key.name !== 'me')) {
+                    throw new SourceError([{ message: `ALTER SCHEMA names the repository's schema, $${inputs.key}:${schema}`, where: whereOf(UPGRADE_MANUAL_FILE, span) }]);
+                }
+                return path;
+            },
             UPGRADE_MANUAL_FILE,
             (name) => (name === schema && desired.params !== undefined ? new Set(desired.params.keys()) : undefined),
         );
@@ -489,6 +754,23 @@ function describeBreaking(rule: MigrationRule): string {
 export function formatSchemaDraftSql(plan: SchemaReleaseDraft): string[] {
     if (plan.refusals.length > 0) return [];
     const quote = (v: string) => renderLiteral(v);
+    if (plan.fork !== undefined) {
+        // The import with the entries it is taken at, then the fork's entry on them.
+        const { fork } = plan;
+        const taken = fork.packs.map((pack) => `#${releaseTag(pack.manifest.release)}`).join(', ');
+        const base = fork.base !== undefined ? ` BASE {${fork.base.map((hash) => `#${hash.slice(0, 8)}`).join(', ')}}` : '';
+        const rules = plan.rules.map((r, i) => {
+            const separator = i < plan.rules.length - 1 ? ',' : '';
+            const comment = r.where !== undefined ? `    -- ${r.where.file}:${r.where.line}` : '';
+            return `  ${renderMigrationRule(r.rule)}${separator}${comment}`;
+        });
+        return [
+            `IMPORT SCHEMA ${fork.of} VERSION ${fork.versions.map(quote).join(', ')};   -- ${taken}`,
+            `ALTER SCHEMA ${fork.of} FORK TO ${fork.name} VERSION ${quote(plan.version)}${base} AS (   -- ${fork.base !== undefined ? 'base' : 'on'}: ${fork.on}`,
+            ...rules.join('\n').split('\n'),
+            ');',
+        ];
+    }
     if (plan.first) {
         const params = plan.desired.params !== undefined && plan.desired.params.size > 0
             ? [...plan.desired.params.values()]
@@ -539,6 +821,7 @@ export function formatSchemaDraft(plan: SchemaReleaseDraft): string[] {
     }
 
     lines.push('', ...formatSchemaDraftSql(plan));
+    if (plan.fork?.report !== undefined) lines.push('', ...formatForkReport(plan.fork.report));
 
     if (plan.warnings.length > 0) {
         lines.push('', 'warnings');
@@ -640,7 +923,20 @@ export async function produceSchemaRelease(
 
     let schemaId: B64Hash;
     let hash: B64Hash;
-    if (draft.first) {
+    if (draft.fork !== undefined) {
+        // A fork's entry: on the imported schema, under the fork's name.
+        const { fork } = draft;
+        for (const pack of fork.packs) await installSchemaRelease(released.ctx, pack);
+        schemaId = fork.schemaId;
+        const schema = (await released.ctx.getObject(schemaId)) as unknown as RSchemaImpl;
+        hash = await schema.updateSchema(draft.rules.map((r) => r.rule), key, {
+            version: draft.version,
+            name: draft.schema,
+            at: versionOf(...fork.at),
+            ...(fork.base !== undefined ? { base: versionOf(...fork.base) } : {}),
+            ...(options.note !== undefined ? { note: options.note } : {}),
+        });
+    } else if (draft.first) {
         const object = await released.ctx.createObject(await createOf(draft, key, options) as unknown as json.LiteralMap);
         schemaId = object.getId();
         hash = schemaId;
@@ -678,16 +974,18 @@ export async function produceSchemaRelease(
         name: releaseName(draft.schema, draft.version, hash),
         file,
         text,
-        forked: after.view.getAuthor() !== key.keyId,
+        // a fork's repository says so itself: nothing to remark on
+        forked: draft.fork === undefined && after.view.getAuthor() !== key.keyId,
     };
 }
 
-export function renderSchemaSource(target: SchemaModel): string {
+// `key` is the label of the repository's key, which the schema is under.
+export function renderSchemaSource(target: SchemaModel, key: string): string {
     const params = target.params !== undefined && target.params.size > 0
         ? [...target.params.values()]
         : undefined;
     return `${renderSourceSchema({
-        name: target.name,
+        name: `$${key}:${target.name}`,
         ...(params !== undefined ? { params } : {}),
         ...(target.hashAlgorithm !== undefined ? { hashAlgorithm: target.hashAlgorithm } : {}),
         tables: [...target.tables.values()],

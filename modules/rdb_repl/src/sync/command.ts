@@ -1,3 +1,4 @@
+import { parseRef } from "@hhs3/rdb_lang";
 import { parseMeshConfig, type MeshConfig, type ScopedMeshConfig } from "@hhs3/mesh";
 import type { B64Hash } from "@hhs3/crypto";
 import type { Payload, RObject } from "@hhs3/mvt";
@@ -26,12 +27,7 @@ export type SyncCommandResult = {
     needsUnlock?: { label: string };
 };
 
-function ref(text = '') {
-    const span = { start: 0, end: text.length, line: 1, column: 1 };
-    return text.startsWith('#')
-        ? { kind: 'hash' as const, prefix: text.slice(1), span }
-        : { kind: 'name' as const, text, parts: text.split('.'), span };
-}
+const ref = (text = '') => parseRef(text);
 
 async function resolveDatabase(session: ReplSession, name: string): Promise<{ id: B64Hash; db: RDb; name: string }> {
     const root = await session.workspace.roots.resolveDatabase(ref(name), { aliases: session.aliases });

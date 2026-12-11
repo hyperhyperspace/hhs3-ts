@@ -18,6 +18,7 @@ import type {
     ResolvedTableRef,
     TableRef,
 } from "@hhs3/rdb_lang";
+import { catalogsNamed, oneNamed, schemasNamed, unkeyedName, type NameOwner } from "@hhs3/rdb_lang";
 
 import type { AliasScope } from "../session/aliases.js";
 
@@ -76,14 +77,39 @@ export class RootIndex {
         return this.roots.get(id);
     }
 
-    async resolveSchema(ref: NameOrHashRef, ctx: RootResolveContext = {}): Promise<ResolvedSchemaRef> {
+    // A schema's name is a key and a path, and `owner` is the key: the schema
+    // that key created under the path, or the one that holds its fork of it.
+    // A hash resolves as for every root, and so does a word with no key,
+    // which is a session's alias or a full id and never a name.
+    async resolveSchema(ref: NameOrHashRef, ctx: RootResolveContext = {}, owner?: NameOwner): Promise<ResolvedSchemaRef> {
+        if (ref.kind === 'name' && (ref.key !== undefined || !this.isAliasOrId(ref, 'schema', ctx))) {
+            const loaded = this.list('schema').flatMap((root) => (root.object === undefined ? [] : [root.object as RSchema]));
+            const anyKey = (await schemasNamed(loaded, ref.text, undefined)).map((named) => named.line.author);
+            if (ref.key === undefined) throw unkeyedName('schema', ref, anyKey);
+            const { schema, line } = oneNamed(await schemasNamed(loaded, ref.text, owner), 'schema', ref, (named) => named.schema.getId(), anyKey);
+            return { id: schema.getId(), schema, line };
+        }
         const root = await this.resolveRoot(ref, ['schema'], ctx);
         return { id: root.id, schema: root.object as RSchema | undefined };
     }
 
-    async resolveCatalog(ref: NameOrHashRef, ctx: RootResolveContext = {}): Promise<ResolvedCatalogRef> {
+    // A catalog's name is its author's key and a path.
+    async resolveCatalog(ref: NameOrHashRef, ctx: RootResolveContext = {}, owner?: NameOwner): Promise<ResolvedCatalogRef> {
+        if (ref.kind === 'name' && (ref.key !== undefined || !this.isAliasOrId(ref, 'catalog', ctx))) {
+            const loaded = this.list('catalog').flatMap((root) => (root.object === undefined ? [] : [root.object as RCatalogImpl]));
+            const anyKey = catalogsNamed(loaded, ref.text, undefined).map((catalog) => catalog.getAuthor());
+            if (ref.key === undefined) throw unkeyedName('catalog', ref, anyKey);
+            const catalog = oneNamed(catalogsNamed(loaded, ref.text, owner), 'catalog', ref, (found) => found.getId(), anyKey);
+            return { id: catalog.getId(), catalog };
+        }
         const root = await this.resolveRoot(ref, ['catalog'], ctx);
         return { id: root.id, catalog: root.object as RCatalogImpl | undefined };
+    }
+
+    // Whether a word with no key is a session's alias for a schema or a
+    // catalog, or the full id of a root.
+    private isAliasOrId(ref: NameRef, kind: 'schema' | 'catalog', ctx: RootResolveContext): boolean {
+        return ctx.aliases?.get(kind, ref.text) !== undefined || this.roots.has(ref.text);
     }
 
     async resolveDatabase(ref: NameOrHashRef, ctx: RootResolveContext = {}): Promise<ResolvedDatabaseRef> {
@@ -226,7 +252,7 @@ export class RootIndex {
 
     // `a.b` is group.table or db.group; it resolves when exactly one reading
     // does.
-    async resolveLogTarget(ref: NameOrHashRef, ctx: RootResolveContext = {}): Promise<ResolvedLogTarget> {
+    async resolveLogTarget(ref: NameOrHashRef, ctx: RootResolveContext = {}, owner?: NameOwner): Promise<ResolvedLogTarget> {
         if (ref.kind === 'name' && ref.parts.length >= 2) {
             const readings: ResolvedLogTarget[] = [];
             const errors: string[] = [];
@@ -272,7 +298,7 @@ export class RootIndex {
             throw new Error(errors.join('; '));
         }
 
-        const root = await this.resolveLogRoot(ref, ctx);
+        const root = await this.resolveLogRoot(ref, ctx, owner);
         if (root.object === undefined) throw new Error(`Root '${root.id}' is not loaded`);
         if (root.kind === 'database') return { kind: 'database', id: root.id, object: root.object as RDbImpl & ResolvedLogTarget['object'] };
         if (root.kind === 'catalog') return { kind: 'catalog', id: root.id, object: root.object as RCatalogImpl & ResolvedLogTarget['object'] };
@@ -282,9 +308,28 @@ export class RootIndex {
 
     // Databases, catalogs and schemas by name; otherwise a group by the group
     // rules.
-    private async resolveLogRoot(ref: NameOrHashRef, ctx: RootResolveContext): Promise<RootRecord> {
+    private async resolveLogRoot(ref: NameOrHashRef, ctx: RootResolveContext, owner: NameOwner | undefined): Promise<RootRecord> {
         try {
-            return await this.resolveRoot(ref, ['database', 'catalog', 'schema'], ctx);
+            if (ref.kind === 'hash') return await this.resolveRoot(ref, ['database', 'catalog', 'schema'], ctx);
+            // A database by its name, and a catalog or a schema by its name
+            // under `owner`.
+            const found: RootRecord[] = [];
+            const attempts: (() => Promise<B64Hash>)[] = [
+                async () => (await this.resolveCatalog(ref, ctx, owner)).id,
+                async () => (await this.resolveSchema(ref, ctx, owner)).id,
+            ];
+            if (ref.key === undefined) attempts.unshift(async () => (await this.resolveRoot(ref, ['database'], ctx)).id);
+            for (const attempt of attempts) {
+                try {
+                    const root = this.roots.get(await attempt());
+                    if (root !== undefined && !found.includes(root)) found.push(root);
+                } catch (e) {
+                    if (e instanceof Error && e.message.startsWith('Ambiguous')) throw e;
+                }
+            }
+            if (found.length === 1) return found[0]!;
+            if (found.length > 1) throw new Error(`Ambiguous root name '${ref.text}'`);
+            throw new Error(`Unknown database or catalog or schema '${ref.text}'`);
         } catch (e) {
             if (ref.kind === 'hash') return this.resolveRoot(ref, ['database', 'catalog', 'schema', 'group'], ctx);
             try {

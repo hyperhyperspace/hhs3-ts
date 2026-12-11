@@ -2,7 +2,7 @@ import { assertTrue, assertFalse, assertEquals } from "@hhs3/util/dist/test.js";
 import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
 import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
 import { json } from "@hhs3/json";
-import { version, Version, RContext, signPayload } from "@hhs3/mvt";
+import { version, Version, RContext, signPayload, serializePublicKeyToBase64 } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory } from "../src/rschema/rschema.js";
@@ -59,19 +59,17 @@ async function createEnv() {
     ctx.getRegistry().register(RCatalogImpl.typeId, rCatalogFactory);
 
     const dev = await makeIdentity();
-    const creators = [{ keyId: dev.keyId, publicKey: dev.publicKey }];
-
     const userSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'hhs:user', author: dev, tables: [identitiesTable(), capsTable()],
+        name: 'hhs/user', author: dev, tables: [identitiesTable(), capsTable()],
     }))) as RSchemaImpl;
     const docSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'hhs:doc', author: dev, tables: [docsTable()],
+        name: 'hhs/doc', author: dev, tables: [docsTable()],
     }))) as RSchemaImpl;
     const noteSchema = (await ctx.createObject(await RSchemaImpl.create({
-        name: 'hhs:note', author: dev, tables: [{ name: 'notes', columns: { body: { type: 'string' } } }],
+        name: 'hhs/note', author: dev, tables: [{ name: 'notes', columns: { body: { type: 'string' } } }],
     }))) as RSchemaImpl;
 
-    return { ctx, dev, creators, userSchema, docSchema, noteSchema };
+    return { ctx, dev, userSchema, docSchema, noteSchema };
 }
 
 function userDef(schema: RSchemaImpl, pin: Version, extra?: Partial<CatalogGroupDef>): CatalogGroupDef {
@@ -110,7 +108,6 @@ function docDef(schema: RSchemaImpl, pin: Version, userHash: B64Hash, extra?: Pa
 async function createCatalog(ctx: RContext, dev: OwnIdentity, add: CatalogGroupDef[]) {
     const payload = await RCatalogImpl.create({
         name: 'editor',
-        creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }],
         author: dev,
         version: '1.0.0',
         add,
@@ -182,27 +179,29 @@ export const catalogTests = {
             }
         },
         {
-            name: '[CAT03] a genesis with a bad signature or a non-creator author is rejected',
+            name: "[CAT03] a genesis with a bad signature, or with a key that is not its author's, is rejected",
             invoke: async () => {
                 const { ctx, dev, userSchema } = await createEnv();
                 const other = await makeIdentity();
                 const pin = await frontierOf(userSchema);
 
                 const tampered = await RCatalogImpl.create({
-                    name: 'editor', creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], author: dev,
+                    name: 'editor', author: dev,
                     version: '1.0.0', add: [userDef(userSchema, pin)], params: [{ name: 'admin', type: 'identity' }],
                 });
                 tampered.note = 'tampered after signing';
                 await rejects(() => ctx.createObject(tampered), 'could not be verified', 'a tampered genesis is rejected');
 
+                // the key in the genesis has to be the author's own
                 const foreign = await RCatalogImpl.create({
-                    name: 'editor', creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], author: other,
+                    name: 'editor', author: other,
                     version: '1.0.0', add: [userDef(userSchema, pin)], params: [{ name: 'admin', type: 'identity' }],
                 });
-                await rejects(() => ctx.createObject(foreign), 'is not one of its creators', 'a genesis signed by a non-creator is rejected');
+                const borrowed = { ...foreign, authorKey: serializePublicKeyToBase64(dev.publicKey) };
+                await rejects(() => ctx.createObject(borrowed), 'could not be verified', "a genesis carrying another key than its author's is rejected");
 
                 const positioned = await RCatalogImpl.create({
-                    name: 'editor', creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], author: dev,
+                    name: 'editor', author: dev,
                     version: '1.0.0', add: [userDef(userSchema, pin)], params: [{ name: 'admin', type: 'identity' }],
                 });
                 const resigned = await signPayload({ ...positioned, signature: '' } as unknown as json.LiteralMap, dev, version('elsewhere'));
@@ -344,7 +343,7 @@ export const catalogTests = {
                 await rejects(() => publish(docDef(docSchema, docPin, 'not-a-group'), '1.1.0'),
                     'is not defined earlier', 'a binding to an undefined group is rejected');
                 await rejects(() => publish(docDef(docSchema, docPin, userHash, { bindings: { owner: userHash }, idProvider: undefined }), '1.1.0'),
-                    "TABLEGROUP doc: schema hhs:doc references user.caps (from docs), and the TABLEGROUP doesn't BIND user",
+                    "TABLEGROUP doc: schema hhs/doc references user.caps (from docs), and the TABLEGROUP doesn't BIND user",
                     'the schema target group must be bound');
                 await rejects(() => publish(docDef(docSchema, docPin, userHash, {
                     idProvider: undefined,
@@ -357,7 +356,7 @@ export const catalogTests = {
                 }), '1.1.0'), 'TABLEGROUP doc: ALLOW UPDATE REF user IF reads $author, which needs USING IDENTITIES',
                 'an ALLOW UPDATE REF over $author without a provider is rejected');
                 await rejects(() => publish(docDef(docSchema, docPin, userHash, { idProvider: undefined }), '1.1.0'),
-                    'TABLEGROUP doc: schema hhs:doc: ALLOW insert IF on docs reads $author, which needs USING IDENTITIES',
+                    'TABLEGROUP doc: schema hhs/doc: ALLOW insert IF on docs reads $author, which needs USING IDENTITIES',
                     'a schema restriction over $author without a provider is rejected');
 
                 await rejects(() => catalog.publishRelease({
@@ -395,7 +394,7 @@ export const catalogTests = {
                 const notePin = await frontierOf(noteSchema);
                 const admin = { param: 'admin' };
                 const genesis = (def: CatalogGroupDef, params: CatalogParamDecl[] = [{ name: 'admin', type: 'identity' }]) => RCatalogImpl.create({
-                    name: 'editor', creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], author: dev,
+                    name: 'editor', author: dev,
                     version: '1.0.0', add: [def], params,
                 }).then((payload) => ctx.createObject(payload));
 
@@ -409,7 +408,7 @@ export const catalogTests = {
                 })), "TABLEGROUP user: caps row 1 in WITH ROWS sets color, which caps doesn't have", 'an unknown column is named');
                 await rejects(() => genesis(userDef(userSchema, userPin, {
                     initialRows: { pages: [{ values: { title: 'Welcome' } }] },
-                })), "TABLEGROUP user: WITH ROWS fills pages, which schema hhs:user doesn't have", 'an unknown table is named');
+                })), "TABLEGROUP user: WITH ROWS fills pages, which schema hhs/user doesn't have", 'an unknown table is named');
                 await rejects(() => genesis(userDef(userSchema, userPin, {
                     initialRows: { caps: [{ values: { label: 7 }, params: { grantee: admin } }] },
                 })), 'TABLEGROUP user: caps row 1 in WITH ROWS: label (string): expected a string', 'a bad value names its column and type');
@@ -418,7 +417,7 @@ export const catalogTests = {
                 }), [{ name: 'admin', type: 'identity' }, { name: 'title', type: 'string' }]),
                 'TABLEGROUP user: caps row 1 in WITH ROWS: grantee is identity, and :title is a string param', 'a param that does not fit its column');
                 await rejects(() => genesis(userDef(userSchema, userPin, { idProvider: 'people' })),
-                    'TABLEGROUP user: USING IDENTITIES people: schema hhs:user has no table people', 'a missing identity table');
+                    'TABLEGROUP user: USING IDENTITIES people: schema hhs/user has no table people', 'a missing identity table');
                 await rejects(() => genesis(userDef(userSchema, userPin, { idProvider: 'caps' })),
                     "TABLEGROUP user: USING IDENTITIES caps: caps isn't an IDENTITY PROVIDER table", 'a table that is not an identity provider');
                 await rejects(() => genesis({
@@ -446,13 +445,13 @@ export const catalogTests = {
                 ] }], dev);
                 const noteChange = change(notes, noteSchema, await frontierOf(noteSchema));
                 await rejects(() => catalog.release({ version: '1.1.0', changes: noteChange }, dev),
-                    'TABLEGROUP notes: schema hhs:note: ALLOW update IF on notes reads $author, which needs USING IDENTITIES',
+                    'TABLEGROUP notes: schema hhs/note: ALLOW update IF on notes reads $author, which needs USING IDENTITIES',
                     'a change that adds an $author rule to a group without a provider is rejected');
 
                 await userSchema.updateSchema([{ rule: 'drop-table', table: 'identities' }], dev);
                 const userChange = change(user, userSchema, await frontierOf(userSchema));
                 await rejects(() => catalog.release({ version: '1.1.0', changes: userChange }, dev),
-                    'TABLEGROUP user: USING IDENTITIES identities: schema hhs:user has no table identities',
+                    'TABLEGROUP user: USING IDENTITIES identities: schema hhs/user has no table identities',
                     'a change that drops the identity provider table is rejected');
             }
         },
@@ -467,7 +466,7 @@ export const catalogTests = {
                 const media = mediaDef(userHash);
 
                 const catalog = (await ctx.createObject(await RCatalogImpl.create({
-                    name: 'editor', creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], author: dev,
+                    name: 'editor', author: dev,
                     version: '1.0.0', add: [user], files: [media], params: [{ name: 'admin', type: 'identity' }],
                 }))) as RCatalogImpl;
                 const genesis = (await catalog.getView()).getRelease(catalog.getId())!;
@@ -489,13 +488,13 @@ export const catalogTests = {
                 await rejects(() => withFiles(mediaDef(userHash, 'extra', { idProvider: 'identities' })),
                     "idProvider 'identities' must be user.<table>", 'an unqualified identity table is rejected');
                 await rejects(() => withFiles(mediaDef(userHash, 'extra', { idProvider: 'user.people' })),
-                    'FILES extra: USING IDENTITIES user.people: schema hhs:user has no table people', 'a missing identity table is rejected');
+                    'FILES extra: USING IDENTITIES user.people: schema hhs/user has no table people', 'a missing identity table is rejected');
                 await rejects(() => withFiles(mediaDef(userHash, 'extra', { idProvider: 'user.caps' })),
                     "FILES extra: USING IDENTITIES user.caps: caps isn't an IDENTITY PROVIDER table", 'a non-provider table is rejected');
                 await rejects(() => withFiles(mediaDef(userHash, 'extra', { canWrite: { p: 'exists', table: 'caps', where: { grantee: '$author' } } })),
                     "canWrite table 'caps' must be user.<table>", 'an unqualified predicate table is rejected');
                 await rejects(() => withFiles(mediaDef(userHash, 'extra', { canWrite: { p: 'exists', table: 'user.pages', where: { grantee: '$author' } } })),
-                    'FILES extra: ALLOW WRITE IF reads user.pages: schema hhs:user has no table pages', 'a missing predicate table is rejected');
+                    'FILES extra: ALLOW WRITE IF reads user.pages: schema hhs/user has no table pages', 'a missing predicate table is rejected');
                 await rejects(() => withFiles(mediaDef(userHash, 'extra', { canWrite: { p: 'exists', table: 'user.caps', where: { level: '$author' } } })),
                     "FILES extra: ALLOW WRITE IF reads user.caps.level, which caps doesn't have", 'a missing where column is rejected');
                 await rejects(() => withFiles(mediaDef(userHash, 'extra', { canWrite: { p: 'exists', table: 'user.identities', where: { name: 'Admin' } } })),
@@ -538,14 +537,14 @@ export const catalogTests = {
                 const userHash = catalogGroupHash(user);
                 const media = mediaDef(userHash);
                 const catalog = (await ctx.createObject(await RCatalogImpl.create({
-                    name: 'editor', creators: [{ keyId: dev.keyId, publicKey: dev.publicKey }], author: dev,
+                    name: 'editor', author: dev,
                     version: '1.0.0', add: [user], files: [media], params: [{ name: 'admin', type: 'identity' }],
                 }))) as RCatalogImpl;
 
                 await userSchema.updateSchema([{ rule: 'drop-table', table: 'caps' }], dev);
                 const changes = { [userHash]: { schema: userSchema.getId(), version: json.toSet([...await frontierOf(userSchema)]) } };
                 await rejects(() => catalog.release({ version: '1.1.0', changes, files: [mediaDef(userHash, 'extra')] }, dev),
-                    'FILES extra: ALLOW WRITE IF reads user.caps: schema hhs:user has no table caps',
+                    'FILES extra: ALLOW WRITE IF reads user.caps: schema hhs/user has no table caps',
                     'a FILES added with the change is checked at the new version');
 
                 const next = await catalog.release({ version: '1.1.0', changes }, dev);
@@ -557,7 +556,7 @@ export const catalogTests = {
         {
             name: '[CAT13] cross-group checks on add and changes: FKs, EXISTS, USING IDENTITIES, ALLOW DEPLOY IF and ALLOW UPDATE REF',
             invoke: async () => {
-                const { ctx, dev, creators, userSchema, docSchema } = await createEnv();
+                const { ctx, dev, userSchema, docSchema } = await createEnv();
                 const userPin = await frontierOf(userSchema);
                 const docPin = await frontierOf(docSchema);
                 const user = userDef(userSchema, userPin);
@@ -570,7 +569,7 @@ export const catalogTests = {
 
                 // Foreign USING IDENTITIES checks
                 await rejects(() => publish(docDef(docSchema, docPin, userHash, { name: 'd1', idProvider: 'user.people' })),
-                    'TABLEGROUP d1: USING IDENTITIES user.people: schema hhs:user has no table people',
+                    'TABLEGROUP d1: USING IDENTITIES user.people: schema hhs/user has no table people',
                     'foreign idProvider table must exist');
                 await rejects(() => publish(docDef(docSchema, docPin, userHash, { name: 'd1', idProvider: 'user.caps' })),
                     "TABLEGROUP d1: USING IDENTITIES user.caps: caps isn't an IDENTITY PROVIDER table",
@@ -601,7 +600,7 @@ export const catalogTests = {
                 'ALLOW UPDATE REF qualified table is checked against the bound group');
                 await rejects(() => publish(docDef(docSchema, docPin, userHash, {
                     name: 'd1', canObserve: { user: { p: 'exists', table: 'identities', where: { name: 'Admin' } } },
-                })), 'TABLEGROUP d1: ALLOW UPDATE REF user IF reads identities: schema hhs:doc has no table identities',
+                })), 'TABLEGROUP d1: ALLOW UPDATE REF user IF reads identities: schema hhs/doc has no table identities',
                 "ALLOW UPDATE REF unqualified table is the group's own");
                 await rejects(() => publish(docDef(docSchema, docPin, userHash, {
                     name: 'd1', canObserve: { user: { p: 'exists', table: 'other.caps', where: { grantee: '$author' } } },
@@ -610,14 +609,14 @@ export const catalogTests = {
 
                 // Cross-group FK and EXISTS checks on add and on changes
                 const badFkSchema = (await ctx.createObject(await RSchemaImpl.create({
-                    name: 'hhs:bad_fk', author: dev,
+                    name: 'hhs/bad_fk', author: dev,
                     tables: [{ name: 'items', columns: { ref: { type: 'string' } }, fks: { ref: 'user.missing' } }],
                 }))) as RSchemaImpl;
                 const badFkPin = await frontierOf(badFkSchema);
                 await rejects(() => publish({
                     name: 'bad_fk', seedSource: 'rdb', schemaRef: badFkSchema.getId(),
                     schemaVersion: json.toSet([...badFkPin]), bindings: { user: userHash },
-                }), 'TABLEGROUP bad_fk: schema hhs:bad_fk: items.ref references user.missing: schema hhs:user has no table missing',
+                }), 'TABLEGROUP bad_fk: schema hhs/bad_fk: items.ref references user.missing: schema hhs/user has no table missing',
                 'a cross-group FK to a missing foreign table is rejected');
 
                 // validateChange runs groupViewReason and cross-group checks on schema updates
@@ -628,7 +627,7 @@ export const catalogTests = {
                 const vUnbound = await frontierOf(docSchema);
                 await rejects(() => catalog.release({
                     version: '1.1.0', changes: { [docHash]: { schema: docSchema.getId(), version: json.toSet([...vUnbound]) } },
-                }, dev), "TABLEGROUP doc: schema hhs:doc references ghost.caps (from docs), and the TABLEGROUP doesn't BIND ghost",
+                }, dev), "TABLEGROUP doc: schema hhs/doc references ghost.caps (from docs), and the TABLEGROUP doesn't BIND ghost",
                 'a change introducing an unbound group reference is rejected');
 
                 await docSchema.updateSchema([{
@@ -638,8 +637,25 @@ export const catalogTests = {
                 const vNonPub = version(...[...await frontierOf(docSchema)].filter((h) => !vUnbound.has(h)));
                 await rejects(() => catalog.release({
                     version: '1.1.0', changes: { [docHash]: { schema: docSchema.getId(), version: json.toSet([...vNonPub]) } },
-                }, dev), "TABLEGROUP doc: schema hhs:doc: ALLOW insert IF on docs reads user.identities.name, which isn't PUB in identities",
+                }, dev), "TABLEGROUP doc: schema hhs/doc: ALLOW insert IF on docs reads user.identities.name, which isn't PUB in identities",
                 'a change referencing a non-PUB foreign column is rejected');
+            }
+        },
+        {
+            name: "[CAT14] only the catalog's author adds to it: a release or a declare by another key is refused",
+            invoke: async () => {
+                const { ctx, dev, userSchema, noteSchema } = await createEnv();
+                const other = await makeIdentity();
+                const catalog = await createCatalog(ctx, dev, [userDef(userSchema, await frontierOf(userSchema))]);
+                assertEquals(catalog.getAuthor(), dev.keyId, 'the author is the key that signed the genesis');
+                assertEquals((await catalog.getView()).getAuthor(), dev.keyId, 'a view names the author too');
+
+                await rejects(() => catalog.release({ version: '1.1.0' }, other), "is not the catalog's author", "another key's release is refused");
+                await rejects(() => catalog.declare([noteSchema.getId()], other), "is not the catalog's author", "another key's declare is refused");
+                assertEquals((await catalog.getView()).getReleaseHashes().length, 1, 'nothing was added');
+
+                await catalog.release({ version: '1.1.0' }, dev);
+                assertEquals((await catalog.getView()).getReleaseHashes().length, 2, "the author's release is taken");
             }
         },
     ],

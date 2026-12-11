@@ -1,5 +1,6 @@
 import type { B64Hash } from "@hhs3/crypto";
 import type { RSchemaDelta, RTableGroup, RTableGroupDelta, RTableGroupDeltaStrategy } from "@hhs3/rdb";
+import { parseRef } from "@hhs3/rdb_lang";
 import { resolveVersionRef, rootCtx, type RootResolveContext } from "@hhs3/rdb_runtime";
 import type { ReplSession } from "../session.js";
 import { formatDelta } from "../format/delta.js";
@@ -62,9 +63,4 @@ export async function runDeltaCommand(session: ReplSession, args: string[]): Pro
     } satisfies GroupDeltaPayload);
 }
 
-function ref(text: string) {
-    const span = { start: 0, end: text.length, line: 1, column: 1 };
-    return text.startsWith('#')
-        ? { kind: 'hash' as const, prefix: text.slice(1), span }
-        : { kind: 'name' as const, text, parts: text.split('.'), span };
-}
+const ref = (text: string) => parseRef(text);

@@ -149,7 +149,7 @@ export const rdbSyncTests = {
                 assertEquals((await rdb.getMemberGroups()).join(','), builtDb.groupIds.get('main')!, 'one computed member group');
                 assertEquals((await rdb.getMemberSchemas()).join(','), schemas.get('main')!.getId(), 'its schema is a member schema');
 
-                const extra = await extraSchema(ctx, dev, 'rdb01:extra');
+                const extra = await extraSchema(ctx, dev, 'rdb01/extra');
                 const { release } = await catalog.publishRelease({ version: '1.1.0', add: [defFor('extra', extra)] }, dev);
                 assertEquals((await rdb.getMemberGroups()).length, 1, 'a release does not change membership until deployed');
                 await rdb.updateCatalog(release);
@@ -303,7 +303,7 @@ export const rdbSyncTests = {
                 await rdb.startSync();
                 assertEquals(mesh.swarms.length, 4, 'initial closure is RDb + catalog + schema + group');
 
-                const extra = await extraSchema(ctx, dev, 'rdb09:extra');
+                const extra = await extraSchema(ctx, dev, 'rdb09/extra');
                 const { release } = await catalog.publishRelease({ version: '1.1.0', add: [defFor('extra', extra)] }, dev);
                 await rdb.updateCatalog(release);
 
@@ -390,7 +390,7 @@ export const rdbSyncTests = {
                 const mesh = createStubMesh();
                 const dev = await makeIdentity();
                 const absentInit = await RSchemaImpl.create({
-                    name: 'rdb13:absent', author: dev,
+                    name: 'rdb13/absent', author: dev,
                     tables: [openTable('t', { name: { type: 'string' } })],
                 });
                 const absentId = rootIdOf(absentInit);
@@ -413,7 +413,7 @@ export const rdbSyncTests = {
                 const started = rdb.startSync();
                 await fetchStarted.promise;
 
-                const extra = await extraSchema(ctx, dev, 'rdb13:extra');
+                const extra = await extraSchema(ctx, dev, 'rdb13/extra');
                 const { release } = await catalog.publishRelease({ version: '1.1.0', add: [defFor('extra', extra)] }, dev);
                 await rdb.updateCatalog(release);
                 releaseFetch(await ctx.createObject(absentInit));

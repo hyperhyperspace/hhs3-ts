@@ -174,7 +174,6 @@ export function validateRCatalogPayloadFormat(payload: json.Literal): Validation
         if (!json.checkFormat(createRCatalogFormat, payload)) return validationFailure("RCatalog create payload format is invalid");
         const create = payload as CreateRCatalogPayload;
         if (!isValidCatalogName(create.name)) return validationFailure(`invalid catalog name '${create.name}'`);
-        if (create.creators.length === 0) return validationFailure("RCatalog create payload must have at least one creator");
         if (create.changes !== undefined) return validationFailure("the catalog genesis cannot carry changes");
         const reason = checkReleaseBodyFormat(create);
         return reason === undefined ? validationOk() : validationFailure(`RCatalog genesis is invalid: ${reason}`);

@@ -62,7 +62,7 @@ async function createTestEnv(authors?: OwnIdentity[]) {
     const admin = await makeIdentity();
 
     const schemaInit = await RSchemaImpl.create({
-        name: 'lww:test_schema',
+        name: 'lww/test_schema',
         author: admin,
         tables: authors === undefined ? [itemsTable(), notesTable()] : [itemsTable(), notesTable(), identitiesTableDef()],
     });

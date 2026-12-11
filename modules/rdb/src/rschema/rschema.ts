@@ -36,7 +36,7 @@
 
 import { json } from "@hhs3/json";
 import { B64Hash, HASH_SHA256 } from "@hhs3/crypto";
-import type { OwnIdentity } from "@hhs3/crypto";
+import type { KeyId, OwnIdentity } from "@hhs3/crypto";
 import { dag, Entry, position } from "@hhs3/dag";
 
 import {
@@ -45,14 +45,14 @@ import {
     formatValidationFailure, ValidationRejectedError, ValidationResult,
 } from "@hhs3/mvt";
 import { RootScopedDag, ScopedDag, CausalDag, ScopedDagSubscription } from "@hhs3/mvt";
-import { signPayload as signPayloadHelper, serializePublicKeyToBase64 } from "@hhs3/mvt";
+import { signPayload as signPayloadHelper, serializePublicKeyToBase64, version } from "@hhs3/mvt";
 
 import type { RSchema as RSchemaContract, RSchemaView as RSchemaViewContract, Restorable, SchemaUpdateOptions, UpdatePreview } from "./interfaces.js";
 import { CreateRSchemaPayload, SchemaUpdatePayload, RSCHEMA_TYPE_ID, DEFAULT_SCHEMA_VERSION } from "./payload.js";
 import { TableDef, MigrationRule, SchemaParamDecl } from "./payload.js";
 import { compareSemver, nextPatch } from "../semver.js";
 import { restorableAt, returningWith, updateProblem, validateRSchemaPayload, type UpdateContent } from "./validate_ops.js";
-import { resolveSchemaState, resolveWithUpdate, positionKey, SchemaState } from "./resolve.js";
+import { resolveSchemaState, resolveWithUpdate, positionKey, lineOf, sameLine, SchemaLine, SchemaState } from "./resolve.js";
 import { RSchemaViewImpl } from "./view.js";
 import { RSchemaDelta, RSchemaDeltaAccumulator, computeRSchemaDelta } from "./delta.js";
 
@@ -152,6 +152,7 @@ export class RSchemaImpl implements RSchemaContract {
     getBackendLabel(): string { return this.backendLabel; }
 
     getName(): string { return this.createOp.name; }
+    getAuthor(): KeyId { return this.createOp.author; }
     hashAlgorithm(): string | undefined { return this.createOp.hashAlgorithm; }
 
     getContext(): RContext { return this.ctx; }
@@ -255,6 +256,23 @@ export class RSchemaImpl implements RSchemaContract {
 
     async getRestorable(at: Version, base?: Version): Promise<Restorable> {
         return restorableAt(await this.loadEntries(), at, base === undefined ? undefined : json.toSet(base));
+    }
+
+    async getLines(): Promise<SchemaLine[]> {
+        const lines: SchemaLine[] = [];
+        for (const entry of await this.loadEntries()) {
+            const line = lineOf(entry.payload as { author: KeyId; name?: string }, this.getName());
+            if (!lines.some((known) => sameLine(known, line))) lines.push(line);
+        }
+        return lines;
+    }
+
+    async getLineVersion(line: SchemaLine): Promise<Version | undefined> {
+        const under = (await this.loadEntries())
+            .filter((entry) => sameLine(lineOf(entry.payload as { author: KeyId; name?: string }, this.getName()), line))
+            .map((entry) => entry.hash);
+        if (under.length === 0) return undefined;
+        return (await this.getScopedDag()).findMinimalCover(version(...under));
     }
 
     // Every entry of the schema's DAG, in topological order.

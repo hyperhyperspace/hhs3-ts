@@ -215,25 +215,25 @@ export const usersPermissionScriptTests = {
                 // cap, read through the binding as users.caps, next to an
                 // ungated one
                 await runScriptText(`
-                    CREATE SCHEMA docs_gated_schema BY $admin AS (
+                    CREATE SCHEMA $admin:docs_gated_schema AS (
                       TABLE docs ( body string )
                     );
-                    CREATE CATALOG gated VERSION '1.0.0' AS (
-                      TABLEGROUP users USING SCHEMA users_schema
+                    CREATE CATALOG $me:gated VERSION '1.0.0' AS (
+                      TABLEGROUP users USING SCHEMA $me:users_schema
                         USING IDENTITIES identities
                         WITH ROWS (
                           identities (keyId = $admin, publicKey = publicKey($admin), name = 'Admin'),
                           caps (label = 'manager', grantee = $admin)
                         ),
-                      TABLEGROUP docs_gated USING SCHEMA docs_gated_schema
+                      TABLEGROUP docs_gated USING SCHEMA $me:docs_gated_schema
                         BIND users => users
                         USING IDENTITIES users.identities
                         ALLOW UPDATE REF users IF EXISTS (users.caps WHERE label = 'manager' AND grantee = $author),
-                      TABLEGROUP docs_group USING SCHEMA docs_schema
+                      TABLEGROUP docs_group USING SCHEMA $me:docs_schema
                         BIND users => users
                         USING IDENTITIES users.identities
                     );
-                    CREATE DATABASE gated_db USING CATALOG gated;
+                    CREATE DATABASE gated_db USING CATALOG $me:gated;
                 `, env, 'create gated docs group');
 
                 const gated = await group(env, 'docs_gated');

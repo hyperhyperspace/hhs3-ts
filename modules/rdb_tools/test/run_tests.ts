@@ -128,8 +128,8 @@ const tests = [
                 assertEquals(session.outputMode, 'json', 'session output mode');
                 const keys = await runMetaCommand(session, '\\keys;');
                 assertTrue(keys.output?.includes('alice') === true, 'keys listed');
-                const dump = await runMetaCommand(session, '\\dump schema shop;');
-                assertTrue(dump.output?.includes('CREATE SCHEMA shop') === true, 'semicolon dump output');
+                const dump = await runMetaCommand(session, '\\dump schema $alice:shop;');
+                assertTrue(dump.output?.includes('CREATE SCHEMA $alice:shop') === true, `semicolon dump output: ${dump.output}`);
             });
         },
     },
@@ -153,7 +153,8 @@ const tests = [
                 const commonAlias = await runMetaCommand(session, '\\help command common');
                 assertEquals(commonAlias.output, common.output, '\\help command common matches \\help commands common');
                 assertTrue(common.output?.startsWith('COMMON') === true, 'common-only help starts with COMMON');
-                assertTrue(common.output?.includes('CREATE SCHEMA name') !== true, 'common-only help omits command entries');
+                assertTrue(common.output?.includes('CREATE SCHEMA $key:name') !== true, 'common-only help omits command entries');
+                assertTrue(create.output?.includes('CREATE SCHEMA $key:name') === true, 'and the filtered help has it: a name is written with its key');
                 assertTrue(common.output?.includes('--- common ---') !== true, 'common-only help omits section header');
 
                 const noMatch = await runMetaCommand(session, '\\help commands NOPE');
@@ -176,14 +177,15 @@ const tests = [
                 const setup = await runScript(session, databaseSetupScript());
                 assertEquals(setup.exitCode, 0, setup.output);
                 const full = await runMetaCommand(session, '\\dump database app;');
-                assertTrue(full.output?.includes('CREATE CATALOG shop_catalog') === true, 'full dump starts with the catalog');
+                assertTrue(full.output?.includes('CREATE CATALOG $alice:shop_catalog') === true, `full dump starts with the catalog, under its key's label: ${full.output}`);
                 assertTrue(full.output?.includes('CREATE DATABASE app USING CATALOG') === true, 'full dump header');
                 assertTrue(full.output?.includes('USE DATABASE') === true, 'full dump selects its database');
                 assertTrue(full.output?.includes('INSERT INTO shop_prod.products') === true, 'full dump row ops');
 
                 const schema = await runMetaCommand(session, '\\dump database app schema;');
-                assertTrue(schema.output?.includes('CREATE DATABASE app USING CATALOG shop_catalog') === true, 'schema dump header');
-                assertTrue(schema.output?.includes('TABLEGROUP shop_prod USING SCHEMA shop') === true, 'schema dump names the catalog group');
+                // a database's create is not signed, so the dump says whose catalog it is
+                assertTrue(schema.output?.includes('CREATE DATABASE app USING CATALOG $alice:shop_catalog') === true, `schema dump header: ${schema.output}`);
+                assertTrue(schema.output?.includes('TABLEGROUP shop_prod USING SCHEMA $alice:shop') === true, `schema dump names the catalog group: ${schema.output}`);
                 assertTrue(schema.output?.includes('INSERT INTO') !== true, 'schema dump omits row ops');
             });
         },
@@ -282,11 +284,11 @@ const tests = [
                 const setup = await runScript(session, setupScript());
                 assertEquals(setup.exitCode, 0, setup.output);
 
-                const alter = await runCommand(session, 'ALTER SCHEMA shop AS (ADD COLUMN products.tag string NULL);');
+                const alter = await runCommand(session, 'ALTER SCHEMA $me:shop AS (ADD COLUMN products.tag string NULL);');
                 assertEquals(alter.exitCode, 0, alter.output);
-                const release = await runCommand(session, "ALTER CATALOG shop_catalog VERSION '1.1.0' AS (UPDATE SCHEMA shop TO LATEST ON shop_prod);");
+                const release = await runCommand(session, "ALTER CATALOG $me:shop_catalog VERSION '1.1.0' AS (UPDATE SCHEMA $me:shop TO LATEST ON shop_prod);");
                 assertEquals(release.exitCode, 0, release.output);
-                const deploy = await runCommand(session, "UPDATE CATALOG shop_catalog TO '1.1.0' ON shop_db;");
+                const deploy = await runCommand(session, "UPDATE CATALOG $me:shop_catalog TO '1.1.0' ON shop_db;");
                 assertEquals(deploy.exitCode, 0, deploy.output);
 
                 const selected = await runCommand(session, 'SELECT * FROM shop_prod.products;');
@@ -441,7 +443,7 @@ const tests = [
                 assertTrue(log.output.includes(' | '), 'log table uses row formatter separators');
                 assertTrue(!log.output.includes('prev='), 'log table should not use legacy inline format');
 
-                const schemaLog = await runCommand(session, "LOG shop LIMIT 5;");
+                const schemaLog = await runCommand(session, "LOG $me:shop LIMIT 5;");
                 assertEquals(schemaLog.exitCode, 0, schemaLog.output);
                 assertTrue(!schemaLog.output.includes('status'), 'schema log omits status column');
 
@@ -613,7 +615,7 @@ const tests = [
                 // shop_prod writes are anonymous; schema changes are always signed.
                 const missing = await runCommandNonInteractive(
                     reopened,
-                    'ALTER SCHEMA shop AS (ADD COLUMN products.note string NULL) BY $alice;',
+                    'ALTER SCHEMA $alice:shop AS (ADD COLUMN products.note string NULL) BY $alice;',
                 );
                 assertEquals(missing.exitCode, 1, 'locked BY author fails non-interactively');
                 assertTrue(missing.output.includes('passphrase required'), 'non-interactive signed insert requests passphrase');
@@ -718,7 +720,7 @@ const tests = [
                 const dumpText = full.output ?? '';
                 assertTrue(dumpText.includes('\\alias key alice #'), 'dump defines key alias with full hash');
                 assertTrue(dumpText.includes('\\alias version '), 'dump defines version aliases');
-                assertTrue(dumpText.includes('BY $alice'), 'dump uses aliased BY author');
+                assertTrue(dumpText.includes('CREATE SCHEMA $alice:shop'), `dump names what it creates under the aliased key: ${dumpText}`);
                 assertTrue(dumpText.includes('_ver'), 'dump uses version alias names');
                 assertTrue(dumpText.includes('INSERT INTO shop_prod.products'), 'dump includes row ops, qualified by member name');
                 await workspace1.close();
@@ -742,11 +744,11 @@ const tests = [
             await withSession(async (session) => {
                 const setup = await runScript(session, setupScript());
                 assertEquals(setup.exitCode, 0, setup.output);
-                const altered = await runCommand(session, "ALTER SCHEMA shop AS ( ADD COLUMN products.price integer DEFAULT 0 );");
+                const altered = await runCommand(session, "ALTER SCHEMA $me:shop AS ( ADD COLUMN products.price integer DEFAULT 0 );");
                 assertEquals(altered.exitCode, 0, altered.output);
 
                 const schema = session.workspace.roots.list('schema')[0];
-                const delta = await runMetaCommand(session, `\\delta schema shop #${schema.id.slice(0, 10)} LATEST`);
+                const delta = await runMetaCommand(session, `\\delta schema $me:shop #${schema.id.slice(0, 10)} LATEST`);
                 assertTrue(delta.output?.includes('add-column') === true, 'schema delta includes add-column');
                 assertTrue(delta.output?.includes('price') === true, 'schema delta includes new column name');
             });
@@ -1389,7 +1391,7 @@ const tests = [
                 await runMetaCommand(session, '\\author nobody');
                 const altered = await runCommandInteractive(
                     session,
-                    'ALTER SCHEMA shop AS (ADD COLUMN products.tag string NULL);',
+                    'ALTER SCHEMA $me:shop AS (ADD COLUMN products.tag string NULL);',
                     ['Y'],
                 );
                 assertEquals(altered.exitCode, 0, altered.output);
@@ -1408,13 +1410,13 @@ const tests = [
                 let prompts = 0;
                 const altered = await runCommandInteractive(
                     session,
-                    'ALTER SCHEMA shop AS (ADD COLUMN products.tag string NULL) BY NOBODY;',
+                    'ALTER SCHEMA $me:shop AS (ADD COLUMN products.tag string NULL) BY NOBODY;',
                     [],
                     () => { prompts++; return 'Y'; },
                 );
                 assertEquals(altered.exitCode, 2, altered.output);
                 assertTrue(altered.output.includes('BIND_UNKNOWN_NAME'), altered.output);
-                assertTrue(altered.output.includes('hint: BY $alice'), altered.output);
+                assertTrue(altered.output.includes('ALTER SCHEMA requires an author identity') && altered.output.includes('hint: BY $alice'), altered.output);
                 assertEquals(prompts, 0, 'no bind-author retry prompt');
             });
         },
@@ -1429,12 +1431,12 @@ const tests = [
                 await runMetaCommand(session, '\\author nobody');
                 const altered = await runCommandInteractive(
                     session,
-                    'ALTER SCHEMA shop AS (ADD COLUMN products.tag string NULL);',
+                    'ALTER SCHEMA $me:shop AS (ADD COLUMN products.tag string NULL);',
                     ['n'],
                 );
                 assertEquals(altered.exitCode, 2, altered.output);
                 assertTrue(altered.output.includes('BIND_UNKNOWN_NAME'), altered.output);
-                assertTrue(altered.output.includes('hint: BY $alice'), altered.output);
+                assertTrue(altered.output.includes('hint: select an identity, or write $alice in place of $me'), altered.output);
             });
         },
     },
@@ -1448,12 +1450,45 @@ const tests = [
                 await runMetaCommand(session, '\\author nobody');
                 const deployed = await runCommandInteractive(
                     session,
-                    "UPDATE CATALOG shop_catalog TO '1.1.0' ON app;",
+                    "UPDATE CATALOG $me:shop_catalog TO '1.1.0' ON app;",
                     ['Y'],
                 );
                 assertEquals(deployed.exitCode, 0, deployed.output);
                 assertTrue(!deployed.output.includes('BIND_UNKNOWN_NAME'), deployed.output);
                 assertTrue(deployed.output.includes('deployed shop_prod'), deployed.output);
+            });
+        },
+    },
+    {
+        name: "[RDB_TOOLS77] a session takes a publisher's name for a key: after its aliases and before the keystore's labels, for a name it reads and for one it signs under",
+        invoke: async () => {
+            await withSession(async (session) => {
+                const setup = await runScript(session, setupScript());
+                assertEquals(setup.exitCode, 0, setup.output);
+                const alice = session.keystore!.list().find((key) => key.label === 'alice')!.keyId;
+                const other = (await session.createKey('carol', 'pw')).keyId;
+                // `shopkeeper` is a name for alice's key, as a project's publishers.json might have it, and `ghost` a key nothing here signed with.
+                // `alice` itself is given to another key: the names come before the keystore's labels
+                const names: { [name: string]: string } = { shopkeeper: alice, ghost: 'AAAA' + alice.slice(4), alice: other };
+                session.keyNames = {
+                    keyOf: (name) => names[name],
+                    nameOf: (keyId) => Object.keys(names).find((name) => names[name] === keyId),
+                };
+
+                const read = await runCommand(session, 'LOG $shopkeeper:shop LIMIT 1;');
+                assertEquals(read.exitCode, 0, `a schema is found under a publisher's name for its key: ${read.output}`);
+                const missing = await runCommand(session, 'LOG $ghost:shop LIMIT 1;');
+                assertTrue(missing.exitCode !== 0 && missing.output.includes("Unknown database or catalog or schema 'shop'"), `a name for a key that has no such schema: ${missing.output}`);
+                const shadowed = await runCommand(session, 'LOG $alice:shop LIMIT 1;');
+                assertTrue(shadowed.exitCode !== 0 && shadowed.output.includes("Unknown database or catalog or schema 'shop'"), `a name comes before the keystore's label: ${shadowed.output}`);
+
+                // A statement that writes under the name is signed by the key it names, which the keystore holds under another label
+                await runMetaCommand(session, '\\author nobody');
+                const altered = await runCommand(session, 'ALTER SCHEMA $shopkeeper:shop AS (ADD COLUMN products.tag string NULL);');
+                assertEquals(altered.exitCode, 0, `the key in the name signs, found by its id: ${altered.output}`);
+                const schema = session.workspace.roots.list('schema')[0]!;
+                const delta = await runMetaCommand(session, `\\delta schema $shopkeeper:shop #${schema.id.slice(0, 10)} LATEST`);
+                assertTrue(delta.output?.includes('add-column') === true, `and a meta command takes the name too: ${delta.output}`);
             });
         },
     },
@@ -1704,8 +1739,8 @@ const tests = [
         invoke: async () => {
             await withSession(async (session, dbPath) => {
                 const catalog = [
-                    "CREATE CATALOG shop_catalog VERSION '1.0.0' AS (",
-                    '  TABLEGROUP shop_prod USING SCHEMA shop',
+                    "CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (",
+                    '  TABLEGROUP shop_prod USING SCHEMA $me:shop',
                     "    WITH ROWS (products (sku = 'A'))",
                     ');',
                 ];
@@ -1713,7 +1748,7 @@ const tests = [
                 await writeFile(scriptPath, [
                     '\\key create alice correct',
                     '\\author alice',
-                    'CREATE SCHEMA shop BY $me AS (',
+                    'CREATE SCHEMA $me:shop AS (',
                     '  TABLE products (sku string, name string)',
                     ');',
                     '',
@@ -1742,15 +1777,15 @@ const tests = [
                 const setup = await runScript(session, `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
 );
-CREATE CATALOG app VERSION '1.0.0' PARAMS (:admin identity) AS (
-  TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
+CREATE CATALOG $me:app VERSION '1.0.0' PARAMS (:admin identity) AS (
+  TABLEGROUP users USING SCHEMA $me:users_schema USING IDENTITIES identities
     WITH ROWS (identities (keyId = :admin, publicKey = publicKey(:admin))),
   FILES media USING IDENTITIES users.identities ALLOW WRITE IF true
 );
-CREATE DATABASE app_db USING CATALOG app WITH PARAMS (:admin = $me);
+CREATE DATABASE app_db USING CATALOG $me:app WITH PARAMS (:admin = $me);
 `);
                 assertEquals(setup.exitCode, 0, setup.output);
 
@@ -1789,15 +1824,15 @@ CREATE DATABASE app_db USING CATALOG app WITH PARAMS (:admin = $me);
                     const setup = await runScript(session, `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true
 );
-CREATE CATALOG app VERSION '1.0.0' PARAMS (:admin identity) AS (
-  TABLEGROUP users USING SCHEMA users_schema USING IDENTITIES identities
+CREATE CATALOG $me:app VERSION '1.0.0' PARAMS (:admin identity) AS (
+  TABLEGROUP users USING SCHEMA $me:users_schema USING IDENTITIES identities
     WITH ROWS (identities (keyId = :admin, publicKey = publicKey(:admin))),
   FILES media USING IDENTITIES users.identities ALLOW WRITE IF true
 );
-CREATE DATABASE app_db USING CATALOG app WITH PARAMS (:admin = $me);
+CREATE DATABASE app_db USING CATALOG $me:app WITH PARAMS (:admin = $me);
 `);
                     assertEquals(setup.exitCode, 0, setup.output);
                     const start = await runCommand(session, '\\project start app_db as alice to :memory:');
@@ -1948,7 +1983,7 @@ function voidDeltaSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA voidtest BY $me AS (
+CREATE SCHEMA $me:voidtest AS (
   TABLE caps (
     label string PUB
   ) CONCURRENT DELETES,
@@ -1956,8 +1991,8 @@ CREATE SCHEMA voidtest BY $me AS (
     name string
   ) ALLOW insert IF EXISTS (caps WHERE label = 'grant')
 );
-CREATE CATALOG void_catalog VERSION '1.0.0' AS ( TABLEGROUP void_g USING SCHEMA voidtest );
-CREATE DATABASE void_db USING CATALOG void_catalog;
+CREATE CATALOG $me:void_catalog VERSION '1.0.0' AS ( TABLEGROUP void_g USING SCHEMA $me:voidtest );
+CREATE DATABASE void_db USING CATALOG $me:void_catalog;
 INSERT INTO void_g.caps (uuid, label) VALUES ('c-1', 'grant');
 `;
 }
@@ -1967,14 +2002,14 @@ function setupScript(productRules?: string): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE products (
     sku string PUB READONLY,
     name string
   )${productRules === undefined ? '' : ' ' + productRules}
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA shop );
-CREATE DATABASE shop_db USING CATALOG shop_catalog;
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA $me:shop );
+CREATE DATABASE shop_db USING CATALOG $me:shop_catalog;
 INSERT INTO shop_prod.products (sku, name) VALUES ('A', 'Widget');
 SELECT sku, name FROM shop_prod.products;
 LOG shop_prod LIMIT 5;
@@ -1987,7 +2022,7 @@ function signedShopSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -1997,14 +2032,14 @@ CREATE SCHEMA shop BY $me AS (
     name string
   )
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS (
-  TABLEGROUP shop_prod USING SCHEMA shop
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (
+  TABLEGROUP shop_prod USING SCHEMA $me:shop
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = $alice, publicKey = publicKey($alice))
     )
 );
-CREATE DATABASE shop_db USING CATALOG shop_catalog;
+CREATE DATABASE shop_db USING CATALOG $me:shop_catalog;
 INSERT INTO shop_prod.products (sku, name) VALUES ('A', 'Widget');
 `;
 }
@@ -2013,20 +2048,20 @@ function crossGroupSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (name string) ALLOW all IF true
 );
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE orders (
     customer string REFERENCES users.identities,
     label string
   ) ALLOW all IF true
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS (
-  TABLEGROUP users USING SCHEMA users_schema,
-  TABLEGROUP shop_prod USING SCHEMA shop BIND users => users
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS (
+  TABLEGROUP users USING SCHEMA $me:users_schema,
+  TABLEGROUP shop_prod USING SCHEMA $me:shop BIND users => users
 );
-CREATE DATABASE shop_db USING CATALOG shop_catalog;
+CREATE DATABASE shop_db USING CATALOG $me:shop_catalog;
 `;
 }
 
@@ -2036,7 +2071,7 @@ function gatedCapsSetupScript(): string {
 \\key create admin correct
 \\key create bob correct
 \\author admin
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2046,8 +2081,8 @@ CREATE SCHEMA users_schema BY $me AS (
     grantee string PUB
   ) ALLOW insert IF EXISTS (caps AS c WHERE c.label = 'manager' AND c.grantee = $author)
 );
-CREATE CATALOG user_catalog VERSION '1.0.0' AS (
-  TABLEGROUP user USING SCHEMA users_schema
+CREATE CATALOG $me:user_catalog VERSION '1.0.0' AS (
+  TABLEGROUP user USING SCHEMA $me:users_schema
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = $admin, publicKey = publicKey($admin)),
@@ -2055,7 +2090,7 @@ CREATE CATALOG user_catalog VERSION '1.0.0' AS (
       caps (label='manager', grantee=$me)
     )
 );
-CREATE DATABASE user_db USING CATALOG user_catalog;
+CREATE DATABASE user_db USING CATALOG $me:user_catalog;
 `;
 }
 
@@ -2066,11 +2101,11 @@ function gatedCrossGroupSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (name string) ALLOW all IF true,
   TABLE caps (label string PUB, grantee string PUB) ALLOW all IF true
 );
-CREATE SCHEMA doc_schema BY $me AS (
+CREATE SCHEMA $me:doc_schema AS (
   TABLE members (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2080,9 +2115,9 @@ CREATE SCHEMA doc_schema BY $me AS (
     label string
   ) ALLOW all IF true
 );
-CREATE CATALOG doc_catalog VERSION '1.0.0' AS (
-  TABLEGROUP users USING SCHEMA users_schema,
-  TABLEGROUP doc USING SCHEMA doc_schema
+CREATE CATALOG $me:doc_catalog VERSION '1.0.0' AS (
+  TABLEGROUP users USING SCHEMA $me:users_schema,
+  TABLEGROUP doc USING SCHEMA $me:doc_schema
     BIND users => users
     USING IDENTITIES members
     ALLOW UPDATE REF users IF EXISTS (users.caps WHERE label = 'manager' AND grantee = $author)
@@ -2090,7 +2125,7 @@ CREATE CATALOG doc_catalog VERSION '1.0.0' AS (
       members (keyId = $alice, publicKey = publicKey($alice))
     )
 );
-CREATE DATABASE doc_db USING CATALOG doc_catalog;
+CREATE DATABASE doc_db USING CATALOG $me:doc_catalog;
 INSERT INTO users.caps (label, grantee) VALUES ('manager', $me);
 `;
 }
@@ -2101,11 +2136,11 @@ function gatedBobManagerSetupScript(): string {
 \\key create alice correct
 \\key create bob correct
 \\author alice
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (name string) ALLOW all IF true,
   TABLE caps (label string PUB, grantee string PUB) ALLOW all IF true
 );
-CREATE SCHEMA doc_schema BY $me AS (
+CREATE SCHEMA $me:doc_schema AS (
   TABLE members (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2115,9 +2150,9 @@ CREATE SCHEMA doc_schema BY $me AS (
     label string
   ) ALLOW all IF true
 );
-CREATE CATALOG doc_catalog VERSION '1.0.0' AS (
-  TABLEGROUP users USING SCHEMA users_schema,
-  TABLEGROUP doc USING SCHEMA doc_schema
+CREATE CATALOG $me:doc_catalog VERSION '1.0.0' AS (
+  TABLEGROUP users USING SCHEMA $me:users_schema,
+  TABLEGROUP doc USING SCHEMA $me:doc_schema
     BIND users => users
     USING IDENTITIES members
     ALLOW UPDATE REF users IF EXISTS (users.caps WHERE label = 'manager' AND grantee = $author)
@@ -2126,7 +2161,7 @@ CREATE CATALOG doc_catalog VERSION '1.0.0' AS (
       members (keyId = $bob, publicKey = publicKey($bob))
     )
 );
-CREATE DATABASE doc_db USING CATALOG doc_catalog;
+CREATE DATABASE doc_db USING CATALOG $me:doc_catalog;
 INSERT INTO users.caps (label, grantee) VALUES ('manager', $bob);
 `;
 }
@@ -2135,14 +2170,14 @@ function capsSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA user BY $me AS (
+CREATE SCHEMA $me:user AS (
   TABLE caps (
     label string PUB,
     grantee identity PUB
   )
 );
-CREATE CATALOG user_catalog VERSION '1.0.0' AS ( TABLEGROUP user USING SCHEMA user );
-CREATE DATABASE user_db USING CATALOG user_catalog;
+CREATE CATALOG $me:user_catalog VERSION '1.0.0' AS ( TABLEGROUP user USING SCHEMA $me:user );
+CREATE DATABASE user_db USING CATALOG $me:user_catalog;
 INSERT INTO user.caps (label, grantee) VALUES ('manager', $me);
 `;
 }
@@ -2151,16 +2186,16 @@ function updateCatalogBindRetrySetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE products (
     sku string PUB READONLY,
     name string
   )
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA shop );
-CREATE DATABASE app USING CATALOG shop_catalog CREATORS ($me) BY $alice;
-ALTER SCHEMA shop AS (ADD COLUMN products.tag string NULL);
-ALTER CATALOG shop_catalog VERSION '1.1.0' AS ( UPDATE SCHEMA shop TO LATEST ON shop_prod ) BY $alice;
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA $me:shop );
+CREATE DATABASE app USING CATALOG $alice:shop_catalog CREATORS ($me) BY $alice;
+ALTER SCHEMA $me:shop AS (ADD COLUMN products.tag string NULL);
+ALTER CATALOG $alice:shop_catalog VERSION '1.1.0' AS ( UPDATE SCHEMA $alice:shop TO LATEST ON shop_prod ) BY $alice;
 `;
 }
 
@@ -2168,7 +2203,7 @@ function editorProjectionSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA users_schema BY $me AS (
+CREATE SCHEMA $me:users_schema AS (
   TABLE identities (
     keyId string PUB READONLY,
     publicKey string PUB READONLY
@@ -2178,21 +2213,21 @@ CREATE SCHEMA users_schema BY $me AS (
     grantee string PUB
   ) ALLOW all IF true
 );
-CREATE SCHEMA doc_schema BY $me AS (
+CREATE SCHEMA $me:doc_schema AS (
   TABLE pages (
     title string
   ) ALLOW insert IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author)
 );
-CREATE CATALOG editor VERSION '1.0.0' PARAMS (:manager identity) AS (
-  TABLEGROUP user USING SCHEMA users_schema
+CREATE CATALOG $me:editor VERSION '1.0.0' PARAMS (:manager identity) AS (
+  TABLEGROUP user USING SCHEMA $me:users_schema
     USING IDENTITIES identities
     WITH ROWS (
       identities (keyId = :manager, publicKey = publicKey(:manager)),
       caps (label='manager', grantee=:manager)
     ),
-  TABLEGROUP doc USING SCHEMA doc_schema BIND user => user USING IDENTITIES user.identities
+  TABLEGROUP doc USING SCHEMA $me:doc_schema BIND user => user USING IDENTITIES user.identities
 );
-CREATE DATABASE app USING CATALOG editor CREATORS ($me) WITH PARAMS (:manager = $me) BY $alice;
+CREATE DATABASE app USING CATALOG $alice:editor CREATORS ($me) WITH PARAMS (:manager = $me) BY $alice;
 `;
 }
 
@@ -2200,14 +2235,14 @@ function databaseSetupScript(): string {
     return `
 \\key create alice correct
 \\author alice
-CREATE SCHEMA shop BY $me AS (
+CREATE SCHEMA $me:shop AS (
   TABLE products (
     sku string PUB READONLY,
     name string
   )
 );
-CREATE CATALOG shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA shop );
-CREATE DATABASE app USING CATALOG shop_catalog;
+CREATE CATALOG $me:shop_catalog VERSION '1.0.0' AS ( TABLEGROUP shop_prod USING SCHEMA $me:shop );
+CREATE DATABASE app USING CATALOG $me:shop_catalog;
 INSERT INTO shop_prod.products (sku, name) VALUES ('A', 'Widget');
 `;
 }

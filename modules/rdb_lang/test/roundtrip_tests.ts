@@ -345,7 +345,7 @@ export const roundTripTests = {
     title: '[RDB_LANG:ROUNDTRIP] Lossless render / parse / compile',
     tests: [
         {
-            name: '[RT01] kitchen-sink CREATE SCHEMA round-trips (keywords, arithmetic, LIKE escapes, EXISTS aliasing, decimal(*, s))',
+            name: '[RT01] kitchen-sink CREATE SCHEMA $me:round-trips (keywords, arithmetic, LIKE escapes, EXISTS aliasing, decimal(*, s))',
             invoke: async () => {
                 const admin = await newIdentity();
                 const payload = await RSchemaImpl.create({
@@ -355,7 +355,7 @@ export const roundTripTests = {
                 assertTrue(valid.valid, `fixture must be valid: ${JSON.stringify(valid)}`);
                 const text = await assertCreateRoundTrip(payload, 'kitchen sink', contextOf(admin));
                 assertTrue(text.includes('decimal(*, 2)'), 'precision-less decimal renders with *');
-                assertTrue(text.includes(` BY #${admin.keyId}`), 'the author renders as the signer');
+                assertTrue(text.includes(`CREATE SCHEMA #${admin.keyId}:`) && !text.includes(' BY '), 'the author renders as the key of the name, and there is no BY');
                 assertTrue(text.includes("HASH ALGORITHM 'sha256'"), 'hash algorithm renders');
                 assertTrue(text.includes('EXISTS (users.identities AS i WHERE i.keyId = identities.keyId)'), 'same-named cross-group EXISTS is aliased');
             },
@@ -406,9 +406,9 @@ export const roundTripTests = {
                 const admin = await newIdentity();
                 const env = await createLangEnv({ vars: { admin, me: admin } });
                 await env.run(`
-                    CREATE SCHEMA s BY $admin AS (TABLE t (who identity, n integer) ALLOW all IF true);
-                    CREATE CATALOG c VERSION '1.0.0' PARAMS (:owner identity, :limit integer) AS (
-                      TABLEGROUP g USING SCHEMA s WITH ROWS (t (who = :owner, n = :limit))
+                    CREATE SCHEMA $admin:s AS (TABLE t (who identity, n integer) ALLOW all IF true);
+                    CREATE CATALOG $me:c VERSION '1.0.0' PARAMS (:owner identity, :limit integer) AS (
+                      TABLEGROUP g USING SCHEMA $me:s WITH ROWS (t (who = :owner, n = :limit))
                     );
                 `);
                 const catalog = await env.catalog('c');
@@ -427,7 +427,7 @@ export const roundTripTests = {
             },
         },
         {
-            name: '[RT05] ALTER SCHEMA round-trips its rules and NOTE',
+            name: '[RT05] ALTER SCHEMA $me:round-trips its rules and NOTE',
             invoke: async () => {
                 const base = kitchenSinkTables();
                 const added: TableDef = {
@@ -459,16 +459,16 @@ export const roundTripTests = {
             },
         },
         {
-            name: '[RT06] CREATE CATALOG round-trips (gates, identity provider, bindings, param rows, keyword names, seed)',
+            name: '[RT06] CREATE CATALOG $me:round-trips (gates, identity provider, bindings, param rows, keyword names, seed)',
             invoke: async () => {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA users_schema BY $dev AS (
+                    CREATE SCHEMA $dev:users_schema AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE caps (label string PUB READONLY, grantee identity PUB READONLY) ALLOW all IF true
                     );
-                    CREATE SCHEMA app_schema BY $dev AS (
+                    CREATE SCHEMA $dev:app_schema AS (
                       TABLE items (keyId identity PUB READONLY, flag boolean PUB READONLY, memo string NULL) ALLOW all IF true
                     );
                 `);
@@ -497,13 +497,13 @@ export const roundTripTests = {
                     bindings: { users: catalogGroupHash(usersDef) }, idProvider: 'users.identities', canDeploy, canObserve,
                 };
                 const payload = await RCatalogImpl.create({
-                    name: 'order', creators: [dev], author: dev, version: '1.0.0', note: "first -- it's",
+                    name: 'order', author: dev, version: '1.0.0', note: "first -- it's",
                     add: [usersDef, identityDef], params: [{ name: 'owner', type: 'identity' }], seed: 'catalog seed',
                 });
                 const text = await assertCreateRoundTrip(payload, 'catalog', env.lang, {
                     resolveSchemaName: (id) => (id === users.getId() ? 'users_schema' : id === app.getId() ? 'app_schema' : undefined),
                 });
-                assertTrue(text.startsWith('CREATE CATALOG "order"'), 'keyword catalog name is quoted');
+                assertTrue(text.startsWith(`CREATE CATALOG #${dev.keyId}:order `), 'a keyword is a plain path after a key');
                 assertTrue(text.includes('TABLEGROUP "identity" USING SCHEMA'), 'keyword group name is quoted');
                 assertTrue(text.includes('BIND users => users'), 'the binding names the definition');
                 assertTrue(text.includes('ALLOW DEPLOY IF'), 'the deploy gate renders');
@@ -516,7 +516,7 @@ export const roundTripTests = {
                 const dev = await newIdentity();
                 const env = await createLangEnv({ vars: { dev, me: dev } });
                 await env.run(`
-                    CREATE SCHEMA users_schema BY $dev AS (
+                    CREATE SCHEMA $dev:users_schema AS (
                       TABLE identities (keyId string PUB READONLY, publicKey string PUB READONLY) IDENTITY PROVIDER ALLOW insert IF true,
                       TABLE caps (label string PUB READONLY, grantee identity PUB READONLY) ALLOW all IF true
                     );
@@ -535,7 +535,7 @@ export const roundTripTests = {
                     ],
                 };
                 const payload = await RCatalogImpl.create({
-                    name: 'app', creators: [dev], author: dev, version: '1.0.0',
+                    name: 'app', author: dev, version: '1.0.0',
                     add: [usersDef],
                     files: [
                         { name: 'media', bindings: { users: usersHash }, idProvider: 'users.identities', canWrite: writers },

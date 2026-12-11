@@ -14,9 +14,8 @@ One catalog, one repository, every release present as a file. `rpack` walks up f
   "key": "dev",
   "registry": "../registry",
   "imports": {
-    "hhs:comments": {
+    "$mb:hhs/comments": {
       "schema": "<schema id>",
-      "signer": "<key id>",
       "versions": { "1.1.0": "<entry hash>" }
     }
   },
@@ -27,7 +26,20 @@ One catalog, one repository, every release present as a file. `rpack` walks up f
 }
 ```
 
-`key` is a label in the developer's keystore (`~/.rdb/keys.json`, or `RDB_KEYSTORE`, or `--keystore`). `registry` is optional and is resolved relative to the repository. `imports` holds each vendored schema to its id and to the key that signs its releases, and locks each imported version to its entry. `released` maps a folder name to the release file it produced, without the `.rpack` suffix. Any other field is refused, so a typo does not pass for a setting. `kind` is omitted for a catalog; a schema repository sets `"kind": "schema"`. Both have a `key`.
+`key` names the key that signs the repository's releases, as the repository's `publishers.json` names it. `registry` is optional and is resolved relative to the repository. `imports` holds each vendored schema, under the name its sources write, to its id, and locks each imported version to its entry. The key that signs an import is the key of its name. `released` maps a folder name to the release file it produced, without the `.rpack` suffix. Any other field is refused, so a typo does not pass for a setting. `kind` is omitted for a catalog; a schema repository sets `"kind": "schema"`. Both have a `key`.
+
+`publishers.json`, beside `rpack.json`, is the names the repository's sources give to keys:
+
+```json
+{
+  "dev": "<key id>",
+  "mb": "<key id>"
+}
+```
+
+A name is an identifier, and a key has one name in a file. `rpack init` writes the repository's own key there under its keystore label, `rpack import` adds the name of an import's publisher once it is confirmed, and `rpack publisher add|remove|list` edits it. A developer has a file of the same format beside their keystore (`~/.rdb/publishers.json`, following `--keystore` and `RDB_KEYSTORE`), for their own names of other people's keys, which `rkeys publisher` edits.
+
+`KeyDirectory` (`keys.ts`) is the names a command goes by: the repository's, then the developer's, then the keystore's labels. `get(label)` is what a name means and `byId(keyId)` what a key is called, each the first found in that order. A name the repository gives to another key than the developer does is the repository's, and `warnings` says so. `held(keyId)` is the keystore's record of a key, with the label it has there: releases are signed by the key `publishers.json` gives `key`, unlocked under whatever label the keystore holds it. A key the repository names and the keystore lacks is known by its id; its public key, where a source writes one, is taken from what the key signed, the repository's releases and its imports (`publicKeysIn`). Before a source is read, `checkNames` refuses a `$name` that is not the repository's.
 
 A work folder is named after its version, `2.0.0`, or `2.0.0-8b21` when two releases share a version. Renaming one is `git mv`.
 
@@ -46,7 +58,10 @@ rpack [-C <dir>] [--keystore <path>] <command>
   init [--schema] <name> [--key <label>]
   new <version> [--base <release> [+ <release>]...]
   set base <release> [+ <release>]... [--force]
-  import <schema> [<version>] [--registry <dir|url>] [--force]
+  import <key>:<path>[#<schema id>] [<version>] [--registry <dir|url>] [--force] [--yes]
+  publisher add <name> [<key id>] [--registry <dir|url>]
+  publisher remove <name>
+  publisher list
   status
   build
   stage [--passphrase-stdin]
@@ -54,11 +69,13 @@ rpack [-C <dir>] [--keystore <path>] <command>
   publish [<version>] [--registry <dir>] [--force]
   index [--registry <dir>]
   log
-  verify <file>
+  list [<key> | <key>:<path>] [--registry <dir|url>]
+  verify (<file> | <key>:<path> [<version>] [--registry <dir|url>])
+  inspect (<file> | <key>:<path> [<version>] [--registry <dir|url>])
   export <store.db> <catalog> [<version>] [--out <dir>]
 ```
 
-`init` makes the current folder a repository. `new`, `publish`, and `log` run anywhere in it. `set base`, `import`, `status`, `build`, `stage`, and `release` run inside a version folder. `verify` and `export` need no repository. `status` and `build` exit 1 on a refusal. `verify` prints the summary, or the problems, and exits 1. `export` writes a release made by hand in the `rdb` REPL to `<dir>/<name>-<version>-<tag>.rpack`, defaulting to `./releases`.
+`init` makes the current folder a repository. `new`, `publish`, `publisher` and `log` run anywhere in it. `set base`, `import`, `status`, `build`, `stage`, and `release` run inside a version folder. `list`, `verify`, `inspect` and `export` need no repository. `status` and `build` exit 1 on a refusal. `verify` prints the summary, or the problems, and exits 1. `export` writes a release made by hand in the `rdb` REPL to `<dir>/<name>-<version>-<tag>.rpack`, defaulting to `./releases`. A name on a command line is a key and a path, `mb:hhs/comments`: the `$` may be left out, since a shell would expand it, and `#9c1f:hhs/comments` gives the key by the start of its id.
 
 `rpack new` refuses an existing folder, a version already released, and a version that is not above every parent. The default parents are the releases below this version that are not in the past of another release. `--base` names them explicitly, which is how a lower release is left out on purpose. The draft then warns about those left-out releases.
 
@@ -164,9 +181,9 @@ Export takes the catalog entries in the release's causal past. For each schema t
 
 Install is the synchronizer's apply sequence without the network. A missing root is created after checking that the factory computes the recorded id. Each missing entry has its hash recomputed from the payload and predecessors, then `validatePayload`, then `applyPayload`. A mismatch is rejected before the DAG is touched. Entries already present are skipped, so installing twice does nothing. A catalog needs its schemas present first.
 
-`verify` checks the format, installs into a fresh in-memory replica, checks that the manifest's catalog, version, parents, and note match what was installed, and summarizes the release. That replica uses SHA-256, so a catalog with another hash algorithm cannot be verified yet. The summary shows a schema by its line: `hhs:comments 1.1.0` on the schema's own, and a fork by its name, its version and what it is on, `blog:comments 1.1.1, on hhs:comments 1.1.0`. An entry with a base and no rules reads as its base.
+`verify` checks the format, installs into a fresh in-memory replica, checks that the manifest's catalog, version, parents, and note match what was installed, and summarizes the release. That replica uses SHA-256, so a catalog with another hash algorithm cannot be verified yet. The summary shows a schema by the name it is under there: `$mb:hhs/comments 1.1.0` on the schema's own, and a fork by its name, its version and what it is on, `$dev:blog/comments 1.1.1, on $mb:hhs/comments 1.1.0` (`schema_line.ts`). A key is shown by the reader's name for it (`ReportOptions.labels`), and by the start of its id when there is none: a file carries no names. An entry with a base and no rules reads as its base.
 
-`inspect` lists what a file holds (`inspect.ts`). The rows are read from the file: for each schema, its create and its entries with the version, the fork name or the schema's, the signer, the base and the note each payload states. Then the file is installed as `verify` installs it, and each schema says where the file ships it and which entries are discarded there (`liveEntryHashes`). A file that does not verify is still listed, with the problem and nothing said of what is in effect.
+`inspect` lists what a file holds (`inspect.ts`). The rows are read from the file: for each schema, its create and its entries with the version, the name each is under (its signer and its path), the base and the note each payload states. Then the file is installed as `verify` installs it, and each schema says where the file ships it and which entries are discarded there (`liveEntryHashes`). A file that does not verify is still listed, with the problem and nothing said of what is in effect. Both commands take a file, or a name and a version, which `readReleaseNamed` finds in the registry.
 
 The tag in the file name is the first eight hex digits of the release hash. Hashes are standard base64, and `/` and `+` are not safe in file names.
 
@@ -217,7 +234,8 @@ A shared schema needs a history that is not any one catalog's, and a file an app
 
 ```
 comments/
-  rpack.json          { "kind": "schema", "name": "hhs:comments", "key": "alice", "released": { ... } }
+  rpack.json          { "kind": "schema", "name": "hhs/comments", "key": "alice", "released": { ... } }
+  publishers.json     { "alice": "<key id>" }
   releases/           hhs_comments-1.0.0-4a19b20c.rpack
   work/1.0.0/
     version.json
@@ -245,7 +263,7 @@ A schema `.rpack` file has `manifest.kind` set to `"schema"` and carries the sch
   "format": 2,
   "manifest": {
     "kind": "schema",
-    "name": "hhs:comments",
+    "name": "hhs/comments",
     "schema": "<schema id>",
     "parents": ["<1.0.0 entry hash>"],
     "release": "<entry hash>",
@@ -255,7 +273,7 @@ A schema `.rpack` file has `manifest.kind` set to `"schema"` and carries the sch
   "objects": [
     {
       "id": "<schema id>",
-      "create": { "action": "create", "name": "hhs:comments", "version": "1.0.0", "tables": [], "author": "...", "authorKey": "...", "signature": "..." },
+      "create": { "action": "create", "name": "hhs/comments", "version": "1.0.0", "tables": [], "author": "...", "authorKey": "...", "signature": "..." },
       "entries": [
         { "hash": "<entry hash>", "prevs": ["<schema id>"], "payload": { "action": "schema-update", "version": "1.1.0", "migration": [], "author": "...", "authorKey": "...", "signature": "..." } }
       ]
@@ -266,7 +284,9 @@ A schema `.rpack` file has `manifest.kind` set to `"schema"` and carries the sch
 
 `release` is an entry of the schema, the create for the first release. No file carries a signature of its own. An entry's signature covers its place in the history, so the one on a release covers everything below it, and a signature over the file would be lost as soon as the entries are installed in a catalog. `verify` installs the object in a fresh replica, which recomputes every hash and checks every signature, then checks the manifest against the released entry: its name (the entry's fork name, or the schema's), its version, its predecessors and its note. It reports who signed the release.
 
-In a file name, `:` in the schema name becomes `_`, so `hhs:comments` at `1.0.0` is `hhs_comments-1.0.0-4a19b20c.rpack`. Lookup uses the manifest, not the file name. Replacing `:` with `_` is not reversible on its own.
+In a file name in `releases/`, `/` in the path becomes `_`, so `hhs/comments` at `1.0.0` is `hhs_comments-1.0.0-4a19b20c.rpack`. Lookup uses the manifest, not the file name.
+
+A schema repository whose source imports a schema releases a fork of it (`isForkSource`, `readForkSource`, `draftForkRelease` in `schema_pack.ts`). Its `target-schema.sql` is one `IMPORT SCHEMA` and the `ALTER SCHEMA ... FORK TO $me:<name>` statements on it, `rpack import` runs in it and locks the one schema it forks, and a release is placed by `planImport`, the code that places a catalog's fork of an import, with the repository's earlier releases as the pins. The entry is written at the folder's version, with the fork's path as its `name`. The release file holds the imported schema's create and entries too, so `ReleasedSchemas` counts as the repository's releases the entries that are not in its imports, and a release's parents are the nearest of those below it. A fork's source is its rules, which no release holds as text, so `rpack new` starts a folder from the source its highest parent was released with.
 
 ## The registry
 
@@ -275,35 +295,35 @@ Publish and pull need a place both tools can read without a service. The registr
 ```
 <registry>/
   index.json
-  hhs/comments/hhs_comments-1.1.0-91e03d12.rpack
-  editor/editor-1.0.0-c09e77f1.rpack
+  9c1f…e2a0/hhs/comments/a1b2…77c0/comments-1.1.0-91e03d12.rpack     <key id>/<path>/<object id>/
+  4e12…77b3/editor/c3d4…19fa/editor-1.0.0-c09e77f1.rpack
 ```
 
 `rpack` resolves it from `--registry`, then `$HHS_REGISTRY`, then `rpack.json`'s `registry` relative to the repository, then `~/.hhs/registry`. `rhost` uses the flag, then `$HHS_REGISTRY`, then `~/.hhs/registry`. It has no `rpack.json`. Any of them may be a URL, `http://` or `https://`, where the registry is only read: `rpack import`, `rhost init --catalog` and `rhost update --pull`. `rpack publish` and `rpack index` write into a folder, and refuse a URL, saying what named it. `rdb_tools/src/rpack/registry_location.ts` resolves the location for both tools.
 
-`rpack publish` verifies the named release, or every release in `released` when the name is omitted, and copies the file to `<registry>/<name with colons as slashes>/`. It refuses a directory that already holds the other kind, schema or catalog, or another catalog or schema id under that name. A schema name also keeps the key that signs its releases, which is the signer of the highest release the registry holds of it: a release the registry does not hold yet and that another key signed is refused. A re-release makes files the registry cannot hold beside the old ones: a version at another hash, or, when a first release was made again, another catalog or schema under the name. `publish` refuses those, naming every file in the way. `publish --force` writes the new files and then removes the old ones, in that order, and says which. With a version named it replaces that version alone; without one it replaces every released version, which is what a re-release needs. With `--force` a release by another key is taken too, and a higher version then makes its signer the name's, which is how a schema moves to a new key.
+`rpack publish` verifies the named release, or every release in `released` when the name is omitted, and copies the file to `<key id>/<path>/<object id>/<last segment>-<version>-<tag>.rpack`: the key that signed the release (a schema's signer, a catalog's author), its path, and the id of its schema or catalog, the ids in lowercase hex (`packageDir`, `registryFileName`). Nothing there can be in another package's way. What it refuses is the same version at another hash in that folder, a re-release: `publish --force` writes the new file and then removes the old one, in that order, and says which. Another object under the same key and path has its own folder: a first release made again, or one key's forks of two schemas that share a path. The publish then says the name is of several objects, and a reader adds the start of the id after the name (`mb:hhs/comments#a1b2`). A fork is filed under its own key, with the id of the schema it forks.
 
-`index.json` lists what the registry holds, so it can be read where a folder can't be listed. `buildRegistryIndex` walks the registry from its root, into every folder whose name is a name segment, and reads each `.rpack`. A file is listed only at the path its manifest gives, `<name with colons as slashes>/<name>-<version>-<tag>.rpack`. One that doesn't parse, sits elsewhere, or is of another kind, catalog or schema than its package's other files is left out with a warning. A catalog package has its catalog's id. A schema package has its schema's id and its signer, the key its highest release says signed it. Each release has its version, hash, parents, file and note. A schema release adds its tables: the create's, then those the entries in the file add, drop and restore, read from the file without resolving the schema. A catalog release adds the schemas it carries. Packages are ordered by name and releases by version then hash, so the same files give the same bytes. `rpack publish` rewrites the index after its writes and removals, and `rpack index [--registry <dir>]` rebuilds it on demand, in a repository or out of one. `parseRegistryIndex` refuses an index whose `file` is not the path the name, version and hash give, so an index can't point a reader anywhere else.
+`index.json` lists what the registry holds, so it can be read where a folder can't be listed. `buildRegistryIndex` walks the registry from its root and reads each `.rpack`. A file is listed only where its signer, its path and its object place it. One that doesn't parse or sits elsewhere, another key's folder included, is left out with a warning. The signer is read from the file and not checked: the index decides nothing, and a reader verifies each file it takes. A package is a key, a path, a kind and an object id, and format 3 lists packages as an array, since a path alone is no longer a key. Each release has its version, hash, parents, file and note. A schema release adds its tables: the create's, then those the entries in the file add, drop and restore, read from the file without resolving the schema. A catalog release adds the schemas it carries. Packages are ordered by key, path and object, and releases by version then hash, so the same files give the same bytes. `rpack publish` rewrites the index after its writes and removals, and `rpack index [--registry <dir>]` rebuilds it on demand, in a repository or out of one. `parseRegistryIndex` refuses an index whose `file` is not the path the package, version and hash give, so an index can't point a reader anywhere else. `listRegistry` prints the index by name for `rpack list`.
 
 `HttpRegistry` reads a registry at a base URL with plain `GET`s: `index()`, `read(path)` (undefined on a 404), and `list(dir)` answered from the index. Those two are `RegistryReader`, the part of `RpackProject` that `importSchemaFromRegistry` and `resolveCatalogInRegistry` take. `readRelease(name, version?)` fetches a release and refuses a file whose manifest isn't the package, kind, version and hash the index names. It does not verify the content: installing does. A request that gets no response throws with the URL and the reason. Publishing to a URL is not supported.
 
 Given a URL, the tools run on an `HttpRegistry` the code they run on a folder. They fetch every release file of the one package asked for, choose among them, and verify the chosen one; `update --pull` checks descent on the files themselves. The index says which files exist and decides nothing else. Choosing from the index and fetching one file would save requests once a package has many releases, and is not done. The tools give each request 30 seconds. `rhost init --catalog` writes the release it resolved into a temporary file for `initApp`, whether it came from a folder or a URL.
 
-`rpack import` runs in a catalog version folder. It finds the schema in the registry, the highest version when none is named, and refuses a catalog file. It verifies the file, copies it into `imports/`, records the schema's id and its signer under `imports[schema]` with the version's entry hash, and inserts or updates `IMPORT SCHEMA` in `target-catalog.sql`. A name already held to another schema or another signer is refused before anything is written; `import --force` takes the new one, and another schema replaces every version of the old. Importing a version that descends from one already listed replaces the ancestor. Importing a concurrent branch lists both versions. A version already locked at another hash is refused before anything is written. `import --force` replaces that version's lock and its copy in `imports/`, which is how a catalog takes a re-released schema. It warns about any other locked copy made on the old history, which needs `import --force` too, and a catalog already released on the old one is then re-released itself. A catalog left on a mix of the two histories does not build, and its re-release writes nothing.
+`rpack import` runs in a version folder, a catalog's, or a schema repository's that is to release a fork. It resolves the name's key (`registryName`: a name of the repository's or the developer's, or the start of a key id among the keys the registry has), finds the schema in the registry under that key and path, the highest version when none is named, and refuses a catalog file. It verifies the file and that the key in the name signed it, copies it into `imports/` as `<name>-<version>-<tag>.rpack` with the name's key and path joined by `_` (`mb_hhs_comments-1.1.0-91e03d12.rpack`), records the schema's id under `imports[name]` with the version's entry hash, and inserts or updates `IMPORT SCHEMA` in the source, whichever way the statement there writes the key. A name the repository's publishers lack is added once `confirm` says so, and the import fails on a no or with nobody to ask. A name already held to another schema is refused before anything is written; `import --force` takes the new one, which replaces every version of the old. Importing a version that descends from one already listed replaces the ancestor. Importing a concurrent branch lists both versions. A version already locked at another hash is refused before anything is written. `import --force` replaces that version's lock and its copy in `imports/`, which is how a catalog takes a re-released schema. It warns about any other locked copy made on the old history, which needs `import --force` too, and a catalog already released on the old one is then re-released itself. A catalog left on a mix of the two histories does not build, and its re-release writes nothing.
 
-`rhost init --catalog <name> [--version <v>]` resolves a catalog file the same way, refuses a schema, copies it into `catalogs/`, asks for any parameter the flags leave out, and writes `app.json`. Identity parameters default to `$me`. `rhost init --release <file>` copies the given files and writes no keys.
+`rhost init --catalog <key>:<name> [--version <v>]` resolves a catalog file the same way, refuses a schema, copies it into `catalogs/`, asks for any parameter the flags leave out, and writes `app.json`. The key is a name of the developer's, or of the repository the app folder is in, or the start of its id, which a device with no names uses. Identity parameters default to `$me`. `rhost init --release <file>` copies the given files and writes no keys.
 
-`rhost update --pull` looks for a release of the same catalog id that descends from the one installed, copies the newest such file into `catalogs/`, and then runs the update. Without `--major` the candidates stay within the major already shipped.
+`rhost update --pull` looks in the folder of the catalog it has, its author's key, its path and its id, all read from the release file in `catalogs/`, for a release that descends from the one installed, copies the newest such file into `catalogs/`, and then runs the update. Without `--major` the candidates stay within the major already shipped.
 
 ## Forks of an import
 
-An imported schema's entries are its author's, and a catalog installs them as they are. What the catalog changes in it is a fork: one entry in the same schema object, signed with the release's key, with the fork's name and the imported versions as its base. `fork.ts` places an import in a release, and its header states the rules.
+An imported schema's entries are its author's, and a catalog installs them as they are. What the catalog changes in it is a fork: one entry in the same schema object, signed with the release's key, under a name of the catalog's own, with the imported versions as its base. The import and the fork are two names of one object in the catalog's model (`model.ts`: a fork has `of`, the name it is a fork of), and each group keeps the name its source gives it. `fork.ts` places one name in a release, and its header states the rules.
 
 ### What the source may say
 
-`IMPORT SCHEMA <name> VERSION '<v1>' [, '<v2>', ...];` stands before `CREATE CATALOG`. Each version is a vendored file. `readSource` installs them in the scratch replica as they are. They have to be releases of one schema, and no listed version may be in the past of another. The view at the listed heads is the upstream state.
+`IMPORT SCHEMA <name> VERSION '<v1>' [, '<v2>', ...];` stands before `CREATE CATALOG`. The name carries its key, as every name does. Each version is a vendored file. `readSource` installs them in the scratch replica as they are. They have to be releases of one schema, and no listed version may be in the past of another. The view at the listed heads is the upstream state. A source may import a schema and a published fork of it, which are two names of one object.
 
-`ALTER SCHEMA <name> FORK TO <fork> AS (...)` after an import states how the fork differs from that state. It is legal only for an imported name, and `FORK TO` is required whatever key signs the release. An inline schema is edited in its `CREATE SCHEMA`; a reset of an inline schema goes in `upgrade-manual.sql`, which does not alter an import. The statement takes no `VERSION`, `PARAMS`, `NOTE`, `BY`, `AT` or `BASE`. Several statements on one import name one fork, and their rules run in file order. `readSource` compiles the rules against the upstream state and applies them on top of it under a stand-in key; the result is the schema the catalog wants. The runtime is not shown these statements. `SET FOREIGN KEYS` and `SET ALLOW RULES` replace the whole slot of that table on top of upstream.
+`ALTER SCHEMA <name> FORK TO <fork> AS (...)` after an import states how the fork differs from that state. It is legal only for an imported name, `FORK TO` is required, and the fork's name is under the repository's key, which signs it. A group that is to run the fork names it, `USING SCHEMA <fork>`, and one that names the import runs the import: forking moves no group, and a fork that no group names is refused. An inline schema is edited in its `CREATE SCHEMA`; a reset of an inline schema goes in `upgrade-manual.sql`, which does not alter an import. The statement takes no `VERSION`, `PARAMS`, `NOTE`, `BY`, `AT` or `BASE`. Several statements on one import name one fork, and their rules run in file order. `readSource` compiles the rules against the upstream state and applies them on top of it under a stand-in key; the result is the fork the catalog wants. The runtime is not shown these statements: it resolves each name a group gives through the pins `readSource` hands it. `SET FOREIGN KEYS` and `SET ALLOW RULES` replace the whole slot of that table on top of upstream.
 
 A `RESTORE` among the rules changes nothing there: on the upstream state nothing is dropped. It says that what an earlier release of the fork dropped or reset is to come back, and the release decides whether anything does. A `BACKFILL` is encoded as a value of upstream's column.
 
@@ -311,11 +331,11 @@ If `ADD COLUMN t.c` fails because `t.c` is already in the upstream tables, the m
 
 ### How an import is placed
 
-The draft installs the imported files into the released replica (`Released.import`). No release changes: a release reads a schema at the versions it pins, and the new entries are above or beside them.
+The draft installs the imported files into the released replica (`Released.import`). No release changes: a release reads a schema at the versions it pins, and the new entries are above or beside them. Each name is placed on its own, the import and the fork alike, with the pins the parents have for the groups that now run that name (`pinnedFor` in `draft.ts`). A group may move from one name of a schema object to another, and brings its pin, so its schema never moves back.
 
 - **The position.** A pin never moves back, so the release starts from the minimal cover of the parents' pin and the imported heads. A schema the parents do not have starts from the imported heads.
 - **No rules.** The catalog is on the imported versions alone. The position is pinned as it is when no live entry of it lies outside the imported versions' past. Otherwise the release writes an entry on the position with the imported heads as its base and no rules. That is a merge back when the entries left behind are a fork's, and it is also how a catalog leaves an upstream branch its parents were on.
-- **Rules.** The release writes the fork's entry on the position: the rules, the `FORK TO` name, and the imported heads as its base, left out when they are the whole position. It writes nothing when nothing new is imported and the parents' pin already has that schema under that name.
+- **Rules.** The release writes the fork's entry on the position: the rules, the fork's path, and the imported heads as its base, left out when they are the whole position. It writes nothing when nothing new is imported and the parents' pin already has that schema under that name.
 - **Restores.** `previewUpdate` says what the fork's rules would bring back at the position. Each such table or column needs a `RESTORE` in the source, which the entry then carries; a restore that brings nothing back is left out. With none, the release is refused and names it: a source that stopped dropping something, or a merge of a fork that is not mergeable.
 - **The version** is the next patch above the highest version at the position. No range is reserved.
 - **The verdict is the schema's.** The entry is tried with `previewUpdate` before anything is signed, so what the schema refuses is refused in the draft, with its reason: a required column restored without a backfill, or a merge that would adopt a foreign key.
@@ -329,7 +349,7 @@ The draft also carries, for an imported schema:
 
 `produceRelease` signs the entry with `updateSchema`, passing the name, the base and the release's note, and checks the result by the model: the resolved tables and parameters at the published pin equal `target-catalog.sql`. A resolved column also carries its backfill, which is no part of its definition, so `tablesOf` leaves it out wherever `rpack` compares definitions.
 
-`build/update.sql` lists each import with the entries it is taken at, so a re-imported version makes another release, and shows an entry on an import with its base: `ALTER SCHEMA hhs:comments FORK TO blog:comments VERSION '1.1.1' BASE {#9c1f...} AS (   -- base: hhs:comments 1.1.0`.
+`build/update.sql` lists each import with the entries it is taken at, so a re-imported version makes another release, and shows an entry on an import with its base: `ALTER SCHEMA $mb:hhs/comments FORK TO $dev:blog/comments VERSION '1.1.1' BASE {#9c1f...} AS (   -- base: $mb:hhs/comments 1.1.0`. Names are written as the repository's publishers have them, and a key with no name there by its whole id.
 
 ### Merging parents that imported different heads
 
@@ -382,7 +402,7 @@ This is the device side of the three decisions. Network settings, file-mount lay
 Commands act on the application in the current folder, or `--app`. From a host folder, a command with no host name acts on that host. `create` and `join` name a new host `default` when none is given. `remove` always takes the name.
 
 ```
-rhost init (--release <file>... | --catalog <name> [--version <v>] [--registry <dir|url>]) [--param <name>=<value>]...
+rhost init (--release <file>... | --catalog <key>:<name> [--version <v>] [--registry <dir|url>]) [--param <name>=<value>]...
 rhost create [<host>] [--catalog <c>] [--name <n>] [--key <label>] [--passphrase-env <VAR>] [--mesh <json>|@<file>]
 rhost join <database-id> [<host>] [the same host options]
 rhost remove <host>
@@ -435,7 +455,7 @@ rhost_browser             IndexedDB, browser mesh, origin-private files, Web Loc
 rhost_client_browser      other tabs, over a BroadcastChannel
 ```
 
-The producer is `modules/rpack/src`: `project.ts` (the `rpack.json` shape), `model.ts` (the catalog model), `source.ts` (reading `target-catalog.sql`, including imports and their forks), `fork.ts` (placing an import in a release, and the fork report), `schema_line.ts` (how a schema version is shown), `schema_pack.ts` (schema repositories), `released.ts` (the installed release files), `schema_diff.ts` and `catalog_diff.ts`, `draft.ts`, `format_draft.ts`, `produce.ts`, `write_source.ts`, `commands.ts`, `format.ts`, `export.ts`, `install.ts`, `verify.ts`, `registry.ts`. The file-system project and `stage` are `rdb_tools/src/rpack`. Callers pass an `RpackProject` and a `KeyVault`. A schema repository reads the vault only to release.
+The producer is `modules/rpack/src`: `project.ts` (the `rpack.json` and `publishers.json` shapes), `names.ts` (a name as text), `keys.ts` (the names a command goes by, and the stand-ins), `model.ts` (the catalog model), `source.ts` (reading `target-catalog.sql`, including imports and their forks), `fork.ts` (placing an import in a release, and the fork report), `schema_line.ts` (how a schema version is shown), `schema_pack.ts` (schema repositories, and those that release a fork), `released.ts` (the installed release files), `schema_diff.ts` and `catalog_diff.ts`, `draft.ts`, `format_draft.ts`, `produce.ts`, `write_source.ts`, `commands.ts`, `format.ts`, `export.ts`, `install.ts`, `verify.ts`, `inspect.ts`, `registry.ts`, `http_registry.ts`. The file-system project, the publishers file beside the keystore and `stage` are `rdb_tools/src/rpack`. Callers pass an `RpackProject`, a `KeyVault`, and the developer's publishers. A schema repository reads the vault only to release.
 
 ```ts
 const project = new MemoryProject();
