@@ -17,7 +17,7 @@
 // its author's, so its entries are in the fork's release files too: the
 // repository's releases are the entries that are not its imports'.
 
-import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
+import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
 import { createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
 import { json } from "@hhs3/json";
 import { version as versionOf } from "@hhs3/mvt";
@@ -70,6 +70,8 @@ export function readSchemaSource(
     expectedKey: string,
     file = SCHEMA_SOURCE_FILE,
     expectedVersion?: string,
+    // The id of that key: with it, the name may give the key by its id.
+    expectedKeyId?: KeyId,
 ): ReadSchemaSource {
     const parsed = parseScript(text);
     if (!parsed.ok) {
@@ -99,10 +101,16 @@ export function readSchemaSource(
             where: whereOf(file, stmt.span),
         });
     }
-    // The schema is under the key that signs its releases: rpack.json's.
-    if (stmt.nameKey === undefined || stmt.nameKey.kind !== 'variable' || (stmt.nameKey.name !== expectedKey && stmt.nameKey.name !== 'me')) {
+    // The schema is under the key that signs its releases: rpack.json's, by
+    // its name, as $me, or by its id.
+    const key = stmt.nameKey;
+    const underOwnKey = key !== undefined && (key.kind === 'variable'
+        ? key.name === expectedKey || key.name === 'me'
+        : expectedKeyId !== undefined && expectedKeyId.startsWith(key.prefix));
+    if (!underOwnKey) {
         issues.push({
-            message: `${file} creates a schema under another key than rpack.json's, which signs its releases: write $${expectedKey}:${expectedName} or $me:${expectedName}`,
+            message: `${file} creates a schema under another key than rpack.json's, which signs its releases: write $${expectedKey}:${expectedName} or $me:${expectedName}`
+                + `${expectedKeyId !== undefined ? `, or give the key by the start of its id, #${expectedKeyId.slice(0, 8)}:${expectedName}` : ''}`,
             where: whereOf(file, stmt.span),
         });
     }

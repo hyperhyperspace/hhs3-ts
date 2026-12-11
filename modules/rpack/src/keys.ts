@@ -155,7 +155,8 @@ export class KeyDirectory {
 // every stand-in key id and public key to the real one. `aliases` are the
 // other names of those keys, each with its stand-in's key id, and `unknown`
 // the stand-in public keys of the keys known by their id alone, by name:
-// nothing can be made of those.
+// nothing can be made of those. `standIn` is the stand-in's key id for a real
+// one, for a name that gives its key by its id.
 export type StandIns = {
     vault: MemoryKeyVault;
     passphrase: string;
@@ -163,6 +164,7 @@ export type StandIns = {
     aliases: [string, KeyId][];
     unknown: Map<string, string>;
     identity(label: string): OwnIdentity;
+    standIn(keyId: KeyId): KeyId | undefined;
 };
 
 const STAND_IN_PASSPHRASE = 'stand-in';
@@ -200,6 +202,7 @@ export async function createStandIns(keys: KeyDirectory): Promise<StandIns> {
             if (identity === undefined) throw new Error(`no stand-in for '${label}'`);
             return identity;
         },
+        standIn: (keyId) => byKeyId.get(keyId)?.keyId,
     };
 }
 

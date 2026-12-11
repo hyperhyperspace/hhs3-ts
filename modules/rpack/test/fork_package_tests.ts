@@ -4,7 +4,7 @@
 import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import {
-    buildVersion, importSchema, initProject, logReleases, newVersion, publishRelease, releaseVersion, statusOf,
+    buildVersion, importSchema, initProject, logReleases, newVersion, publishRelease, releaseVersion, setBase, statusOf,
     type RpackContext,
 } from "../src/commands.js";
 import { parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
@@ -13,6 +13,7 @@ import { KeyDirectory } from "../src/keys.js";
 import { MemoryProject, parsePublishers, parseRpackConfig, SCHEMA_SOURCE_FILE, SOURCE_FILE, workPath } from "../src/project.js";
 import { hexOf, parseRegistryIndex } from "../src/registry.js";
 import { Released } from "../src/released.js";
+import { ReleasedSchemas } from "../src/schema_pack.js";
 import { verifyRelease } from "../src/verify.js";
 import { devKeys, expectThrows, PASSPHRASE, type DevKeys } from "./fixtures.js";
 
@@ -35,6 +36,40 @@ async function upstream(dev: DevKeys, registry: MemoryProject): Promise<string> 
 }
 
 const errorLines = (err: unknown) => ((err as { lines?: string[] }).lines ?? [String(err)]).join('\n');
+
+// A fork's source: mb's comms/chat at `version`, and the rules sb's fork puts on it.
+const forkSource = (version: string, rules: string[]) =>
+    `IMPORT SCHEMA $mb:comms/chat VERSION ${version.split('+').map((v) => `'${v}'`).join(', ')};\n\nALTER SCHEMA $mb:comms/chat FORK TO $sb:comms/chat AS (\n${rules.join(',\n')}\n);\n`;
+const FLAGGED = '  ADD COLUMN messages.flagged boolean DEFAULT false';
+const PINNED = '  ADD COLUMN messages.pinned boolean DEFAULT false';
+const ARCHIVED = '  ADD COLUMN messages.archived boolean DEFAULT false';
+
+// sb's repository, which releases a fork of mb's comms/chat. `release` starts a
+// version on `base`, imports mb's `imported` into it, writes `rules` and
+// releases it. `columns` reads the columns of messages at a release.
+async function forkRepository(dev: DevKeys, registry: MemoryProject) {
+    const project = new MemoryProject();
+    const ctx: RpackContext = { project, vault: dev.vault };
+    const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+    await initProject(project, 'comms/chat', 'sb', { kind: 'schema', keyId: dev.keys.get('sb')!.keyId });
+    const imports = (version: string, folder: string) => importSchema(project, registry, folder, 'mb:comms/chat', version, { keys: dev.keys, confirm: async () => true });
+    const release = async (version: string, imported: string, rules: string[], base?: string[]) => {
+        await newVersion(ctx, version, base !== undefined ? { base } : {});
+        await imports(imported, version);
+        await project.write(workPath(version, SCHEMA_SOURCE_FILE), forkSource(imported, rules));
+        return releaseVersion(ctx, version, unlock);
+    };
+    const filesIn = (dir: string) => [...project.files].filter(([path]) => path.startsWith(`${dir}/`)).map(([, text]) => parseSchemaReleaseFile(text));
+    const columns = async (hash: string) => {
+        const released = await ReleasedSchemas.open(filesIn('releases'), 'comms/chat', filesIn('imports'));
+        try {
+            return Object.keys((await released.base([hash])).tables.get('messages')!.columns).sort().join(',');
+        } finally {
+            await released.close();
+        }
+    };
+    return { project, ctx, unlock, imports, release, columns };
+}
 
 export const forkPackageTests = [
     {
@@ -227,6 +262,101 @@ export const forkPackageTests = [
             assertTrue(r4.draft.warnings.some((w) => w.includes('drops column messages.pinned')), `the draft says what the merge hides: ${r4.draft.warnings.join('; ')}`);
             assertEquals(`${r4.feed} | ${r4.mod}`, '$mb:comms/chat [body,kind] | $sb:comms/chat [body,kind,flagged]', "mod is on sb's fork again, as sb released it");
             assertTrue(r4.verified, 'and the release verifies');
+        },
+    },
+    {
+        name: "[RPACK48] re-releasing a fork: a released version is made again from its folder, the versions built on it again from theirs, and the old files go",
+        invoke: async () => {
+            const dev = await devKeys(['mb', 'sb']);
+            const labels = dev.keys.labels();
+            const registry = new MemoryProject();
+            const mb = await upstream(dev, registry);
+            const fork = await forkRepository(dev, registry);
+            const { project, ctx, unlock } = fork;
+            const r123 = await fork.release('1.2.3', '1.2.2', [FLAGGED]);
+            const r131 = await fork.release('1.3.1', '1.3.0', [FLAGGED]);
+            const before = (await project.list('releases')).sort();
+
+            // 1.2.3's folder gets another rule; releasing it again takes --force, and with a version built on it, --yes
+            await project.write(workPath('1.2.3', SCHEMA_SOURCE_FILE), forkSource('1.2.2', [FLAGGED, PINNED]));
+            assertTrue((await statusOf(ctx, '1.2.3')).lines.some((line) => line.includes('changed since release')), 'the folder no longer makes its release');
+            await expectThrows(() => releaseVersion(ctx, '1.2.3', unlock), 'rpack release --force re-releases it', 'a released folder without --force');
+            await expectThrows(() => releaseVersion(ctx, '1.2.3', unlock, { force: true }), 'pass --yes', 'a re-release that rebuilds 1.3.1, with nobody to ask');
+            const again = await releaseVersion(ctx, '1.2.3', unlock, { force: true, yes: true });
+            const text = again.lines.join('\n');
+            const n123 = again.produced.name;
+            const n131 = again.rebuilt[0]!.name;
+            assertTrue(again.rebuilt.length === 1 && n123 !== r123.produced.name && n131 !== r131.produced.name, `both versions are made again:\n${text}`);
+            assertTrue(text.includes(`re-released ${n123}`) && text.includes(`re-released ${n131} on it, from work/1.3.1/`), `and the result says so:\n${text}`);
+            assertEquals((await project.list('releases')).sort().join(','), [`${n123}.rpack`, `${n131}.rpack`].sort().join(','), 'releases/ holds the new files');
+            assertTrue(before.every((name) => text.includes(`releases/${name}`)), `and the old ones are removed:\n${text}`);
+            assertEquals([...parseRpackConfig(project.files.get('rpack.json')!).released].map(([folder, name]) => `${folder} ${name}`).join(', '), `1.2.3 ${n123}, 1.3.1 ${n131}`, 'rpack.json maps each folder to its new release');
+
+            // log and status agree with the files
+            const log = await logReleases(ctx);
+            assertTrue(log.length === 2 && log[0]!.startsWith('1.2.3') && log[1]!.startsWith('1.3.1') && log[1]!.includes('after 1.2.3'), `the log has both, the second on the first:\n${log.join('\n')}`);
+            for (const [folder, name] of [['1.2.3', n123], ['1.3.1', n131]] as const) {
+                const status = await statusOf(ctx, folder);
+                assertTrue(status.lines.includes(`Released as ${name}`) && status.draft.refusals.length === 0, `${folder} makes its new release:\n${status.lines.join('\n')}`);
+            }
+
+            // The new 1.2.3 has the rule; 1.3.1 is made from its own folder, on the new 1.2.3, and discards it
+            assertEquals(await fork.columns(again.produced.hash), 'body,flagged,kind,pinned', 'the new 1.2.3 has both rules');
+            assertEquals(await fork.columns(again.rebuilt[0]!.hash), 'body,edited,flagged,kind', '1.3.1 has the rules of its own folder, and not the one added to 1.2.3');
+            const report = await inspectRelease(project.files.get(`releases/${n131}.rpack`)!, { labels });
+            const rows = report.schemas[0]!.entries.map((e) => `${e.signer === mb ? 'mb' : 'sb'} ${e.version}${e.discarded ? ' discarded' : ''}`).sort().join(', ');
+            assertEquals(rows, 'mb 1.2.2, mb 1.3.0, sb 1.2.3 discarded, sb 1.3.1', 'the new 1.3.1 holds the new 1.2.3, which it discards');
+        },
+    },
+    {
+        name: '[RPACK49] a fork version on two releases starts from their merge: the imports of both, and rules written again when the highest one\'s leave out the other\'s, which set base keeps in step',
+        invoke: async () => {
+            const dev = await devKeys(['mb', 'sb']);
+
+            // mb's comms/chat at 1.2.2, 1.3.0, and 1.2.5 on 1.2.2 beside 1.3.0: two branches of the schema
+            const mbRepo = new MemoryProject();
+            const mbCtx: RpackContext = { project: mbRepo, vault: dev.vault };
+            await initProject(mbRepo, 'comms/chat', 'mb', { kind: 'schema', keyId: dev.keys.get('mb')!.keyId });
+            for (const [version, source, base] of [['1.2.2', CHAT(), undefined], ['1.3.0', CHAT(',\n    edited boolean NULL'), undefined], ['1.2.5', CHAT(',\n    topic string NULL'), ['1.2.2']]] as const) {
+                await newVersion(mbCtx, version, base !== undefined ? { base: [...base] } : {});
+                await mbRepo.write(workPath(version, SCHEMA_SOURCE_FILE), source);
+                await releaseVersion(mbCtx, version, (label) => dev.vault.unlock(label, PASSPHRASE));
+            }
+            const branched = new MemoryProject();
+            await publishRelease(mbRepo, branched);
+
+            // sb's fork: 1.2.3, then 1.2.6 on it following the 1.2.x branch with a second rule, and 1.3.1 on it following 1.3.0
+            const fork = await forkRepository(dev, branched);
+            const { project, ctx } = fork;
+            await fork.release('1.2.3', '1.2.2', [FLAGGED]);
+            await fork.release('1.2.6', '1.2.5', [FLAGGED, PINNED], ['1.2.3']);
+            await fork.release('1.3.1', '1.3.0', [FLAGGED], ['1.2.3']);
+
+            // rpack new bases 1.4.0 on both, and its source is their merge
+            const started = await newVersion(ctx, '1.4.0');
+            assertEquals(started.parents.map((p) => p.version).sort().join(' + '), '1.2.6 + 1.3.1', 'the new version is on both');
+            assertTrue(started.lines.some((line) => line.includes('target-schema.sql has the rules of 1.3.1') && line.includes('written again, to give the merge of')),
+                `rpack new says the rules were written again:\n${started.lines.join('\n')}`);
+            const merged = project.files.get(workPath('1.4.0', SCHEMA_SOURCE_FILE))!;
+            assertEquals(merged, forkSource('1.2.5+1.3.0', [FLAGGED, PINNED]), 'the source imports both branches, and has the rules of both releases');
+            assertTrue((await buildVersion(ctx, '1.4.0')).draft.refusals.some((r) => r.message.includes('nothing to release')), 'as it is, it releases nothing new: the merge already has that schema');
+
+            // set base to one release and back: the folder holds no work, so neither needs --force
+            const one = await setBase(ctx, '1.4.0', ['1.3.1']);
+            assertTrue(one[0]!.startsWith('Rebased work/1.4.0/ onto 1.3.1'), `onto 1.3.1 alone:\n${one.join('\n')}`);
+            assertEquals(project.files.get(workPath('1.4.0', SCHEMA_SOURCE_FILE)), forkSource('1.3.0', [FLAGGED]), "which writes 1.3.1's source");
+            const both = await setBase(ctx, '1.4.0', ['1.2.6', '1.3.1']);
+            assertTrue(both.some((line) => line.includes('written again, to give the merge of')), `back onto both:\n${both.join('\n')}`);
+            assertEquals(project.files.get(workPath('1.4.0', SCHEMA_SOURCE_FILE)), merged, 'which writes the merge again');
+
+            // A rule of the version's own: the release keeps every column, and drops nothing
+            await project.write(workPath('1.4.0', SCHEMA_SOURCE_FILE), forkSource('1.2.5+1.3.0', [FLAGGED, PINNED, ARCHIVED]));
+            await expectThrows(() => setBase(ctx, '1.4.0', ['1.3.1']), 'differs from', 'work in the folder stops a change of base');
+            const built = await buildVersion(ctx, '1.4.0');
+            assertEquals(built.draft.refusals.length, 0, `the version builds: ${JSON.stringify(built.draft.refusals)}`);
+            assertTrue(!built.draft.warnings.some((w) => w.includes('drops')), `and drops nothing: ${built.draft.warnings.join('; ')}`);
+            const released = await releaseVersion(ctx, '1.4.0', fork.unlock);
+            assertEquals(await fork.columns(released.produced.hash), 'archived,body,edited,flagged,kind,pinned,topic', 'the release has both branches, both releases\' rules and its own');
         },
     },
 ];

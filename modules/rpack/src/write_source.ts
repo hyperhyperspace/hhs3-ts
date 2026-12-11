@@ -452,23 +452,36 @@ async function reconcileForks(
         }
         const block = synthesizeFork(name, wanted.name, imported.tables, wanted.tables);
         if (block.length === 0) throw new WriteSourceError(`schema ${wanted.name} is a fork of ${name} that no longer differs from it: its groups run ${name}`);
-        if (alters.length === 0) {
-            const end = statementEnd(text, statement.span);
-            edits.push({ start: end, end, text: `\n\n${block}` });
-        } else {
-            const first = alters[0]!;
-            edits.push({ start: first.span.start, end: statementEnd(text, first.span), text: block });
-            for (const alter of alters.slice(1)) {
-                edits.push(removal(text, removalStart(text, alter.span.start), removalEnd(text, statementEnd(text, alter.span))));
-            }
-        }
+        edits.push(...forkEdits(text, statement, alters, block));
     }
     return edits.length === 0 ? text : applyEdits(text, edits);
 }
 
+// The edits that state the fork of the import `statement` by `block`, an
+// ALTER SCHEMA ... FORK TO: the first ALTER SCHEMA on the import takes its
+// place and the others go, and with none it follows the import.
+function forkEdits(text: string, statement: ImportSchemaStatement, alters: AlterSchemaStatement[], block: string): Edit[] {
+    if (alters.length === 0) {
+        const end = statementEnd(text, statement.span);
+        return [{ start: end, end, text: `\n\n${block}` }];
+    }
+    const first = alters[0]!;
+    return [
+        { start: first.span.start, end: statementEnd(text, first.span), text: block },
+        ...alters.slice(1).map((alter) => removal(text, removalStart(text, alter.span.start), removalEnd(text, statementEnd(text, alter.span)))),
+    ];
+}
+
+// `text` with the fork of the import `statement` stated by `block`, in place
+// of the ALTER SCHEMA statements `alters` on it. A fork's repository writes
+// its target-schema.sql with it.
+export function writeForkRules(text: string, statement: ImportSchemaStatement, alters: AlterSchemaStatement[], block: string): string {
+    return applyEdits(text, forkEdits(text, statement, alters, block));
+}
+
 // The ALTER SCHEMA ... FORK TO that takes the tables of the import `name` to
 // `target`, the tables of its fork `fork`, or nothing when they are the same.
-function synthesizeFork(name: string, fork: string, upstream: Map<string, TableDef>, target: Map<string, TableDef>): string {
+export function synthesizeFork(name: string, fork: string, upstream: Map<string, TableDef>, target: Map<string, TableDef>): string {
     for (const [table, def] of upstream) {
         const wanted = target.get(table);
         if (wanted !== undefined && !sameIdProvider(def, wanted)) {

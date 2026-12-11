@@ -864,7 +864,10 @@ async function rewriteImportStatement(
     return upsertImportStatement(text, name, maximalImportedVersions(packs, versions), config);
 }
 
-function upsertImportStatement(text: string, name: string, versions: string[], config: RpackConfig): string {
+// `text` with the IMPORT SCHEMA of `name`, a name as rpack.json locks it,
+// listing `versions`: the statement's versions replaced, or the statement
+// inserted before the first schema or catalog.
+export function upsertImportStatement(text: string, name: string, versions: string[], config: RpackConfig): string {
     const listed = `VERSION ${versions.map((v) => renderLiteral(v)).join(', ')}`;
     const stmtText = `IMPORT SCHEMA ${name} ${listed};`;
     const parsed = parseScript(text, { catalogVersionOptional: true });

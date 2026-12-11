@@ -51,10 +51,15 @@ export type ExecuteTextOptions = AuthInteractionContext & {
     // (IMPORT SCHEMA <name> VERSION ...), or the fork the source makes of one.
     // It is an existing RSchema object and the position its groups pin.
     // `owner` is the key the name is under.
+    // key gives the key a `#prefix` before a path stands for, when this
+    // session knows that key by another id: rpack evaluates a source with a
+    // stand-in for each key, and a name written by the real id means the
+    // stand-in there. A `#prefix` it has no key for is matched as written.
     source?: {
         catalogVersion: string;
         schemaVersion?: string;
         schemas?: (name: string, owner: NameOwner) => ResolvedImportedSchema | undefined | Promise<ResolvedImportedSchema | undefined>;
+        key?: (prefix: string) => KeyId | undefined;
     };
 };
 
@@ -133,12 +138,25 @@ export async function executeText(
         return { schemaId: resolved.schemaId, schema, at: resolved.at, line };
     };
 
+    // A name's key as the source's `key` has it: a `#prefix` it knows is that key.
+    const sourceOwner = (owner: NameOwner): NameOwner => {
+        if (!('prefix' in owner)) return owner;
+        const keyId = source?.key?.(owner.prefix);
+        return keyId === undefined ? owner : { keyId };
+    };
+
     const context: LangBindContext = source !== undefined
         ? {
             ...baseContext,
             defaultCatalogVersion: async () => source.catalogVersion,
             ...(source.schemaVersion !== undefined ? { defaultSchemaVersion: async () => source.schemaVersion } : {}),
-            resolveImport: async (name, _versions, owner) => {
+            // the signer of a create is the key in its name, which may be written by its id
+            resolveAuthor: async (ref) => {
+                const keyId = ref.kind === 'hash' ? source.key?.(ref.prefix) : undefined;
+                return baseContext.resolveAuthor(keyId === undefined ? ref : { kind: 'hash', prefix: keyId });
+            },
+            resolveImport: async (name, _versions, written) => {
+                const owner = sourceOwner(written);
                 const key = nameKey(owner, name);
                 if (imported.has(key)) throw new Error(`schema ${name} is defined twice`);
                 const found = await named(name, owner);
@@ -146,12 +164,15 @@ export async function executeText(
                 return found;
             },
             resolveSchema: async (ref) => {
-                const owner = await nameOwner(ref, baseContext);
+                const written = await nameOwner(ref, baseContext);
+                const owner = written === undefined ? undefined : sourceOwner(written);
                 if (ref.kind === 'name' && owner !== undefined) {
                     const found = await named(ref.text, owner);
                     if (found !== undefined) return { id: found.schemaId, schema: found.schema, line: found.line };
                 }
-                return baseContext.resolveSchema(ref);
+                return owner === written
+                    ? baseContext.resolveSchema(ref)
+                    : session.workspace.roots.resolveSchema(ref, rootCtx(session), owner);
             },
             resolveVersion: async (expr, scope) => {
                 if (scope.kind === 'schema' && (expr === undefined || expr.kind === 'latest')) {

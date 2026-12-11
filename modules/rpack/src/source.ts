@@ -224,6 +224,16 @@ export async function readSource(
                         const name = scratchName(path, owner);
                         return name === undefined ? undefined : pinned.get(name);
                     },
+                    // A name that gives its key by its id, the repository's own
+                    // included, is under that key's stand-in here.
+                    key: (prefix) => {
+                        try {
+                            return standIns.standIn(resolveKey(`#${prefix}`, nameKeys));
+                        } catch (err) {
+                            if (err instanceof NameError) return undefined;
+                            throw err;
+                        }
+                    },
                 },
             });
         } catch (err) {
@@ -442,8 +452,9 @@ function columnResetHint(message: string, upstream: Map<string, TableDef>): stri
 }
 
 function explainLabel(issue: SourceIssue): SourceIssue {
-    // a label in a value, or after BY
-    const match = /Unknown variable '\$([^']+)'/.exec(issue.message) ?? /Unknown key '([^']+)'/.exec(issue.message);
+    // a label in a value, or after BY; a key given by its id is not a label,
+    // and its message stands as it is
+    const match = /Unknown variable '\$([^']+)'/.exec(issue.message) ?? /Unknown key '([^'#][^']*)'/.exec(issue.message);
     if (match === null) return issue;
     return { ...issue, message: `$${match[1]} names no key here: it is not one of the project's publishers, nor one of yours, nor a key in your keystore` };
 }
@@ -455,8 +466,7 @@ function messageOf(err: unknown): string {
 // The text the scratch runtime evaluates. Both edits keep every other
 // character where it was, so its diagnostics point into the file.
 //   - A BY of a CREATE is dropped: checkSourceForms has it name the key the
-//     name is under. The scratch runtime signs with a stand-in under that
-//     key's label, and a #prefix of the real key id does not resolve there.
+//     name is under, which is the key that signs.
 //   - The ALTER SCHEMA statements are blanked: they are on imports, and
 //     readImport has applied them.
 function textForEval(text: string, script: AstScript): string {

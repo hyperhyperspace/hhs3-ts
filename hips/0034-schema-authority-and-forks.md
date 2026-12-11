@@ -1,11 +1,11 @@
 # HIP-34: Schema authority at the table group, and forks that merge back
 
 - **Type:** design
-- **Status:** draft
+- **Status:** implemented
 - **Modules:** rdb, rdb_lang, rdb_runtime, rpack, rdb_tools
 - **Requires:** —
 - **Superseded by:** —
-- **Implemented in:** —
+- **Implemented in:** `8c2a6e8`
 - **Code references:** to the tree at `bead0eb`
 
 ## Summary

@@ -1,11 +1,11 @@
 # HIP-37: Catalogs signed by their author
 
 - **Type:** design
-- **Status:** draft
+- **Status:** implemented
 - **Modules:** rdb, rdb_lang, rdb_runtime, rpack, rdb_tools
 - **Requires:** HIP-34
 - **Superseded by:** —
-- **Implemented in:** —
+- **Implemented in:** `593a7b6`
 - **Code references:** to the tree at `bb7da93`
 
 ## Summary

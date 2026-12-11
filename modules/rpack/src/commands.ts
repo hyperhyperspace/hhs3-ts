@@ -22,7 +22,7 @@ import {
     type Publishers, type RegistryReader, type RpackConfig, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
 import {
-    REGISTRY_INDEX_FILE, importSchemaFromRegistry, publishToRegistry, readLockedImports, registryKeys, writeRegistryIndex, type RegistryName, type RegistryOptions,
+    REGISTRY_INDEX_FILE, importSchemaFromRegistry, publishToRegistry, readLockedImports, registryKeys, upsertImportStatement, writeRegistryIndex, type RegistryName, type RegistryOptions,
 } from "./registry.js";
 import { describeRelease, Released, sortReleases, type ReleaseInfo } from "./released.js";
 import {
@@ -30,9 +30,9 @@ import {
     renderSchemaSource, schemaRereleaseWarning,
     type ProducedSchemaRelease, type RebuiltSchemaRelease, type SchemaReleaseDraft,
 } from "./schema_pack.js";
-import { formatWhere, isBlankSql, maximalImportedVersions, namerOf, publicKeysIn, readSource, SourceError } from "./source.js";
-import { stripCatalogVersion, writeSource } from "./write_source.js";
-import { lex, parseScript } from "@hhs3/rdb_lang";
+import { formatWhere, isBlankSql, maximalImportedVersions, namerOf, publicKeysIn, readSource, SourceError, type Namer } from "./source.js";
+import { stripCatalogVersion, synthesizeFork, writeForkRules, writeSource, WriteSourceError } from "./write_source.js";
+import { lex, parseScript, renderLiteral, type AlterSchemaStatement, type ImportSchemaStatement } from "@hhs3/rdb_lang";
 
 export class RpackError extends Error {
     constructor(message: string, readonly lines: string[] = []) {
@@ -1159,21 +1159,112 @@ function checkSchemaParents(released: ReleasedSchemas, version: string, parents:
     }
 }
 
-async function writeSchemaFresh(project: RpackProject, repo: SchemaRepo, folder: string, parents: ReleaseInfo[]): Promise<void> {
+// The names a fork's source writes, as the repository has them.
+function forkNamer(repo: SchemaRepo): Namer {
+    const { config, keys } = repo;
+    const me = keys.get(config.key)?.keyId;
+    return namerOf({ keys, ...(me !== undefined ? { me } : {}), known: knownKeys(config.imports) }, SCHEMA_SOURCE_FILE);
+}
+
+// The target-schema.sql a fork's folder starts from on `parents`. A fork's
+// source is its rules, which no release holds as text, so on one parent it is
+// the source that parent was released with. On several it is made as a
+// catalog's is (writeFresh): the highest parent's source, importing the
+// highest of the versions the parents import, and with its rules written
+// again from the parents' merged schema when they no longer give it
+// (`rewritten`). A rule that is written again is the difference of two
+// schemas, so a RESTORE is not: the merged schema holds no backfill value, and
+// the build names the RESTORE that a column coming back needs.
+async function forkSourceOn(project: RpackProject, repo: SchemaRepo, parents: ReleaseInfo[]): Promise<{ text: string; rewritten: boolean }> {
+    const { config, released, imports } = repo;
+    const sources = new Map<B64Hash, string>();
+    for (const parent of parents) {
+        const folder = folderOf(config, parent.name);
+        const text = folder !== undefined ? await project.read(releasedPath(folder, SCHEMA_SOURCE_FILE)) : undefined;
+        if (text === undefined) throw new RpackError(`${describeRelease(parent)} has no released ${SCHEMA_SOURCE_FILE} to start from: a fork's source is kept in its version folder`);
+        sources.set(parent.hash, text);
+    }
+    const highest = highestOf(parents);
+    const text = sources.get(highest.hash)!;
+    if (parents.length === 1) return { text, rewritten: false };
+
+    const statementsOf = (source: string) => {
+        const parsed = parseScript(source, { catalogVersionOptional: true });
+        return parsed.ok ? parsed.value.statements : [];
+    };
+    const importOf = (source: string) => statementsOf(source).find((s): s is ImportSchemaStatement => s.kind === 'import-schema');
+    const statement = importOf(text);
+    if (statement === undefined) throw new RpackError(`the released ${SCHEMA_SOURCE_FILE} of ${describeRelease(highest)} imports no schema`);
+    const named = forkNamer(repo);
+    const name = named(statement.name, statement.nameKey, statement.span);
+    const listed: string[] = [];
+    for (const source of sources.values()) {
+        for (const version of importOf(source)?.versions ?? []) if (!listed.includes(version)) listed.push(version);
+    }
+    const versions = maximalImportedVersions(listed.flatMap((v) => imports.get(`${name}@${v}`) ?? []), listed);
+    const start = upsertImportStatement(text, name, versions, config);
+
+    const read = (source: string) => readForkSource(source, { name: config.name, key: config.key }, named, imports);
+    const merged = await released.base(parents.map((p) => p.hash));
+    const merge = parents.map(describeRelease).join(' + ');
+    try {
+        if (tableDifferences(config.name, (await read(start)).model.tables, merged.tables).length === 0) return { text: start, rewritten: false };
+    } catch (err) {
+        // rules that no longer apply on the imported versions are written again too
+        if (!(err instanceof SourceError)) throw err;
+    }
+
+    // The rules again: what takes the imported versions to the merged schema.
+    const upstream = await read(`IMPORT SCHEMA ${name} VERSION ${versions.map((v) => renderLiteral(v)).join(', ')};\n`).catch((err: unknown) => {
+        if (!(err instanceof SourceError)) throw err;
+        throw new RpackError(`The merge of ${merge} can't be written as one ${SCHEMA_SOURCE_FILE}: ${err.issues.map((issue) => issue.message).join('; ')}`);
+    });
+    let block: string;
+    try {
+        if (paramDifferences(config.name, upstream.model.params, merged.params).length > 0) {
+            throw new WriteSourceError(`their merge changes the parameters of ${name}, which an ALTER SCHEMA cannot express`);
+        }
+        block = synthesizeFork(name, upstream.forkName, upstream.model.tables, merged.tables);
+    } catch (err) {
+        if (err instanceof WriteSourceError) throw new RpackError(`The merge of ${merge} can't be written as one ${SCHEMA_SOURCE_FILE}: ${err.message}`);
+        throw err;
+    }
+    if (block.length === 0) {
+        throw new RpackError(`The merge of ${merge} is ${name} as it is, and a fork states what it changes: there is no ${SCHEMA_SOURCE_FILE} to start from`);
+    }
+    const statements = statementsOf(start);
+    const importing = statements.find((s): s is ImportSchemaStatement => s.kind === 'import-schema')!;
+    const alters = statements.filter((s): s is AlterSchemaStatement => s.kind === 'alter-schema');
+    const rewritten = writeForkRules(start, importing, alters, block);
+    let left: string[];
+    try {
+        left = tableDifferences(config.name, (await read(rewritten)).model.tables, merged.tables);
+    } catch (err) {
+        if (!(err instanceof SourceError)) throw err;
+        left = err.issues.map((issue) => issue.message);
+    }
+    if (left.length > 0) throw new RpackError(`the ${SCHEMA_SOURCE_FILE} written for the merge of ${merge} doesn't give it (a bug in rpack): ${left.join('; ')}`);
+    return { text: rewritten, rewritten: true };
+}
+
+// Writes a folder's starting files on `parents`, and says how a fork's source
+// was made when it was written again from the parents' merge.
+async function writeSchemaFresh(project: RpackProject, repo: SchemaRepo, folder: string, parents: ReleaseInfo[]): Promise<string[]> {
     const { config, released } = repo;
     const at = (file: string) => workPath(folder, file);
+    const lines: string[] = [];
     let source: string;
     if (parents.length === 0) source = schemaSkeleton(config.name, config.key);
     else if (released.forks) {
-        // A fork's source is its rules, and no release holds those as text:
-        // the next version starts from the source its highest parent was released with.
-        const from = folderOf(config, highestOf(parents).name);
-        const text = from !== undefined ? await project.read(releasedPath(from, SCHEMA_SOURCE_FILE)) : undefined;
-        if (text === undefined) throw new RpackError(`${describeRelease(highestOf(parents))} has no released ${SCHEMA_SOURCE_FILE} to start from: a fork's source is kept in its version folder`);
-        source = text;
+        const fresh = await forkSourceOn(project, repo, parents);
+        source = fresh.text;
+        if (fresh.rewritten) {
+            lines.push(`${at(SCHEMA_SOURCE_FILE)} has the rules of ${describeRelease(highestOf(parents))} written again, to give the merge of ${parents.map(describeRelease).join(' + ')}`);
+        }
     } else source = renderSchemaSource((await released.base(parents.map((p) => p.hash))).model, config.key);
     await project.write(at(SCHEMA_SOURCE_FILE), source);
     await project.write(at(UPGRADE_MANUAL_FILE), '');
+    return lines;
 }
 
 async function newSchemaVersion(
@@ -1195,9 +1286,9 @@ async function newSchemaVersion(
             : released.defaultParents(version);
         checkSchemaParents(released, version, parents);
         await writeVersionFile(ctx.project, version, { base: parents.map((p) => p.name) });
-        await writeSchemaFresh(ctx.project, repo, version, parents);
+        const fresh = await writeSchemaFresh(ctx.project, repo, version, parents);
 
-        const lines = [`Started ${workPath(version)}/ (${describeParents(parents)})`];
+        const lines = [`Started ${workPath(version)}/ (${describeParents(parents)})`, ...fresh];
         for (const lower of released.outside(version, parents.map((p) => p.hash))) {
             lines.push(`Warning: ${describeRelease(lower)} is below ${version} and not in its base; rpack set base can include it`);
         }
@@ -1233,12 +1324,12 @@ async function setSchemaBase(
             if (current.length === 0) {
                 if (!isBlankSql(text) && text !== schemaSkeleton(config.name, config.key)) reasons.push(`${at(SCHEMA_SOURCE_FILE)} holds work no release has`);
             } else if (!isBlankSql(text) && released.forks) {
-                // a fork's source is its rules: it is compared as text with the one its base was released with
-                const from = folderOf(config, highestOf(current).name);
-                if (from === undefined || text !== await ctx.project.read(releasedPath(from, SCHEMA_SOURCE_FILE))) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
+                // a fork's source is its rules: it is compared as text with the one rpack new writes on the current base
+                const fresh = await forkSourceOn(ctx.project, repo, current).then((f) => f.text, () => undefined);
+                if (text !== fresh) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
             } else if (!isBlankSql(text)) {
                 try {
-                    const src = readSchemaSource(text!, config.name, config.key, SCHEMA_SOURCE_FILE, folder.version);
+                    const src = readSchemaSource(text!, config.name, config.key, SCHEMA_SOURCE_FILE, folder.version, repo.keys.get(config.key)?.keyId);
                     const base = await released.base(current.map((r) => r.hash));
                     const left = [...paramDifferences(config.name, src.model.params, base.params), ...tableDifferences(config.name, src.model.tables, base.tables)];
                     if (left.length > 0) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
@@ -1251,8 +1342,8 @@ async function setSchemaBase(
             }
         }
         await writeVersionFile(ctx.project, folder.name, rebased(folder, parents.map((p) => p.name)));
-        await writeSchemaFresh(ctx.project, repo, folder.name, parents);
-        return [`Rebased ${workPath(folder.name)}/ onto ${parents.map(describeRelease).join(' + ')}; ${workPath(folder.name, SCHEMA_SOURCE_FILE)} rewritten from the new base`];
+        const fresh = await writeSchemaFresh(ctx.project, repo, folder.name, parents);
+        return [`Rebased ${workPath(folder.name)}/ onto ${parents.map(describeRelease).join(' + ')}; ${workPath(folder.name, SCHEMA_SOURCE_FILE)} rewritten from the new base`, ...fresh];
     });
 }
 
@@ -1295,15 +1386,13 @@ async function assembleSchemaDraft(
         // A fork: the repository imports a schema, its source alters it, and the release is the fork's entry on it.
         const { config, keys } = repo;
         checkNames(config, SCHEMA_SOURCE_FILE, inputs.source);
-        const me = keys.get(config.key)?.keyId;
-        const named = namerOf({ keys, ...(me !== undefined ? { me } : {}), known: knownKeys(config.imports) }, SCHEMA_SOURCE_FILE);
-        const source = await readForkSource(inputs.source, { name: config.name, key: config.key }, named, repo.imports);
+        const source = await readForkSource(inputs.source, { name: config.name, key: config.key }, forkNamer(repo), repo.imports);
         const draft = await draftForkRelease({
             schema: config.name, version: folder.version, parents, released, source, nextText: inputs.manual, labels: keys.labels(),
         });
         return { draft, inputs, lines: [...formatSchemaDraft(draft), ...nameWarnings(keys)] };
     }
-    const source = readSchemaSource(inputs.source, repo.config.name, repo.config.key, SCHEMA_SOURCE_FILE, folder.version);
+    const source = readSchemaSource(inputs.source, repo.config.name, repo.config.key, SCHEMA_SOURCE_FILE, folder.version, repo.keys.get(repo.config.key)?.keyId);
     const draft = await draftSchemaRelease({
         schema: repo.config.name,
         key: repo.config.key,

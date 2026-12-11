@@ -1,12 +1,12 @@
 # HIP-38: Names rooted at keys
 
 - **Type:** design
-- **Status:** draft
+- **Status:** implemented
 - **Modules:** rdb, rdb_lang, rdb_runtime, rdb_repl, rpack, rhost, rdb_tools
 - **Requires:** HIP-34, HIP-37
 - **Superseded by:** —
-- **Implemented in:** —
-- **Code references:** file names in the working tree on top of `bb7da93`, where this HIP is implemented and not yet committed
+- **Implemented in:** `593a7b6`
+- **Code references:** file names in the tree at `593a7b6`, where this HIP is implemented
 
 ## Summary
 
@@ -193,7 +193,7 @@ ALTER SCHEMA $mb:comms/chat FORK TO $sb:comms/chat AS (
 - `rpack.json` locks an import under its name: the schema id and the entry of each imported version. A file in `imports/` is named with the name, `mb_comms_chat-1.2.2-91e03d12.rpack`.
 - The catalog model (`rpack/src/model.ts`) has an import and the catalog's fork of it as two names of one object. A group keeps the name its source gives. A name is planned on its own (`rpack/src/fork.ts`), with the pins of the groups that run it.
 - A group may move between names of one schema object: from an import to the catalog's fork, back, or to a published fork.
-- A fork's repository (`rpack/src/schema_pack.ts`) is a schema repository that imports. Its releases are the entries of the schema object that are not its imports'. A new version folder starts from the source the previous one was released with, since a fork's source is its rules.
+- A fork's repository (`rpack/src/schema_pack.ts`) is a schema repository that imports. Its releases are the entries of the schema object that are not its imports'. A new version folder starts from the source its parent was released with, since a fork's source is its rules, and on several parents from their merge, as a catalog's folder does.
 - `rpack verify`, `rpack inspect` and the build's fork report show names with keys: `$sb:comms/chat 1.2.3, on $mb:comms/chat 1.2.2`.
 
 ### rhost
@@ -246,5 +246,3 @@ Every schema and catalog id changes, since the names in their creates change. La
 2. **More than one signer for a name.** A name has one key. HIP-37's first open question is the same one, and it is sharper for a catalog, whose key cannot be replaced.
 3. **Identity.** Whether a key is who its owner says is for a service outside this HIP. When there is one, it can also help a reader interpret the keys in a pack.
 4. **A device's names.** An application could ship the names it was built with, so a person never sees a key id. Nothing does that yet.
-5. **A repository's own names by id.** A source that writes the repository's own key as `#keyid:` is not read by `rpack`, which signs with stand-ins while it evaluates a source.
-6. **Re-release and `set base` in a fork's repository.** They go through the same code as a schema's, and are not tested for forks.

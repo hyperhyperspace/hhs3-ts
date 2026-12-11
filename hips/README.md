@@ -37,8 +37,8 @@ A HIP proposes a change to Hyper Hyper Space: to its design, its implementation,
 | [31](0031-projection-over-pending-changes.md) | Projection over pending changes | design | deferred |
 | [32](0032-generic-hashing-and-signing.md) | Generic hashing and signing | design | draft |
 | [33](0033-dag-metadata-index.md) | A metadata index for filtered covers | implementation | draft |
-| [34](0034-schema-authority-and-forks.md) | Schema authority at the table group, and forks that merge back | design | draft |
+| [34](0034-schema-authority-and-forks.md) | Schema authority at the table group, and forks that merge back | design | implemented |
 | [35](0035-embedded-schema-entries.md) | Schema entries embedded in the entries that pin them | design | draft |
-| [36](0036-merging-back-forks.md) | Getting a fork back to a mergeable state | design | draft |
-| [37](0037-catalogs-signed-by-their-author.md) | Catalogs signed by their author | design | draft |
-| [38](0038-names-rooted-at-keys.md) | Names rooted at keys | design | draft |
+| [36](0036-merging-back-forks.md) | Getting a fork back to a mergeable state | design | implemented |
+| [37](0037-catalogs-signed-by-their-author.md) | Catalogs signed by their author | design | implemented |
+| [38](0038-names-rooted-at-keys.md) | Names rooted at keys | design | implemented |

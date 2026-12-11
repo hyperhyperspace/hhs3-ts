@@ -483,4 +483,4 @@ Key evaluation rules:
 - [rpack](../rpack) — Declarative schema and catalog release packaging
 - [rdb_tools](../rdb_tools) — Interactive `rdb` REPL (`\help commands` prints the built-in C-SQL quick reference)
 
-**HIPs:** [3](../../hips/0003-schema-composability.md), [4](../../hips/0004-import-patches.md), [14](../../hips/0014-observer-frame-ref.md), [21](../../hips/0021-exists-where-or.md)
+**HIPs:** [3](../../hips/0003-schema-composability.md), [4](../../hips/0004-import-patches.md), [14](../../hips/0014-observer-frame-ref.md), [21](../../hips/0021-exists-where-or.md), [34](../../hips/0034-schema-authority-and-forks.md), [36](../../hips/0036-merging-back-forks.md), [37](../../hips/0037-catalogs-signed-by-their-author.md), [38](../../hips/0038-names-rooted-at-keys.md)

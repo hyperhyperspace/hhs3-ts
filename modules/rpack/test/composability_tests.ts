@@ -1908,6 +1908,59 @@ CREATE CATALOG $dev:chat_server AS (
         },
     },
     {
+        name: "[RPACK47] a source may write the repository's own key by its id, whole or by its start: in a catalog's CREATE SCHEMA, CREATE CATALOG and USING SCHEMA, and in a schema repository's CREATE SCHEMA, the release is the one $me makes",
+        invoke: async () => {
+            const dev = await devKeys(['dev']);
+            const devKey = dev.keys.get('dev')!.keyId;
+            const failure = (run: () => Promise<unknown>) => run().then(() => 'no failure', (err: unknown) =>
+                [err instanceof Error ? err.message : String(err), ...((err as { lines?: string[] }).lines ?? [])].join('\n'));
+            const ids = [`#${devKey.slice(0, 8)}`, `#${devKey}`];
+
+            // A catalog: the schema and the catalog are created under the key, and a group names the schema
+            const catalog = (create: string, group = create, owner = create) =>
+                `CREATE SCHEMA ${create}:hhs/doc AS (\n  TABLE pages (\n    title string PUB\n  )\n);\n\nCREATE CATALOG ${owner}:app AS (\n  TABLEGROUP doc USING SCHEMA ${group}:hhs/doc\n);\n`;
+            const catalogFolder = async (source: string) => {
+                const { project, ctx } = await catalogRepo(dev, 'app');
+                await newVersion(ctx, '1.0.0');
+                await project.write(workPath('1.0.0', SOURCE_FILE), source);
+                return { project, ctx };
+            };
+            const releasedCatalog = async (source: string) => {
+                const { project, ctx } = await catalogFolder(source);
+                const built = await buildVersion(ctx, '1.0.0');
+                assertEquals(built.draft.refusals.length, 0, `the source builds:\n${source}\n${JSON.stringify(built.draft.refusals)}`);
+                const released = await releaseVersion(ctx, '1.0.0', unlockOf(dev));
+                return project.files.get(`releases/${released.produced.name}.rpack`)!;
+            };
+            const byMe = await releasedCatalog(catalog('$me'));
+            for (const id of ids) {
+                const whole = id === `#${devKey}` ? 'the whole id' : 'the start of the id';
+                assertEquals(await releasedCatalog(catalog(id)), byMe, `a catalog source that writes its key by ${whole} releases the file $me does`);
+                assertEquals(await releasedCatalog(catalog('$me', id)), byMe, `and so does one whose group names a schema created with $me by ${whole}`);
+                assertEquals(await releasedCatalog(catalog('$me', '$me', id)), byMe, `and one whose CREATE CATALOG gives the key by ${whole}`);
+            }
+
+            // A schema repository
+            const tags = (owner: string) => `CREATE SCHEMA ${owner}:hhs/tags AS (\n  TABLE tags (\n    label string PUB\n  )\n);\n`;
+            const releasedSchema = async (owner: string) => {
+                const repo = await schemaRepo(dev, 'hhs/tags', 'dev');
+                const released = await repo.release('1.0.0', tags(owner));
+                return repo.project.files.get(`releases/${released.produced.name}.rpack`)!;
+            };
+            const schemaByMe = await releasedSchema('$me');
+            for (const id of ids) {
+                assertEquals(await releasedSchema(id), schemaByMe, `a schema repository's CREATE SCHEMA ${id.length > 9 ? 'by the whole id' : 'by the start of the id'} releases the file $me does`);
+            }
+
+            // The start of no key the repository knows
+            const unknown = `#${devKey.startsWith('Q') ? 'R' : 'Q'}zzzz`;
+            const created = await failure(async () => buildVersion((await catalogFolder(catalog(unknown, '$me', '$me'))).ctx, '1.0.0'));
+            assertTrue(created.includes(`${unknown} is the start of no key known here`), `a CREATE SCHEMA under the start of no known key:\n${created}`);
+            const used = await failure(async () => buildVersion((await catalogFolder(catalog('$me', unknown, '$me'))).ctx, '1.0.0'));
+            assertTrue(used.includes(`Unknown schema '${unknown}:hhs/doc' (there is $dev:hhs/doc)`), `a group that names a schema under it:\n${used}`);
+        },
+    },
+    {
         name: '[RPACK44] reading a registry by name: its keys and what each publishes, the packages of a key, the releases of a package, and one release by name and version, from a folder or over HTTP',
         invoke: async () => {
             const { registry, things100, things110, shop100, author, owner } = await shopRegistry();

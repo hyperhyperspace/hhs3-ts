@@ -1,11 +1,11 @@
 # HIP-36: Getting a fork back to a mergeable state
 
 - **Type:** design
-- **Status:** draft
+- **Status:** implemented
 - **Modules:** rdb, rdb_lang, rdb_runtime, rpack
 - **Requires:** HIP-34
 - **Superseded by:** —
-- **Implemented in:** —
+- **Implemented in:** `8c2a6e8`
 - **Code references:** to the tree at `95fd20b`
 
 ## Summary
