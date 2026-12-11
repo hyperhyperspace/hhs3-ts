@@ -138,3 +138,10 @@ A new module is published from its first release, unless its `package.json` says
 - `"version"` set to the version the other modules declare, and `^<version>` for each module it depends on.
 
 A published module may not depend on a private one; the script stops if it does. The README's [Installing](README.md#installing) names the modules that aren't published.
+
+## TODO
+
+- **Release notes.** Nothing records what changed in a version: there is no changelog, and a release doesn't write one.
+- **GitHub Releases.** A release pushes its tag, but makes no GitHub Release for it.
+- **Checking a new module's metadata.** The release script doesn't check that a published module has `homepage`, `repository` and `publishConfig` (see *Adding a module*).
+- **`npx` in the rehearsal.** `release/rehearse.sh` doesn't try `npx -p @hhs3/rdb_tools rdb`, which rdb_tools's README offers as a way to run the tools without installing them.
