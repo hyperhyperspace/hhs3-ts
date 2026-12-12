@@ -96,12 +96,13 @@ export const publishersTests = [
             // The same import again asks nothing: the name is the project's now
             await importSchema(blog, registry, '1.0.0', 'robert:lib/tags', undefined, { keys: own });
 
-            // A source's names are the project's: one only the developer has is refused, and a key has one name in a project
+            // A source's names are the project's: one only the developer has is refused, with the name the project has for
+            // that key, since a key has one name in a project
             const others = { ...ctx, publishers: { bobby: bob } };
             await blog.write(workPath('1.0.0', SOURCE_FILE), `IMPORT SCHEMA $robert:lib/tags VERSION '1.0.0';\n\n${catalog('$bobby:lib/tags')}`);
             const said = await buildVersion(others, '1.0.0').then(() => 'it built', (err) => ((err as { lines?: string[] }).lines ?? [String(err)]).join('\n'));
-            assertTrue(said.includes("target-catalog.sql:4:32: $bobby is not one of this project's publishers: rpack publisher add bobby"),
-                `the build says which name, where, and how to add it:\n${said}`);
+            assertTrue(said.includes('target-catalog.sql:4:32: $bobby is your name for the key this project calls $robert: write $robert'),
+                `the build says which name, where, and what the project calls its key:\n${said}`);
             await expectThrows(() => addPublisher(others, 'bobby'), `the key #${bob.slice(0, 8)} is already 'robert' in this project: a key has one name in publishers.json`, 'a second name for a key');
 
             // The release: the publisher's schema as bob signed it, in a catalog signed by dev.
@@ -243,6 +244,69 @@ export const publishersTests = [
             ] as const) {
                 await expectThrows(async () => parsePublishers(text), why, `publishers.json as ${text}`);
             }
+        },
+    },
+    {
+        name: "[RPACK54] names checked as keys: rpack.json's key that names no key is refused at status and build in either kind of repository, one that publishers.json names is enough to build, and the developer's name for the repository's key says what the repository calls it",
+        invoke: async () => {
+            const dev = await devKeys(['mb', 'bob']);
+            const mb = dev.keys.get('mb')!.keyId;
+            // The developer's keystore calls the repository's key memoblocks; the repositories call it mb
+            const vault = relabelled(dev.vault, 'mb', 'memoblocks');
+            const carol = (await devKeys(['carol'])).keys.get('carol')!.keyId;
+            const SCHEMA = (key: string) => `CREATE SCHEMA $${key}:user AS (\n  TABLE users (\n    name string PUB\n  )\n);\n`;
+            const CATALOG = (key: string) => `CREATE SCHEMA $${key}:hhs/doc AS (\n  TABLE pages (\n    title string PUB\n  )\n);\n\nCREATE CATALOG $me:app AS (\n  TABLEGROUP doc USING SCHEMA $${key}:hhs/doc\n);\n`;
+            // A repository under `key`, which its publishers.json names when `keyId` is given, its 1.0.0 written with `key`'s source
+            const repository = async (kind: 'schema' | 'catalog', key: string, keyId: string | undefined, sourceKey = key) => {
+                const project = new MemoryProject();
+                const ctx: RpackContext = { project, vault };
+                await initProject(project, kind === 'schema' ? 'user' : 'app', key, { ...(kind === 'schema' ? { kind: 'schema' as const } : {}), ...(keyId !== undefined ? { keyId } : {}) });
+                await newVersion(ctx, '1.0.0');
+                await project.write(workPath('1.0.0', kind === 'schema' ? SCHEMA_SOURCE_FILE : SOURCE_FILE), kind === 'schema' ? SCHEMA(sourceKey) : CATALOG(sourceKey));
+                return ctx;
+            };
+            // What a command says, whether it fails or not
+            const said = async (run: () => Promise<{ lines: string[] }>) => {
+                try {
+                    return (await run()).lines.join('\n');
+                } catch (err) {
+                    return [...((err as { lines?: string[] }).lines ?? []), err instanceof Error ? err.message : String(err)].join('\n');
+                }
+            };
+
+            // A key that no file names: status and build refuse it, in either kind of repository
+            const unknown = "rpack.json's key 'nokey' is not a key in your keystore, and publishers.json does not say which key it is";
+            for (const kind of ['schema', 'catalog'] as const) {
+                const ctx = await repository(kind, 'nokey', undefined);
+                for (const [command, run] of [['status', () => statusOf(ctx, '1.0.0')], ['build', () => buildVersion(ctx, '1.0.0')]] as const) {
+                    const text = await said(run);
+                    assertTrue(text.includes(unknown), `a ${kind} repository's ${command} refuses a key that names no key:\n${text}`);
+                }
+            }
+
+            // A key that publishers.json names and the keystore doesn't hold passes the check: a schema repository builds.
+            // A catalog goes on to need its author's public key, which the keystore or an import would give.
+            const named = await repository('schema', 'carol', carol);
+            const built = await buildVersion(named, '1.0.0');
+            assertEquals(built.draft.refusals.length, 0, `a schema repository whose key is named and not held builds: ${built.lines.join('\n')}`);
+            assertTrue((await said(() => statusOf(named, '1.0.0'))).includes('Version: 1.0.0'), 'and has a status');
+            const namedCatalog = await said(async () => buildVersion(await repository('catalog', 'carol', carol), '1.0.0'));
+            assertTrue(!namedCatalog.includes(unknown) && namedCatalog.includes('the catalog writes the public key of $carol, which is not known here'),
+                `a catalog's goes past the check, to its author's public key:\n${namedCatalog}`);
+
+            // The developer's name for the repository's key: refused, with the repository's name for it
+            const mine = await said(async () => statusOf(await repository('schema', 'mb', mb, 'memoblocks'), '1.0.0'));
+            assertTrue(mine.includes('target-schema.sql writes $memoblocks:user: this project calls that key $mb, so write $mb:user or $me:user'),
+                `a schema source is told what the project calls the key:\n${mine}`);
+            const ours = await said(async () => statusOf(await repository('catalog', 'mb', mb, 'memoblocks'), '1.0.0'));
+            assertTrue(ours.includes('$memoblocks is your name for the key this project calls $mb: write $mb'), `and so is a catalog source:\n${ours}`);
+
+            // A name of another key, which the developer's keystore has and the project doesn't: as before
+            const bobs = await said(async () => statusOf(await repository('schema', 'mb', mb, 'bob'), '1.0.0'));
+            assertTrue(bobs.includes("target-schema.sql creates a schema under another key than rpack.json's, which signs its releases: write $mb:user or $me:user"),
+                `a schema under another key:\n${bobs}`);
+            const bobsCatalog = await said(async () => statusOf(await repository('catalog', 'mb', mb, 'bob'), '1.0.0'));
+            assertTrue(bobsCatalog.includes("$bob is not one of this project's publishers: rpack publisher add bob"), `a catalog source with another key's name:\n${bobsCatalog}`);
         },
     },
 ];

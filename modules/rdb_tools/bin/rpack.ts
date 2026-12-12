@@ -45,8 +45,8 @@ import { createBasicCrypto, HASH_SHA256, type B64Hash } from "@hhs3/crypto";
 import { parseRef } from "@hhs3/rdb_lang";
 import { chooseKey, defaultKeystorePath, KeyStore } from "@hhs3/rhost_node";
 import {
-    addPublisher, buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, indexRegistry, initProject, KeyDirectory, listPublishers,
-    listRegistry, logReleases, newVersion, readReleaseNamed, registryKeys, registryName, removePublisher, resolveKey,
+    addPublisher, buildVersion, CONFIG_FILE, exportRelease, formatReleasePreview, formatVerifyReport, importSchema, indexRegistry, initProject, invalidRepositoryName, KeyDirectory,
+    listFolders, listPublishers, listRegistry, logReleases, newVersion, readReleaseNamed, registryKeys, registryName, removePublisher, resolveKey,
     parseRpackConfig, publishRelease, releaseFileName, releaseTag, releaseVersion, RpackError, serializeReleaseFile, setBase, SourceError,
     statusOf, verifyRelease, inspectRelease, formatInspectReport, VERSION_FILE, WORK_DIR,
     type RpackConfig, type RpackContext,
@@ -166,7 +166,12 @@ async function context(global: Global): Promise<RpackContext> {
 async function inFolder(global: Global, command: string): Promise<{ ctx: RpackContext; project: NodeProject; folder: string }> {
     const located = await repository(global);
     if (located.folder === undefined) {
-        throw new RpackError(`rpack ${command} runs inside a version folder: cd ${WORK_DIR}/<version>, or pass -C ${WORK_DIR}/<version>`);
+        // Where the repository has folders, they are named. None is picked, even when there is one.
+        const folders = (await listFolders(new NodeProject(located.root))).map((name) => `${WORK_DIR}/${name}`);
+        const runs = `rpack ${command} runs inside a version folder`;
+        if (folders.length === 1) throw new RpackError(`${runs}: cd ${folders[0]}, or pass -C ${folders[0]}`);
+        const listed = folders.length > 1 ? `. The version folders are ${folders.join(', ')}.` : '';
+        throw new RpackError(`${runs}: cd ${WORK_DIR}/<version>, or pass -C ${WORK_DIR}/<version>${listed}`);
     }
     const project = new NodeProject(located.root);
     return { ctx: { project, vault: await openKeys(global), publishers: await readYourPublishers(global.keystore) }, project, folder: located.folder };
@@ -209,6 +214,9 @@ async function initCommand(global: Global, args: string[]): Promise<number> {
     const [name, ...rest] = parsed.positional;
     if (name === undefined) throw new UsageError('Init needs a name');
     noArguments(rest);
+    // The name is checked before a key is chosen, which may ask questions and make one.
+    const invalidName = invalidRepositoryName(name, 'init');
+    if (invalidName !== undefined) throw new RpackError(invalidName);
     // A schema repository is signed too: its key is the schema's author.
     const schema = parsed.switches.has('--schema');
     const keys = await openKeys(global);
@@ -327,7 +335,7 @@ async function publishCommand(global: Global, args: string[]): Promise<number> {
     const project = new NodeProject(root);
     const config = await readRepoConfig(project);
     const regDir = registryFolder(registryOf(root, config, single(parsed, '--registry')), 'rpack publish');
-    print(await publishRelease(project, new NodeProject(regDir), selector, { force: parsed.switches.has('--force') }));
+    print(await publishRelease(project, new NodeProject(regDir), selector, { force: parsed.switches.has('--force'), labels: await keyLabels(global) }));
     return 0;
 }
 

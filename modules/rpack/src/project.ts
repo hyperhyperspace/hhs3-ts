@@ -16,7 +16,7 @@
 // (2.0.4-b3c1) when two folders prepare the same version.
 
 import type { B64Hash } from "@hhs3/crypto";
-import { compareSemver, isValidSemver } from "@hhs3/rdb";
+import { compareSemver, isValidSchemaName, isValidSemver } from "@hhs3/rdb";
 
 export const CONFIG_FILE = 'rpack.json';
 // The names a repository's sources give to keys, beside rpack.json.
@@ -117,6 +117,32 @@ export function invalidPublisherName(name: string): string | undefined {
     return undefined;
 }
 
+// A repository is named by its path alone, as `chat` or `mb/chat`: its key is
+// given apart, as rpack.json's `key`. Why `name` is not such a name, worded
+// for rpack.json or for rpack init, or undefined when it is one. A name with
+// a key before ':', as names are written everywhere else, gets the path after
+// it.
+export function invalidRepositoryName(name: string, where: 'config' | 'init'): string | undefined {
+    if (isValidSchemaName(name)) return undefined;
+    const after = name.includes(':') ? name.slice(name.indexOf(':') + 1) : undefined;
+    const path = after !== undefined && isValidSchemaName(after) ? after : undefined;
+    if (where === 'config') {
+        return path !== undefined
+            ? `${CONFIG_FILE}: 'name' is the path alone, '${path}': the key goes in 'key'`
+            : `${CONFIG_FILE}: 'name' must be a path, such as 'chat' or 'mb/chat'`;
+    }
+    return path !== undefined
+        ? `'${name}' is not a path: rpack init takes the path alone, '${path}', and the key with --key`
+        : `'${name}' is not a path, such as 'chat' or 'mb/chat'`;
+}
+
+// rpack.json's key names no key: neither the repository's publishers nor the
+// developer's keystore and publishers have the name. A key the repository's
+// publishers name is known by its id, whether or not the keystore holds it.
+export function unknownKeyMessage(key: string): string {
+    return `${CONFIG_FILE}'s key '${key}' is not a key in your keystore, and ${PUBLISHERS_FILE} does not say which key it is`;
+}
+
 // Reads a publishers file. `where` names it in the errors.
 export function parsePublishers(text: string, where: string = PUBLISHERS_FILE): Publishers {
     let value: unknown;
@@ -168,9 +194,12 @@ export function parseRpackConfig(text: string): RpackConfig {
         throw new ConfigError(`${CONFIG_FILE}: 'kind' must be 'catalog' or 'schema'`);
     }
     const kind: RpackKind = (kindVal as RpackKind | undefined) ?? 'catalog';
+    const name = stringField('name');
+    const invalidName = invalidRepositoryName(name, 'config');
+    if (invalidName !== undefined) throw new ConfigError(invalidName);
     const config: RpackConfig = {
         ...(kindVal !== undefined ? { kind } : {}),
-        name: stringField('name'),
+        name,
         key: stringField('key'),
         released: new Map(),
     };

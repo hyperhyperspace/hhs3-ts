@@ -91,7 +91,7 @@ export const sourceTests = [
             assertTrue(database.includes('CREATE DATABASE app does not belong in target-catalog.sql'), `CREATE DATABASE is named: ${database}`);
             const unknown = await issuesOf(() => readSource(EDITOR_SOURCE.replace('CREATE SCHEMA $dev:hhs/doc', 'CREATE SCHEMA $bob:hhs/doc'), keys, 'dev'));
             assertTrue(unknown.includes("$bob names no key here: it is not one of the project's publishers, nor one of yours, nor a key in your keystore"), `an unknown name is refused: ${unknown}`);
-            await expectThrows(() => readSource(EDITOR_SOURCE, keys, 'carol'), "rpack.json's key 'carol' is not in your keystore", 'an unknown release key');
+            await expectThrows(() => readSource(EDITOR_SOURCE, keys, 'carol'), "rpack.json's key 'carol' is not a key in your keystore, and publishers.json does not say which key it is", 'an unknown release key');
             const notAuthor = await issuesOf(() => readSource(EDITOR_SOURCE, keys, 'alice'));
             assertTrue(notAuthor.includes("CREATE CATALOG $dev:editor: the catalog is released with rpack.json's key, so its name is under $alice"), `the release key is the catalog's author: ${notAuthor}`);
 

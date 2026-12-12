@@ -7,7 +7,7 @@ import {
     statusOf, type RpackContext,
 } from "../src/commands.js";
 import { isSchemaReleaseFile, parseAnyReleaseFile, parseReleaseFile, parseSchemaReleaseFile } from "../src/format.js";
-import { formatReleasePreview, type ReleasePreview } from "../src/format_draft.js";
+import { formatReleaseConfirm, formatReleasePreview, type ReleasePreview } from "../src/format_draft.js";
 import { HttpRegistry, type RegistryFetch } from "../src/http_registry.js";
 import { formatInspectReport, inspectRelease } from "../src/inspect.js";
 import { KeyDirectory } from "../src/keys.js";
@@ -1140,7 +1140,7 @@ CREATE CATALOG $dev:blog AS (
             assertEquals(published.filter((line) => line === 'updated index.json').length, 2, `each publish says it updated the index:\n${published.join('\n')}`);
             const text = registry.files.get('index.json')!;
             const index = parseRegistryIndex(text);
-            assertEquals(index.format, 3, 'the format that lists packages by key, path and object');
+            assertEquals(index.format, 4, "the format that lists packages, and a catalog release's schemas, by key, path and object");
             assertEquals(index.packages.map((pkg) => pkg.name).sort().join(','), 'acme/deep/things,shop', 'both packages');
             assertEquals((await registry.list('')).join(','), [hexOf(author), hexOf(owner), 'index.json'].sort().join(','), "'' lists the registry's root: a folder for each key, by its id in hex");
             assertEquals((await registry.list(hexOf(author))).join(','), 'acme', "a key's folder holds its paths");
@@ -1172,7 +1172,8 @@ CREATE CATALOG $dev:blog AS (
             assertEquals(shop.releases.length, 1, 'one release');
             assertEquals(shop.releases[0]!.file, shop100, 'at its place');
             assertEquals(shop.releases[0]!.note, 'the first shop', 'with its note');
-            assertEquals(shop.releases[0]!.schemas!.join(','), 'acme/deep/things', 'and the schemas it carries');
+            assertEquals(JSON.stringify(shop.releases[0]!.schemas), JSON.stringify([{ key: author, name: 'acme/deep/things', object: thingsFile.manifest.schema }]),
+                'and the schemas it carries, each by its key, its path and its id');
             assertEquals(shop.releases[0]!.tables, undefined, 'a catalog release lists no tables');
 
             // The text is the same whatever made it, and reads back the same
@@ -1213,9 +1214,10 @@ CREATE CATALOG $dev:blog AS (
             // An index is refused when it is malformed, or names a file that isn't where its release belongs
             await expectThrows(async () => parseRegistryIndex('<html>'), 'not a registry index: not valid JSON', 'text that is not JSON');
             await expectThrows(async () => parseRegistryIndex('{"format": 2, "packages": {}}'), 'unsupported registry index format 2', 'the earlier format, by name alone');
-            await expectThrows(async () => parseRegistryIndex('{"format": 4, "packages": []}'), 'unsupported registry index format 4', 'another format');
-            await expectThrows(async () => parseRegistryIndex('{"format": 3}'), 'it has no packages', 'no packages');
-            await expectThrows(async () => parseRegistryIndex('{"format": 3, "packages": {}}'), 'its packages are not a list', 'packages that are not a list');
+            await expectThrows(async () => parseRegistryIndex('{"format": 3, "packages": []}'), 'unsupported registry index format 3', "the earlier format, which listed a catalog release's schemas by path");
+            await expectThrows(async () => parseRegistryIndex('{"format": 5, "packages": []}'), 'unsupported registry index format 5', 'another format');
+            await expectThrows(async () => parseRegistryIndex('{"format": 4}'), 'it has no packages', 'no packages');
+            await expectThrows(async () => parseRegistryIndex('{"format": 4, "packages": {}}'), 'its packages are not a list', 'packages that are not a list');
             type Listed = { packages: { name: string; key?: string; object?: string; releases: { file: string }[] }[] };
             const pick = (listed: Listed, name: string) => listed.packages.find((pkg) => pkg.name === name)!;
             const unsigned = JSON.parse(text) as Listed;
@@ -1230,6 +1232,35 @@ CREATE CATALOG $dev:blog AS (
             const renamed = JSON.parse(text) as Listed;
             pick(renamed, 'shop').name = '../shop';
             await expectThrows(async () => parseRegistryIndex(JSON.stringify(renamed)), "package '../shop' is malformed", 'a package name that is not one');
+            const byPath = JSON.parse(text) as Listed;
+            (pick(byPath, 'shop').releases[0] as unknown as { schemas: unknown }).schemas = ['acme/deep/things'];
+            await expectThrows(async () => parseRegistryIndex(JSON.stringify(byPath)), "a release of 'shop' is malformed", "a catalog release's schemas by path alone");
+
+            // Two keys with a schema at one path: a catalog release that carries both lists each by its key, its path
+            // and its id, in order, and rpack list shows them by name
+            const dev = await devKeys(['dev', 'alice', 'bob']);
+            const users = new MemoryProject();
+            const USER = 'CREATE SCHEMA $me:hhs/user AS (\n  TABLE users (\n    name string PUB\n  )\n);\n';
+            const carried: { key: string; name: string; object: string }[] = [];
+            for (const label of ['alice', 'bob']) {
+                const repo = await schemaRepo(dev, 'hhs/user', label);
+                const released = await repo.release('1.0.0', USER);
+                await publishRelease(repo.project, users);
+                const schema = parseSchemaReleaseFile(repo.project.files.get(`releases/${released.produced.name}.rpack`)!).manifest.schema;
+                carried.push({ key: dev.keys.get(label)!.keyId, name: 'hhs/user', object: schema });
+            }
+            const { project: app, ctx: appCtx } = await catalogRepo(dev, 'app');
+            await newVersion(appCtx, '1.0.0');
+            for (const label of ['alice', 'bob']) await importSchema(app, users, '1.0.0', `${label}:hhs/user`, '1.0.0');
+            await app.write(workPath('1.0.0', SOURCE_FILE), "IMPORT SCHEMA $alice:hhs/user VERSION '1.0.0';\nIMPORT SCHEMA $bob:hhs/user VERSION '1.0.0';\n\n"
+                + 'CREATE CATALOG $dev:app AS (\n  TABLEGROUP a USING SCHEMA $alice:hhs/user,\n  TABLEGROUP b USING SCHEMA $bob:hhs/user\n);\n');
+            await releaseVersion(appCtx, '1.0.0', unlockOf(dev));
+            await publishRelease(app, users);
+            const appRelease = parseRegistryIndex(users.files.get('index.json')!).packages.find((pkg) => pkg.name === 'app')!.releases[0]!;
+            assertEquals(JSON.stringify(appRelease.schemas), JSON.stringify(carried.sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))),
+                'both hhs/user, each by its key, its path and its id, by key');
+            const listed = (await listRegistry(users, { name: named('$dev:app') }, cast.keys.labels())).join('\n');
+            assertTrue(listed.includes('schemas: $alice:hhs/user, $bob:hhs/user'), `rpack list shows them by name:\n${listed}`);
         },
     },
     {
@@ -1315,6 +1346,12 @@ CREATE CATALOG $dev:blog AS (
             await registry.write('index.json', '<!doctype html><title>the app</title>');
             http.refresh();
             await expectThrows(() => http.index(), `${BASE}index.json: not a registry index`, 'a page served in place of the index');
+
+            // An index of the earlier format, which listed a catalog release's schemas by path, is refused until
+            // rpack index or rpack publish writes it again
+            await registry.write('index.json', formatRegistryIndex(index).replace('"format": 4', '"format": 3'));
+            http.refresh();
+            await expectThrows(() => http.index(), `${BASE}index.json: unsupported registry index format 3`, 'an index of format 3');
         },
     },
     {
@@ -2014,6 +2051,171 @@ CREATE CATALOG $dev:chat_server AS (
         },
     },
     {
+        name: "[RPACK51] rpack stage's first release of a catalog that imports a schema its own key signed: a key with a stand-in is named as its stand-in, so the release describes the source, with the import as it is or forked, and whoever signs the catalog",
+        invoke: async () => {
+            const dev = await devKeys(['dev', 'other']);
+            const unlock = unlockOf(dev);
+            const registry = new MemoryProject();
+            // dev's hhs/thing, released and published
+            const thing = await schemaRepo(dev, 'hhs/thing', 'dev');
+            const released = await thing.release('1.0.0', 'CREATE SCHEMA $me:hhs/thing AS (\n  TABLE items (\n    name string\n  )\n);\n');
+            assertTrue(released.lines[0]!.startsWith('released '), `dev's hhs/thing is released: ${released.lines.join('\n')}`);
+            await publishRelease(thing.project, registry);
+            const schemaId = parseSchemaReleaseFile(thing.project.files.get(`releases/${released.produced.name}.rpack`)!).manifest.schema;
+
+            const IMPORT = "IMPORT SCHEMA $dev:hhs/thing VERSION '1.0.0';\n\n";
+            const FORK = 'ALTER SCHEMA $dev:hhs/thing FORK TO $dev:app/thing AS (\n  ADD COLUMN items.note string NULL\n);\n\n';
+            const catalog = (owner: string, schema: string) => `CREATE CATALOG ${owner}:app AS (\n  TABLEGROUP main USING SCHEMA ${schema}\n);\n`;
+            // A catalog under `key` that imports dev's hhs/thing, staged as rpack stage stages a first release:
+            // signed by stand-ins for `standInLabels`.
+            const staged = async (key: string, source: string, standInLabels: string[]) => {
+                const project = new MemoryProject();
+                const ctx: RpackContext = { project, vault: dev.vault };
+                await initProject(project, 'app', key, { keyId: dev.keys.get(key)!.keyId });
+                await newVersion(ctx, '1.0.0');
+                await importSchema(project, registry, '1.0.0', 'dev:hhs/thing', '1.0.0');
+                await project.write(workPath('1.0.0', SOURCE_FILE), source);
+                const standIns = await newDevKeys(standInLabels);
+                const text = (await produceVersion({ ...ctx, vault: standIns.vault, standIns: true }, '1.0.0', unlockOf(standIns))).produced.text;
+                return { text, project, ctx };
+            };
+
+            // The catalog under dev, which signed the schema
+            const own = await staged('dev', `${IMPORT}${catalog('$dev', '$dev:hhs/thing')}`, ['admin', 'dev']);
+            assertTrue(own.text.includes(schemaId), 'the release carries the imported schema, which its group runs');
+            // ...and forking it inline: the fork is the catalog's, on the import
+            const forked = await staged('dev', `${IMPORT}${FORK}${catalog('$dev', '$dev:app/thing')}`, ['admin', 'dev']);
+            assertTrue(forked.text.includes(schemaId), 'the release carries the imported schema, which its group runs forked');
+            // ...which releases for real as well
+            const real = await releaseVersion(forked.ctx, '1.0.0', unlock);
+            assertTrue(real.lines[0]!.startsWith('released app-1.0.0-'), `the fork's catalog releases: ${real.lines.join('\n')}`);
+
+            // A catalog under another key, whose samples sign as $dev: dev has a stand-in there too
+            const samples = await staged('other', `${IMPORT}${catalog('$other', '$dev:hhs/thing')}`, ['admin', 'other', 'dev']);
+            assertTrue(samples.text.includes(schemaId), 'with a stand-in for dev, the release carries the imported schema');
+            // ...and without one, dev is the real key there
+            const plain = await staged('other', `${IMPORT}${catalog('$other', '$dev:hhs/thing')}`, ['admin', 'other']);
+            assertTrue(plain.text.includes(schemaId), 'without a stand-in for dev, the release carries the imported schema');
+        },
+    },
+    {
+        name: "[RPACK56] rpack import leaves a source that doesn't parse as it is: the lock and imports/ are written, a warning says what the source should list, and once the source parses it holds its one import",
+        invoke: async () => {
+            const dev = await devKeys(['dev', 'alice']);
+            const registry = new MemoryProject();
+            const thing = await schemaRepo(dev, 'hhs/thing');
+            await thing.release('1.0.0', 'CREATE SCHEMA $me:hhs/thing AS (\n  TABLE items (\n    name string\n  )\n);\n');
+            await publishRelease(thing.project, registry);
+
+            const { project, ctx } = await catalogRepo(dev, 'blog');
+            await newVersion(ctx, '1.0.0');
+            // The import is there, and the catalog lacks its closing parenthesis
+            const source = "IMPORT SCHEMA $alice:hhs/thing VERSION '1.0.0';\n\nCREATE CATALOG $dev:blog AS (\n  TABLEGROUP things USING SCHEMA $alice:hhs/thing\n";
+            await project.write(workPath('1.0.0', SOURCE_FILE), source);
+            const imported = await importSchema(project, registry, '1.0.0', 'alice:hhs/thing', '1.0.0');
+            const said = imported.lines.join('\n');
+            assertEquals(project.files.get(workPath('1.0.0', SOURCE_FILE)), source, `the source is as it was, byte for byte:\n${said}`);
+            assertEquals(Object.keys(parseRpackConfig(project.files.get('rpack.json')!).imports ?? {}).join(','), '$alice:hhs/thing', 'the import is locked');
+            assertEquals((await project.list('imports')).length, 1, 'and copied into imports/');
+            assertTrue(imported.lines[0]!.startsWith('imported $alice:hhs/thing 1.0.0 (') && !imported.lines[0]!.includes(SOURCE_FILE),
+                `the import names the files it wrote, and not the source:\n${said}`);
+            assertTrue(said.includes("Warning: work/1.0.0/target-catalog.sql doesn't parse (")
+                && said.includes("so it wasn't changed: its IMPORT SCHEMA $alice:hhs/thing should list VERSION '1.0.0'"), `and warns, saying what to list:\n${said}`);
+
+            // With its closing parenthesis back, the source holds its one import
+            await project.write(workPath('1.0.0', SOURCE_FILE), `${source});\n`);
+            const status = await statusOf(ctx, '1.0.0');
+            assertEquals(status.draft.refusals.length, 0, `status passes, with no schema defined twice:\n${status.lines.join('\n')}`);
+
+            // A source that parses is updated in place, as before
+            const again = await importSchema(project, registry, '1.0.0', 'alice:hhs/thing', '1.0.0');
+            assertTrue(again.lines[0]!.endsWith(' and work/1.0.0/target-catalog.sql') && !again.lines.join('\n').includes("doesn't parse"), `it names the source again:\n${again.lines.join('\n')}`);
+            assertEquals(project.files.get(workPath('1.0.0', SOURCE_FILE))!.split('IMPORT SCHEMA').length - 1, 1, 'with its one import');
+        },
+    },
+    {
+        name: "[RPACK57] a release asks before it signs, a schema's as a catalog's: the preview holds the draft, the imports with their tags and the key that signs, and a key the keystore doesn't hold is refused before the question",
+        invoke: async () => {
+            const dev = await devKeys(['dev', 'alice']);
+            const unlock = unlockOf(dev);
+            const alice = dev.keys.get('alice')!.keyId;
+            const THING = (extra = '') => `CREATE SCHEMA $me:hhs/thing AS (\n  TABLE items (\n    name string${extra}\n  )\n);\n`;
+            const asking = () => {
+                const seen: ReleasePreview[] = [];
+                return { seen, confirm: (answer: boolean) => async (preview: ReleasePreview) => { seen.push(preview); return answer; } };
+            };
+
+            // A schema's every release asks: 1.0.0 with its CREATE SCHEMA, and the key that signs
+            const thing = await schemaRepo(dev, 'hhs/thing');
+            await newVersion(thing.ctx, '1.0.0');
+            await thing.project.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), THING());
+            const files = () => [...thing.project.files].map(([path, text]) => `${path}\n${text}`).sort().join('\n');
+            const before = files();
+            const no = asking();
+            await expectThrows(() => releaseVersion(thing.ctx, '1.0.0', unlock, { confirm: no.confirm(false) }), 'aborted', 'no aborts');
+            const shown = formatReleasePreview(no.seen[0]!).join('\n');
+            assertTrue(shown.includes("CREATE SCHEMA $alice:hhs/thing VERSION '1.0.0' AS (") && shown.endsWith(`signed by $alice (#${alice.slice(0, 8)})`),
+                `the preview is the draft, then the key that signs:\n${shown}`);
+            assertEquals(files(), before, 'a no writes nothing');
+            const yes = asking();
+            const r100 = await releaseVersion(thing.ctx, '1.0.0', unlock, { yes: true, confirm: yes.confirm(true) });
+            assertEquals(yes.seen.length, 0, 'yes: true asks nothing');
+            // ...and 1.1.0, with its ALTER SCHEMA
+            await newVersion(thing.ctx, '1.1.0');
+            await thing.project.write(workPath('1.1.0', SCHEMA_SOURCE_FILE), THING(',\n    label string NULL'));
+            const later = asking();
+            const r110 = await releaseVersion(thing.ctx, '1.1.0', unlock, { confirm: later.confirm(true) });
+            assertTrue(formatReleasePreview(later.seen[0]!).join('\n').includes("ALTER SCHEMA $alice:hhs/thing VERSION '1.1.0' AS ("), 'a later release is asked about with its ALTER SCHEMA');
+
+            // A catalog's preview: the count, the imports with their versions and tags, and the key that signs
+            const registry = new MemoryProject();
+            await publishRelease(thing.project, registry);
+            const { project, ctx } = await catalogRepo(dev, 'blog');
+            await newVersion(ctx, '1.0.0');
+            await importSchema(project, registry, '1.0.0', 'alice:hhs/thing', '1.0.0');
+            await project.write(workPath('1.0.0', SOURCE_FILE), "IMPORT SCHEMA $alice:hhs/thing VERSION '1.0.0';\n\nCREATE CATALOG $dev:blog AS (\n  TABLEGROUP things USING SCHEMA $alice:hhs/thing\n);\n");
+            const catalogAsked = asking();
+            await releaseVersion(ctx, '1.0.0', unlock, { confirm: catalogAsked.confirm(true) });
+            const signedByDev = `signed by $dev (#${dev.keys.get('dev')!.keyId.slice(0, 8)})`;
+            const catalogPreview = formatReleasePreview(catalogAsked.seen[0]!);
+            assertEquals(catalogPreview.slice(1).join('\n'), [`imports $alice:hhs/thing 1.0.0 (${r100.produced.name.slice(-8)})`, signedByDev].join('\n'),
+                `after the count, the import with its version and tag, and the key:\n${catalogPreview.join('\n')}`);
+            // An import of two versions lists each, with its tag
+            const draft = catalogAsked.seen[0]!.draft;
+            const packOf = (name: string) => parseSchemaReleaseFile(thing.project.files.get(`releases/${name}.rpack`)!);
+            const imported = draft.desired.schemas.get('$alice:hhs/thing')!;
+            const both = { ...draft, desired: { ...draft.desired, schemas: new Map([['$alice:hhs/thing', { ...imported, origin: { kind: 'imported' as const, versions: ['1.0.0', '1.1.0'], packs: [packOf(r100.produced.name), packOf(r110.produced.name)] } }]]) } };
+            assertEquals(formatReleaseConfirm(both)[1], `imports $alice:hhs/thing 1.0.0 (${r100.produced.name.slice(-8)}) + 1.1.0 (${r110.produced.name.slice(-8)})`, 'an import of two versions lists both');
+
+            // A key that publishers.json names and the keystore doesn't hold is refused before the question
+            const other = await newDevKeys(['carol']);
+            const carol = other.keys.get('carol')!.keyId;
+            const notHeld = `rpack.json's key 'carol' is the key #${carol.slice(0, 8)}, which is not in your keystore`;
+            const carols = new MemoryProject();
+            const carolsCtx: RpackContext = { project: carols, vault: dev.vault };
+            await initProject(carols, 'hhs/notes', 'carol', { kind: 'schema', keyId: carol });
+            await newVersion(carolsCtx, '1.0.0');
+            await carols.write(workPath('1.0.0', SCHEMA_SOURCE_FILE), 'CREATE SCHEMA $me:hhs/notes AS (\n  TABLE notes (\n    body string\n  )\n);\n');
+            const schemaAsked = asking();
+            await expectThrows(() => releaseVersion(carolsCtx, '1.0.0', unlock, { confirm: schemaAsked.confirm(true) }), notHeld, "a schema under a key that isn't held");
+            assertEquals(schemaAsked.seen.length, 0, 'is refused before the question');
+            // ...a catalog's too: one that imports a schema carol signed, which gives her public key
+            const carolsThing = await schemaRepo(other, 'hhs/thing', 'carol');
+            await carolsThing.release('1.0.0', THING());
+            const carolsRegistry = new MemoryProject();
+            await publishRelease(carolsThing.project, carolsRegistry);
+            const app = new MemoryProject();
+            const appCtx: RpackContext = { project: app, vault: dev.vault };
+            await initProject(app, 'app', 'carol', { keyId: carol });
+            await newVersion(appCtx, '1.0.0');
+            await importSchema(app, carolsRegistry, '1.0.0', 'carol:hhs/thing', '1.0.0');
+            await app.write(workPath('1.0.0', SOURCE_FILE), "IMPORT SCHEMA $carol:hhs/thing VERSION '1.0.0';\n\nCREATE CATALOG $carol:app AS (\n  TABLEGROUP things USING SCHEMA $carol:hhs/thing\n);\n");
+            const appAsked = asking();
+            await expectThrows(() => releaseVersion(appCtx, '1.0.0', unlock, { confirm: appAsked.confirm(true) }), notHeld, "a catalog under a key that isn't held");
+            assertEquals(appAsked.seen.length, 0, 'is refused before the question too');
+        },
+    },
+    {
         name: '[RPACK44] reading a registry by name: its keys and what each publishes, the packages of a key, the releases of a package, and one release by name and version, from a folder or over HTTP',
         invoke: async () => {
             const { registry, things100, things110, shop100, author, owner } = await shopRegistry();
@@ -2044,7 +2246,7 @@ CREATE CATALOG $dev:chat_server AS (
                 ].join('\n'), `the releases of a schema, from ${how}`);
                 assertEquals((await listRegistry(from, { name: named('dev:shop') }, labels)).join('\n'), [
                     `$dev:shop  catalog  #${shopId}`,
-                    `  1.0.0  ${tag(shop100)}  "the first shop"  schemas: acme/deep/things`,
+                    `  1.0.0  ${tag(shop100)}  "the first shop"  schemas: $alice:acme/deep/things`,
                 ].join('\n'), `the releases of a catalog, from ${how}`);
                 assertEquals((await listRegistry(from, { name: named('dev:acme/deep/things') }, labels)).join('\n'), 'The registry holds no $dev:acme/deep/things', 'a name the registry lacks');
 

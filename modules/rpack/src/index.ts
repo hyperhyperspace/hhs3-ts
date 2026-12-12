@@ -67,7 +67,7 @@ export {
     RELEASES_DIR, IMPORTS_DIR, WORK_DIR, RELEASED_DIR, BUILD_DIR, STAGE_DIR, GITIGNORE, SCHEMA_GITIGNORE,
     folderVersion, compareFolders, workPath, releasedPath, parseVersionFile, formatVersionFile,
     parseRpackConfig, formatRpackConfig, ConfigError, MemoryProject,
-    PUBLISHERS_FILE, parsePublishers, formatPublishers, invalidPublisherName, readRepository, writeRepository, type Publishers,
+    PUBLISHERS_FILE, parsePublishers, formatPublishers, invalidPublisherName, invalidRepositoryName, readRepository, writeRepository, type Publishers,
     type RegistryReader, type RpackConfig, type RpackImportLock, type RpackImportsLock, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
 export {
@@ -75,7 +75,7 @@ export {
     hexOf, idOfHex, importFileName, nameDir, nameOfRelease, packageDir, registryFileName, registryKeys, type PackageRef, type RegistryName,
     indexOfRegistry, listRegistry, readReleaseNamed,
     buildRegistryIndex, formatRegistryIndex, parseRegistryIndex, writeRegistryIndex, REGISTRY_INDEX_FILE, REGISTRY_INDEX_FORMAT,
-    type RegistryOptions, type ResolvedRegistryCatalog, type RegistryIndex, type RegistryIndexPackage, type RegistryIndexRelease,
+    type RegistryOptions, type ResolvedRegistryCatalog, type RegistryIndex, type RegistryIndexPackage, type RegistryIndexRelease, type RegistryIndexSchema,
 } from "./registry.js";
 export { HttpRegistry, type FetchedRelease, type HttpRegistryOptions, type RegistryFetch } from "./http_registry.js";
 export {
@@ -84,7 +84,7 @@ export {
     type ProducedSchemaRelease, type ReadSchemaSource, type SchemaBaseState, type SchemaReleaseDraft,
 } from "./schema_pack.js";
 export {
-    initProject, newVersion, setBase, statusOf, buildVersion, describeFolder, produceVersion, releaseVersion, logReleases,
+    initProject, newVersion, setBase, statusOf, buildVersion, describeFolder, produceVersion, releaseVersion, logReleases, listFolders,
     publishRelease, importSchema, indexRegistry, registryName, RpackError,
     addPublisher, removePublisher, listPublishers,
     type RpackContext, type NewResult, type DraftResult, type BuildResult, type FolderInfo, type ProducedVersion,

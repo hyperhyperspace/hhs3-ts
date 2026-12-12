@@ -345,7 +345,7 @@ export const releaseTests = [
         },
     },
     {
-        name: '[RPACK13] release confirm: no writes nothing, yes releases, warnings follow the status count',
+        name: '[RPACK13] release confirm: no writes nothing, yes releases, warnings follow the status count and the key that signs',
         invoke: async () => {
             const dev = await devKeys();
             const project = new MemoryProject();
@@ -360,6 +360,8 @@ export const releaseTests = [
                 const status = formatStatus(draft);
                 return status[status.length - (draft.warnings.length > 0 ? 2 : 1)]!;
             };
+            // ...and the key that signs, which the preview names after it.
+            const signed = `signed by $dev (#${dev.keys.get('dev')!.keyId.slice(0, 8)})`;
 
             await initProject(project, 'editor', 'dev');
             await newVersion(ctx, '1.0.0');
@@ -368,8 +370,8 @@ export const releaseTests = [
                 confirm: async (preview) => {
                     const draft = preview.draft;
                     assertEquals(draft.warnings.length, 0, 'the first release has no warnings');
-                    assertEquals(formatReleaseConfirm(draft).join('\n'), summaryOf(draft), 'with no warnings the confirm is the status count');
-                    assertEquals(formatReleasePreview(preview).join('\n'), summaryOf(draft), 'a release that replaces nothing previews just that');
+                    assertEquals(formatReleaseConfirm(draft).join('\n'), [summaryOf(draft), signed].join('\n'), 'with no warnings and no imports the confirm is the status count, then the key');
+                    assertEquals(formatReleasePreview(preview).join('\n'), [summaryOf(draft), signed].join('\n'), 'a release that replaces nothing previews just that');
                     return true;
                 },
             });
@@ -383,7 +385,7 @@ export const releaseTests = [
             const aborted = await rpackError(() => releaseVersion(ctx, '1.1.0', unlock, {
                 confirm: async ({ draft }) => {
                     assertTrue(draft.warnings.length > 0, 'a new param is a warning');
-                    assertEquals(formatReleaseConfirm(draft).join('\n'), [summaryOf(draft), '', 'Warning:', ...draft.warnings].join('\n'),
+                    assertEquals(formatReleaseConfirm(draft).join('\n'), [summaryOf(draft), signed, '', 'Warning:', ...draft.warnings].join('\n'),
                         'warnings follow a blank line and one heading');
                     return false;
                 },
@@ -627,6 +629,48 @@ export const releaseTests = [
         },
     },
     {
+        name: "[RPACK55] a schema's status and update.sql write its name with its key, as its source does, its path unquoted; a folder released before that reads as changed, and its re-release comes out as the same release",
+        invoke: async () => {
+            const dev = await devKeys(['dev', 'alice']);
+            const project = new MemoryProject();
+            const ctx: RpackContext = { project, vault: dev.vault };
+            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            // A path with a keyword in it, which renderIdent would quote
+            await initProject(project, 'hhs/table', 'alice', { kind: 'schema' });
+            const NOTES = (extra = '') => `CREATE SCHEMA $me:hhs/table AS (\n  TABLE notes (\n    body string PUB${extra}\n  )\n);\n`;
+
+            await newVersion(ctx, '1.0.0');
+            await project.write(at('1.0.0', 'target-schema.sql'), NOTES());
+            const built = await buildVersion(ctx, '1.0.0');
+            const created = "CREATE SCHEMA $alice:hhs/table VERSION '1.0.0' AS (";
+            assertTrue(project.files.get(at('1.0.0', 'build/update.sql'))!.includes(created), `build/update.sql creates the schema under its key:\n${project.files.get(at('1.0.0', 'build/update.sql'))}`);
+            assertTrue((await statusOf(ctx, '1.0.0')).lines.includes(created), `and status shows it so:\n${built.lines.join('\n')}`);
+            const r100 = (await releaseVersion(ctx, '1.0.0', unlock)).produced.name;
+            const releaseFile = project.files.get(`releases/${r100}.rpack`)!;
+            const releasedUpdate = project.files.get(at('1.0.0', '.released/update.sql'))!;
+            assertTrue(releasedUpdate.includes(created), 'and so does the released update.sql');
+
+            await newVersion(ctx, '1.1.0');
+            await project.write(at('1.1.0', 'target-schema.sql'), NOTES(',\n    title string NULL'));
+            const altered = (await statusOf(ctx, '1.1.0')).lines;
+            assertTrue(altered.includes("ALTER SCHEMA $alice:hhs/table VERSION '1.1.0' AS ("), `a later release alters it under its key, its path unquoted:\n${altered.join('\n')}`);
+
+            // .released/ as a folder released before the change holds it: the update.sql without the key
+            await project.write(at('1.0.0', '.released/update.sql'), releasedUpdate.replace('CREATE SCHEMA $alice:hhs/table ', 'CREATE SCHEMA hhs/table '));
+            const rebuilt = await buildVersion(ctx, '1.0.0');
+            assertEquals(rebuilt.matches, false, 'the update.sql made now is not the released text');
+            assertTrue(rebuilt.lines.some((line) => line.includes(`no longer makes ${r100}: rpack release --force re-releases 1.0.0`)), `build names the way out:\n${rebuilt.lines.join('\n')}`);
+            assertTrue((await statusOf(ctx, '1.0.0')).lines.includes(`Released as ${r100}; changed since release`), 'status marks the folder');
+
+            const redone = await releaseVersion(ctx, '1.0.0', unlock, { force: true });
+            assertEquals(redone.produced.name, r100, 'signed again, it is the release it was: the update.sql is not in what is signed');
+            assertEquals(redone.lines.join('\n'), `${r100} is unchanged: the re-release is the same release. Wrote work/1.0.0/.released/`, 'the result says so');
+            assertEquals(project.files.get(`releases/${r100}.rpack`), releaseFile, 'the release file is byte for byte as it was');
+            assertEquals(project.files.get(at('1.0.0', '.released/update.sql')), releasedUpdate, '.released/ holds the update.sql with the key');
+            assertTrue((await statusOf(ctx, '1.0.0')).lines.includes(`Released as ${r100}`), 'the folder is as released');
+        },
+    },
+    {
         name: '[RPACK27] a release file may hold a payload nested to the Literal limit, and no deeper',
         invoke: async () => {
             const nested = (depth: number): json.Literal => { let v: json.Literal = 1; for (let i = 0; i < depth; i++) v = [v]; return v; };
@@ -710,6 +754,35 @@ export const releaseTests = [
             assertEquals(await releases(), [`${r100}.rpack`, `${n110}.rpack`].sort().join(','), 'only the old 1.1.0 is removed');
             assertEquals(mixed.lines[0], unchanged(r100, '1.0.0'), 'the result says 1.0.0 is unchanged');
             assertEquals(mixed.lines[1], `re-released ${n110} on it, from work/1.1.0/`, 'and that 1.1.0 is re-released');
+        },
+    },
+    {
+        name: "[RPACK52] a repository is named by its path alone: rpack.json and rpack init refuse a name with a key before ':', and say the path, and init writes nothing",
+        invoke: async () => {
+            const read = (name: string) => {
+                try {
+                    parseRpackConfig(JSON.stringify({ name, key: 'dev', released: {} }));
+                    return 'read';
+                } catch (err) {
+                    return err instanceof Error ? err.message : String(err);
+                }
+            };
+            for (const [name, path] of [['mb:user', 'user'], ['$dev:thing3', 'thing3'], ['#abc:thing3', 'thing3'], ['$mb:hhs/user', 'hhs/user']] as const) {
+                assertEquals(read(name), `rpack.json: 'name' is the path alone, '${path}': the key goes in 'key'`, `${name}: the path is after ':'`);
+            }
+            for (const name of ['a b', 'mb:', 'a:b:c', 'mb/', '/chat']) {
+                assertEquals(read(name), "rpack.json: 'name' must be a path, such as 'chat' or 'mb/chat'", `${name} is no path, with or without ':'`);
+            }
+            for (const name of ['chat', 'mb/chat', 'acme/deep/things']) assertEquals(read(name), 'read', `${name} is a path`);
+
+            // rpack init checks the name, then the key's label, before it writes anything
+            const project = new MemoryProject();
+            await expectThrows(() => initProject(project, 'mb:user', 'dev'), "'mb:user' is not a path: rpack init takes the path alone, 'user', and the key with --key", 'a name with its key');
+            await expectThrows(() => initProject(project, 'a b', 'dev'), "'a b' is not a path, such as 'chat' or 'mb/chat'", 'a name that is no path');
+            await expectThrows(() => initProject(project, 'chat', 'me'), "The key's label cannot be written in a name", 'a key label that is no name');
+            assertEquals([...project.files.keys()].join(', '), '', 'nothing is written');
+            await initProject(project, 'mb/chat', 'dev');
+            assertEquals(parseRpackConfig(project.files.get('rpack.json')!).name, 'mb/chat', 'a path is taken');
         },
     },
 ];

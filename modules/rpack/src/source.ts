@@ -49,7 +49,7 @@ import {
     type CatalogModel, type FilesModel, type GroupModel, type SchemaModel, type SourceRule,
 } from "./model.js";
 import { keyOf, nameText, NameError, pathOf, resolveKey, type NameKeys } from "./names.js";
-import { SOURCE_FILE, UPGRADE_MANUAL_FILE } from "./project.js";
+import { SOURCE_FILE, unknownKeyMessage, UPGRADE_MANUAL_FILE } from "./project.js";
 
 export type Where = { file: string; line: number; column: number };
 
@@ -164,7 +164,7 @@ export async function readSource(
     // An unknown release key is reported first: every other check assumes it.
     const own = keys.get(signer);
     if (own === undefined) {
-        throw new SourceError([{ message: `rpack.json's key '${signer}' is not in your keystore` }]);
+        throw new SourceError([{ message: unknownKeyMessage(signer) }]);
     }
     const nameKeys: NameKeys = { keys, me: own.keyId, known: expect.known ?? [] };
     const named = namerOf(nameKeys, file);

@@ -17,7 +17,7 @@
 // its author's, so its entries are in the fork's release files too: the
 // repository's releases are the entries that are not its imports'.
 
-import type { B64Hash, KeyId, OwnIdentity } from "@hhs3/crypto";
+import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
 import { createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
 import { json } from "@hhs3/json";
 import { version as versionOf } from "@hhs3/mvt";
@@ -26,7 +26,7 @@ import {
     type ColumnType, type MigrationRule, type RSchemaView, type SchemaParamDecl, type TableDef,
 } from "@hhs3/rdb";
 import {
-    compileSchemaParamDecls, compileTable, parseScript, renderIdent, renderLiteral, renderMigrationRule,
+    compileSchemaParamDecls, compileTable, parseScript, renderLiteral, renderMigrationRule,
     renderSchemaParamDecls, renderSourceSchema, columnsOfFromTableDecls,
     type AlterSchemaStatement, type CreateSchemaStatement, type ImportSchemaStatement, type SourceKeyLabels, type TextSpan,
 } from "@hhs3/rdb_lang";
@@ -35,6 +35,7 @@ import type { Replica } from "@hhs3/replica";
 import { exportSchemaRelease } from "./export.js";
 import { releaseName, releaseTag, sanitizedReleasePrefix, serializeReleaseFile, type SchemaReleaseFile } from "./format.js";
 import { installSchemaRelease } from "./install.js";
+import type { KeyDirectory } from "./keys.js";
 import { formatForkReport, planImport, type ForkReport } from "./fork.js";
 import { paramDifferences, paramsOf, tableDifferences, tablesOf, type SchemaModel, type SourceRule } from "./model.js";
 import { SCHEMA_SOURCE_FILE, UPGRADE_MANUAL_FILE } from "./project.js";
@@ -70,8 +71,10 @@ export function readSchemaSource(
     expectedKey: string,
     file = SCHEMA_SOURCE_FILE,
     expectedVersion?: string,
-    // The id of that key: with it, the name may give the key by its id.
-    expectedKeyId?: KeyId,
+    // The repository's names for keys. With them, the name may give the key
+    // by its id, and a name the developer has for that key is told apart
+    // from a name of another key.
+    keys?: KeyDirectory,
 ): ReadSchemaSource {
     const parsed = parseScript(text);
     if (!parsed.ok) {
@@ -102,15 +105,20 @@ export function readSchemaSource(
         });
     }
     // The schema is under the key that signs its releases: rpack.json's, by
-    // its name, as $me, or by its id.
+    // its name, as $me, or by its id. The source writes the repository's
+    // names, so another name for that key is refused too, and says which.
     const key = stmt.nameKey;
+    const ownId = keys?.get(expectedKey)?.keyId;
     const underOwnKey = key !== undefined && (key.kind === 'variable'
         ? key.name === expectedKey || key.name === 'me'
-        : expectedKeyId !== undefined && expectedKeyId.startsWith(key.prefix));
+        : ownId !== undefined && ownId.startsWith(key.prefix));
     if (!underOwnKey) {
+        const yours = key?.kind === 'variable' && ownId !== undefined && keys?.get(key.name)?.keyId === ownId ? key.name : undefined;
         issues.push({
-            message: `${file} creates a schema under another key than rpack.json's, which signs its releases: write $${expectedKey}:${expectedName} or $me:${expectedName}`
-                + `${expectedKeyId !== undefined ? `, or give the key by the start of its id, #${expectedKeyId.slice(0, 8)}:${expectedName}` : ''}`,
+            message: yours !== undefined
+                ? `${file} writes $${yours}:${stmt.name}: this project calls that key $${expectedKey}, so write $${expectedKey}:${expectedName} or $me:${expectedName}`
+                : `${file} creates a schema under another key than rpack.json's, which signs its releases: write $${expectedKey}:${expectedName} or $me:${expectedName}`
+                    + `${ownId !== undefined ? `, or give the key by the start of its id, #${ownId.slice(0, 8)}:${expectedName}` : ''}`,
             where: whereOf(file, stmt.span),
         });
     }
@@ -388,6 +396,9 @@ export class ReleasedSchemas {
 
 export type SchemaReleaseDraft = {
     schema: string;
+    // The label of the repository's key, which the schema is under: its
+    // update.sql writes the schema's name with it, as `$mb:user`.
+    key: string;
     version: string;
     parents: ReleaseInfo[];
     first: boolean;
@@ -524,6 +535,8 @@ export async function readForkSource(
 // earlier releases the folder builds on: the fork as it was.
 export async function draftForkRelease(inputs: {
     schema: string;
+    // The label of the repository's key, which signs the fork.
+    key: string;
     version: string;
     parents: ReleaseInfo[];
     released: ReleasedSchemas;
@@ -531,9 +544,9 @@ export async function draftForkRelease(inputs: {
     nextText: string | undefined;
     labels?: SourceKeyLabels;
 }): Promise<SchemaReleaseDraft> {
-    const { schema, version, parents, released, source } = inputs;
+    const { schema, key, version, parents, released, source } = inputs;
     const plan: SchemaReleaseDraft = {
-        schema, version, parents, first: parents.length === 0, rules: [], params: [], warnings: [], refusals: [], desired: source.model,
+        schema, key, version, parents, first: parents.length === 0, rules: [], params: [], warnings: [], refusals: [], desired: source.model,
     };
     const refuse = (message: string, extra: { hint?: string; where?: Where } = {}) => plan.refusals.push({ message, ...extra });
 
@@ -601,10 +614,11 @@ export async function draftSchemaRelease(inputs: {
     source: ReadSchemaSource;
     nextText: string | undefined;
 }): Promise<SchemaReleaseDraft> {
-    const { schema, version, parents, released, source } = inputs;
+    const { schema, key, version, parents, released, source } = inputs;
     const desired = source.model;
     const plan: SchemaReleaseDraft = {
         schema,
+        key,
         version,
         parents,
         first: parents.length === 0,
@@ -762,6 +776,10 @@ function describeBreaking(rule: MigrationRule): string {
 export function formatSchemaDraftSql(plan: SchemaReleaseDraft): string[] {
     if (plan.refusals.length > 0) return [];
     const quote = (v: string) => renderLiteral(v);
+    // The schema's name as a source writes it, its key then its path, as a
+    // catalog's update.sql writes the schemas it alters. It is one token, so
+    // the path isn't quoted: a quoted part after a key doesn't read.
+    const name = `$${plan.key}:${plan.schema}`;
     if (plan.fork !== undefined) {
         // The import with the entries it is taken at, then the fork's entry on them.
         const { fork } = plan;
@@ -784,7 +802,7 @@ export function formatSchemaDraftSql(plan: SchemaReleaseDraft): string[] {
             ? [...plan.desired.params.values()]
             : undefined;
         const rendered = renderSourceSchema({
-            name: plan.schema,
+            name,
                 ...(params !== undefined ? { params } : {}),
             ...(plan.desired.hashAlgorithm !== undefined ? { hashAlgorithm: plan.desired.hashAlgorithm } : {}),
             tables: [...plan.desired.tables.values()],
@@ -800,14 +818,14 @@ export function formatSchemaDraftSql(plan: SchemaReleaseDraft): string[] {
 
     const paramsClause = plan.params.length > 0 ? ` ${renderSchemaParamDecls(plan.params)}` : '';
     if (plan.rules.length === 0) {
-        return [`ALTER SCHEMA ${renderIdent(plan.schema)} VERSION ${quote(plan.version)}${paramsClause};`];
+        return [`ALTER SCHEMA ${name} VERSION ${quote(plan.version)}${paramsClause};`];
     }
     const rules = plan.rules.map((r, i) => {
         const separator = i < plan.rules.length - 1 ? ',' : '';
         const comment = r.where !== undefined ? `    -- ${r.where.file}:${r.where.line}` : '';
         return `  ${renderMigrationRule(r.rule)}${separator}${comment}`;
     });
-    return [`ALTER SCHEMA ${renderIdent(plan.schema)} VERSION ${quote(plan.version)}${paramsClause} AS (`, ...rules.join('\n').split('\n'), ');'];
+    return [`ALTER SCHEMA ${name} VERSION ${quote(plan.version)}${paramsClause} AS (`, ...rules.join('\n').split('\n'), ');'];
 }
 
 export function formatSchemaUpgrade(plan: SchemaReleaseDraft): string {

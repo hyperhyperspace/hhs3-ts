@@ -5,7 +5,7 @@ import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 import { draftRelease, type ReleaseDraft } from "../src/draft.js";
 import { formatDraft, formatDraftSql, statusSummary } from "../src/format_draft.js";
 import type { KeyDirectory } from "../src/keys.js";
-import { tableDifferences } from "../src/model.js";
+import { modelDifferences, tableDifferences, type CatalogModel, type FilesModel } from "../src/model.js";
 import { Released } from "../src/released.js";
 import { diffTables } from "../src/schema_diff.js";
 import { readSource } from "../src/source.js";
@@ -333,6 +333,23 @@ export const diffTests = [
             } finally {
                 await released.close();
             }
+        },
+    },
+    {
+        name: '[RPACK53] the differences between two models say what a group or a FILES differs in',
+        invoke: async () => {
+            const model = (schema: string, params: { [name: string]: string }, group: string): CatalogModel => ({
+                name: 'app',
+                author: 'k',
+                params: new Map(),
+                schemas: new Map(),
+                groups: new Map([['main', { name: 'main', schema, params }]]),
+                files: new Map([['media', { name: 'media', alias: 'media', group, idProvider: 'user.identities', canWrite: { all: [] } } as unknown as FilesModel]]),
+            });
+            const differences = (a: CatalogModel, b: CatalogModel) => modelDifferences(a, b).join('; ');
+            assertEquals(differences(model('$dev:a', {}, 'main'), model('$dev:a', {}, 'main')), '', 'equal models have no differences');
+            assertEquals(differences(model('$dev:a', {}, 'main'), model('$dev:b', {}, 'main')), 'group main differs in its schema', 'a group that runs another schema');
+            assertEquals(differences(model('$dev:a', {}, 'main'), model('$dev:a', {}, 'other')), 'FILES media differs in its group', 'a FILES bound to another group');
         },
     },
 ];

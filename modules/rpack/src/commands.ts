@@ -8,7 +8,7 @@ import { compareSemver, isValidSemver } from "@hhs3/rdb";
 import type { KeyVault } from "@hhs3/rdb_runtime";
 
 import { hintReadOnlyFiles } from "./catalog_diff.js";
-import { formatDraft, formatForks, formatStatus, formatStatusError, formatUpgrade, statusHeader, statusSummary, type RebuiltRelease, type ReleasePreview } from "./format_draft.js";
+import { formatDraft, formatForks, formatStatus, formatStatusError, formatUpgrade, signedBy, statusHeader, statusSummary, type RebuiltRelease, type ReleasePreview } from "./format_draft.js";
 import { parseReleaseFile, parseSchemaReleaseFile, releaseName, releaseTag, type ReleaseFile, type SchemaReleaseFile } from "./format.js";
 import { KeyDirectory } from "./keys.js";
 import { modelDifferences, paramDifferences, tableDifferences } from "./model.js";
@@ -18,7 +18,7 @@ import { NameError, nameText, parseName, resolveKey, wholeKeyId } from "./names.
 import { produceRelease, type ProducedRelease } from "./produce.js";
 import {
     BUILD_DIR, CONFIG_FILE, GITIGNORE, RELEASES_DIR, SCHEMA_GITIGNORE, SCHEMA_SOURCE_FILE, SOURCE_FILE, STAGING_FILE, TEST_DATA_FILE, UPDATE_FILE, UPGRADE_MANUAL_FILE, VERSION_FILE, WORK_DIR,
-    PUBLISHERS_FILE, compareFolders, folderVersion, formatVersionFile, invalidPublisherName, parseVersionFile, readRepository, releasedPath, workPath, writeRepository,
+    PUBLISHERS_FILE, compareFolders, folderVersion, formatVersionFile, invalidPublisherName, invalidRepositoryName, parseVersionFile, readRepository, releasedPath, unknownKeyMessage, workPath, writeRepository,
     type Publishers, type RegistryReader, type RpackConfig, type RpackKind, type RpackProject, type VersionFile,
 } from "./project.js";
 import {
@@ -140,9 +140,7 @@ function repoKeys(ctx: RpackContext, config: RpackConfig): KeyDirectory {
 // another label.
 function signingLabel(keys: KeyDirectory, config: RpackConfig): string {
     const key = keys.get(config.key);
-    if (key === undefined) {
-        throw new RpackError(`${CONFIG_FILE}'s key '${config.key}' is not a key in your keystore, and ${PUBLISHERS_FILE} does not say which key it is`);
-    }
+    if (key === undefined) throw new RpackError(unknownKeyMessage(config.key));
     const held = keys.held(key.keyId);
     if (held === undefined) {
         throw new RpackError(`${CONFIG_FILE}'s key '${config.key}' is the key #${key.keyId.slice(0, 8)}, which is not in your keystore: only whoever holds it signs this repository's releases`);
@@ -353,7 +351,12 @@ export async function initProject(
     options: { kind?: RpackKind; keyId?: string } = {},
 ): Promise<string[]> {
     if (await project.read(CONFIG_FILE) !== undefined) throw new RpackError(`There is a ${CONFIG_FILE} here already`);
+    // The name and the key are checked before anything is written.
+    const invalidName = invalidRepositoryName(name, 'init');
+    if (invalidName !== undefined) throw new RpackError(invalidName);
     if (key.length === 0) throw new RpackError('A repository needs a key: the keystore label of the key that signs its releases');
+    const invalid = invalidPublisherName(key);
+    if (invalid !== undefined) throw new RpackError(`The key's label cannot be written in a name: ${invalid}`);
     const kind: RpackKind = options.kind ?? 'catalog';
     const lines: string[] = [];
     if (await project.read('.gitignore') === undefined) {
@@ -361,8 +364,6 @@ export async function initProject(
         lines.push('Wrote .gitignore');
     }
     for (const dir of [RELEASES_DIR, WORK_DIR]) if ((await project.list(dir)).length === 0) await project.writeFolder(dir, {});
-    const invalid = invalidPublisherName(key);
-    if (invalid !== undefined) throw new RpackError(`The key's label cannot be written in a name: ${invalid}`);
     await writeConfig(project, {
         ...(kind === 'schema' ? { kind: 'schema' } : {}), name, key,
         ...(options.keyId !== undefined ? { publishers: { [key]: options.keyId } } : {}),
@@ -570,7 +571,11 @@ async function readInputs(project: RpackProject, folder: string): Promise<Inputs
 // the repository's publishers, or its own key. A name that only the developer
 // has would mean nothing, or another key, to whoever builds the repository
 // next.
-function checkNames(config: RpackConfig, file: string, text: string): void {
+//
+// A name the developer has for a key the repository names otherwise is
+// refused with the repository's name for it: adding it as a publisher would
+// give that key a second name, which publishers.json refuses.
+function checkNames(config: RpackConfig, keys: KeyDirectory, file: string, text: string): void {
     const tokens = lex(text);
     if (!tokens.ok) return;     // the source's reader says what does not read
     const issues: { message: string; where: { file: string; line: number; column: number } }[] = [];
@@ -582,20 +587,32 @@ function checkNames(config: RpackConfig, file: string, text: string): void {
         else continue;
         if (name === 'me' || name === 'author' || name === config.key || config.publishers?.[name] !== undefined || seen.has(name)) continue;
         seen.add(name);
+        const known = keys.get(name);
+        const repositorys = known !== undefined ? repositoryNameOf(config, keys, known.keyId) : undefined;
         issues.push({
-            message: `$${name} is not one of this project's publishers: rpack publisher add ${name}`,
+            message: repositorys !== undefined
+                ? `$${name} is your name for the key this project calls $${repositorys}: write $${repositorys}`
+                : `$${name} is not one of this project's publishers: rpack publisher add ${name}`,
             where: { file, line: token.span.line, column: token.span.column },
         });
     }
     if (issues.length > 0) throw new SourceError(issues);
 }
 
+// The repository's own name for a key: rpack.json's key, or one of its
+// publishers. Only these: the directory's name for a key the repository
+// doesn't name is the developer's own.
+function repositoryNameOf(config: RpackConfig, keys: KeyDirectory, keyId: string): string | undefined {
+    if (keys.get(config.key)?.keyId === keyId) return config.key;
+    return Object.entries(config.publishers ?? {}).find(([, id]) => id === keyId)?.[0];
+}
+
 async function draftOn(
     repo: Repo, released: Released, version: string, parents: ReleaseInfo[], inputs: Inputs, note: string | undefined,
 ): Promise<ReleaseDraft> {
     const { config, imports, keys } = repo;
-    checkNames(config, SOURCE_FILE, inputs.source);
-    checkNames(config, UPGRADE_MANUAL_FILE, inputs.manual);
+    checkNames(config, keys, SOURCE_FILE, inputs.source);
+    checkNames(config, keys, UPGRADE_MANUAL_FILE, inputs.manual);
     let source;
     try {
         source = await readSource(inputs.source, keys, config.key, SOURCE_FILE, { version, ...(note !== undefined ? { note } : {}), imports, known: knownKeys(config.imports) });
@@ -837,9 +854,11 @@ export async function releaseVersion(ctx: RpackContext, folderName: string, unlo
         const inputs = await readInputs(ctx.project, folder.name);
         const draft = await draftOn(repo, released, folder.version, parents, inputs, folder.note);
         if (draft.refusals.length > 0) throw new RpackError('the release is refused', formatDraft(draft, keys.labels()));
+        // The key is checked before the question: yes is never the answer to a release that can't be signed.
+        const label = signingLabel(keys, config);
         const confirm = options.yes === true ? undefined : options.confirm;
         if (confirm !== undefined && !await confirm({ catalog: config.name, draft, rebuilt: [], repointed: [] })) throw new RpackError('aborted');
-        const produced = await produceRelease(draft, released, await unlock(signingLabel(keys, config)), noteOption(folder.note));
+        const produced = await produceRelease(draft, released, await unlock(label), noteOption(folder.note));
 
         await ctx.project.write(`${RELEASES_DIR}/${produced.name}.rpack`, produced.text);
         await writeReleased(ctx.project, folder.name, inputs, formatUpgrade(draft, keys.labels()));
@@ -872,7 +891,9 @@ async function readVersionFile(project: RpackProject, folder: string): Promise<V
     return parseVersionFile((await project.read(path))!, path);
 }
 
-async function listFolders(project: RpackProject): Promise<string[]> {
+// A repository's version folders under work/, in version order: the ones a
+// command run at its root can name, where it needs one.
+export async function listFolders(project: RpackProject): Promise<string[]> {
     const out: string[] = [];
     for (const name of await project.list(WORK_DIR)) {
         if (folderVersion(name) === undefined) continue;
@@ -1334,7 +1355,7 @@ async function setSchemaBase(
                 if (text !== fresh) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
             } else if (!isBlankSql(text)) {
                 try {
-                    const src = readSchemaSource(text!, config.name, config.key, SCHEMA_SOURCE_FILE, folder.version, repo.keys.get(config.key)?.keyId);
+                    const src = readSchemaSource(text!, config.name, config.key, SCHEMA_SOURCE_FILE, folder.version, repo.keys);
                     const base = await released.base(current.map((r) => r.hash));
                     const left = [...paramDifferences(config.name, src.model.params, base.params), ...tableDifferences(config.name, src.model.tables, base.tables)];
                     if (left.length > 0) reasons.push(`${at(SCHEMA_SOURCE_FILE)} differs from ${current.map(describeRelease).join(' + ')}`);
@@ -1384,20 +1405,23 @@ type SchemaAssembly = { draft: SchemaReleaseDraft; inputs: Inputs; lines: string
 async function assembleSchemaDraft(
     ctx: RpackContext, repo: SchemaRepo, released: ReleasedSchemas, folder: { name: string; version: string; base: string[] },
 ): Promise<SchemaAssembly> {
+    // rpack.json's key names a key, as a catalog's source reader checks first. It
+    // need not be in the keystore: only a release is signed.
+    if (repo.keys.get(repo.config.key) === undefined) throw new SourceError([{ message: unknownKeyMessage(repo.config.key) }]);
     const parents = resolveSchemaBase(released, folder);
     checkSchemaParents(released, folder.version, parents);
     const inputs = await readSchemaInputs(ctx.project, folder.name);
     if (repo.released.forks || isForkSource(inputs.source)) {
         // A fork: the repository imports a schema, its source alters it, and the release is the fork's entry on it.
         const { config, keys } = repo;
-        checkNames(config, SCHEMA_SOURCE_FILE, inputs.source);
+        checkNames(config, keys, SCHEMA_SOURCE_FILE, inputs.source);
         const source = await readForkSource(inputs.source, { name: config.name, key: config.key }, forkNamer(repo), repo.imports);
         const draft = await draftForkRelease({
-            schema: config.name, version: folder.version, parents, released, source, nextText: inputs.manual, labels: keys.labels(),
+            schema: config.name, key: config.key, version: folder.version, parents, released, source, nextText: inputs.manual, labels: keys.labels(),
         });
         return { draft, inputs, lines: [...formatSchemaDraft(draft), ...nameWarnings(keys)] };
     }
-    const source = readSchemaSource(inputs.source, repo.config.name, repo.config.key, SCHEMA_SOURCE_FILE, folder.version, repo.keys.get(repo.config.key)?.keyId);
+    const source = readSchemaSource(inputs.source, repo.config.name, repo.config.key, SCHEMA_SOURCE_FILE, folder.version, repo.keys);
     const draft = await draftSchemaRelease({
         schema: repo.config.name,
         key: repo.config.key,
@@ -1530,7 +1554,16 @@ async function releaseSchemaVersion(
             throw new RpackError('', [`Error assembling ${folder.version}`, ...assemblyDetail(err)]);
         }
         if (draft.refusals.length > 0) throw new RpackError('Release refused', lines);
-        const produced = await produceSchemaRelease(draft, repo.released, await unlock(signingLabel(repoKeys(ctx, config), config)), noteOption(folder.note));
+        // As for a catalog: the key is checked, then whoever releases is asked, with the draft as status shows it
+        // and the key that signs, and only then is the key unlocked. Every version of a schema is asked about.
+        const keys = repoKeys(ctx, config);
+        const label = signingLabel(keys, config);
+        const confirm = options.yes === true ? undefined : options.confirm;
+        if (confirm !== undefined) {
+            const preview = { catalog: config.name, draft, rebuilt: [], repointed: [], lines: [...lines, '', signedBy(keys.get(config.key)!)] };
+            if (!await confirm(preview as unknown as ReleasePreview)) throw new RpackError('aborted');
+        }
+        const produced = await produceSchemaRelease(draft, repo.released, await unlock(label), noteOption(folder.note));
         await ctx.project.write(`${RELEASES_DIR}/${produced.name}.rpack`, produced.text);
         await writeSchemaReleased(ctx.project, folder.name, inputs, formatSchemaUpgrade(draft));
         config.released.set(folder.name, produced.name);

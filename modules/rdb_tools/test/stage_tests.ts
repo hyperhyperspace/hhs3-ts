@@ -248,6 +248,44 @@ export const stageTests = [
         },
     },
     {
+        name: "[RDB_TOOLS79] rpack stage of a first release that imports a schema the catalog's own key signed: the release describes the source, and its group is deployed",
+        invoke: async () => {
+            const dir = await fs.mkdtemp(join(tmpdir(), 'rpack-stage-own-import-'));
+            try {
+                const keystore = join(dir, 'user-keys.json');
+                const keys = await KeyStore.open(keystore, hashSuite);
+                await keys.create('dev', 'pw');
+                const registry = join(dir, 'registry');
+                const thing = join(dir, 'thing');
+                const app = join(dir, 'app');
+                await fs.mkdir(thing);
+                await fs.mkdir(app);
+                const ok = (run: Run, what: string) => assertEquals(run.code, 0, `${what} (${run.stdout}${run.stderr})`);
+                const rpack = (at: string, args: string[], input?: string) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
+
+                // dev's thing, as rpack new writes it, released and published
+                ok(await rpack(thing, ['init', '--schema', 'thing', '--key', 'dev']), 'init the schema repository');
+                ok(await rpack(thing, ['new', '1.0.0']), 'new thing 1.0.0');
+                ok(await rpack(join(thing, 'work', '1.0.0'), ['release', '--passphrase-stdin'], 'pw\n'), 'release thing 1.0.0');
+                ok(await rpack(thing, ['publish', '--registry', registry]), 'publish thing');
+
+                // A catalog under the same key that imports it, staged before its first release
+                ok(await rpack(app, ['init', 'app', '--key', 'dev']), 'init the catalog');
+                ok(await rpack(app, ['new', '1.0.0']), 'new app 1.0.0');
+                const folder = join(app, 'work', '1.0.0');
+                ok(await rpack(folder, ['import', 'dev:thing', '1.0.0', '--registry', registry]), 'import dev:thing');
+                await fs.writeFile(join(folder, 'target-catalog.sql'),
+                    "IMPORT SCHEMA $dev:thing VERSION '1.0.0';\n\nCREATE CATALOG $dev:app AS (\n  TABLEGROUP main USING SCHEMA $dev:thing\n);\n");
+                const staged = await rpack(folder, ['stage']);
+                ok(staged, 'stage before the first release');
+                assertTrue(staged.stdout.startsWith('staged 1.0.0 as it would be released') && /main\s+created/.test(staged.stdout),
+                    `the release describes the source, and its group is deployed (${staged.stdout})`);
+            } finally {
+                await fs.rm(dir, { recursive: true, force: true });
+            }
+        },
+    },
+    {
         name: '[RDB_TOOLS75] an imported schema, staged with its rows over four releases: adopted as it is, forked with a required column dropped, restored with a backfill, and merged back',
         invoke: async () => {
             const dir = await fs.mkdtemp(join(tmpdir(), 'rpack-fork-'));

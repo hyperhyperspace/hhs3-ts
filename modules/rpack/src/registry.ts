@@ -302,7 +302,7 @@ export async function publishToRegistry(
 // takes.
 export const REGISTRY_INDEX_FILE = 'index.json';
 // 3: packages are listed by the key that signs them, their path and their object.
-export const REGISTRY_INDEX_FORMAT = 3;
+export const REGISTRY_INDEX_FORMAT = 4;
 
 export type RegistryIndexRelease = {
     version: string;
@@ -314,8 +314,17 @@ export type RegistryIndexRelease = {
     note?: string;
     // The tables of a schema at this release.
     tables?: string[];
-    // The schemas a catalog release carries, by path.
-    schemas?: string[];
+    // The schemas a catalog release carries, each as its package is listed:
+    // a path alone names no schema, since two keys can each have one.
+    schemas?: RegistryIndexSchema[];
+};
+
+// A schema a catalog release carries: the key that created it, its path and
+// its id. Its own package, if the registry has it, is listed the same way.
+export type RegistryIndexSchema = {
+    key: KeyId;
+    name: string;
+    object: B64Hash;
 };
 
 export type RegistryIndexPackage = {
@@ -344,7 +353,7 @@ function compareReleases(a: RegistryIndexRelease, b: RegistryIndexRelease): numb
     return compareSemver(a.version, b.version) || (a.release < b.release ? -1 : a.release > b.release ? 1 : 0);
 }
 
-function comparePackages(a: RegistryIndexPackage, b: RegistryIndexPackage): number {
+function comparePackages(a: RegistryIndexPackage | RegistryIndexSchema, b: RegistryIndexPackage | RegistryIndexSchema): number {
     const order = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
     return order(a.key, b.key) || order(a.name, b.name) || order(a.object, b.object);
 }
@@ -377,11 +386,14 @@ function indexEntry(file: AnyReleaseFile, path: string): RegistryIndexRelease {
     if (isSchemaReleaseFile(file)) {
         entry.tables = schemaTablesAt(file);
     } else {
+        // Ordered as packages are, so the same files give the same bytes.
         entry.schemas = file.objects
             .filter((object) => object.id !== file.manifest.catalog)
-            .map((object) => object.create['name'])
-            .filter((name): name is string => typeof name === 'string')
-            .sort();
+            .flatMap((object) => {
+                const { author, name } = object.create as { author?: unknown; name?: unknown };
+                return typeof author === 'string' && typeof name === 'string' ? [{ key: author, name, object: object.id }] : [];
+            })
+            .sort(comparePackages);
     }
     return entry;
 }
@@ -451,7 +463,7 @@ export function formatRegistryIndex(index: RegistryIndex): string {
             file: r.file,
             ...(r.note !== undefined ? { note: r.note } : {}),
             ...(r.tables !== undefined ? { tables: r.tables } : {}),
-            ...(r.schemas !== undefined ? { schemas: r.schemas } : {}),
+            ...(r.schemas !== undefined ? { schemas: r.schemas.map((schema) => ({ key: schema.key, name: schema.name, object: schema.object })) } : {}),
         })),
     }));
     return JSON.stringify({ format: index.format, packages }, null, 2) + '\n';
@@ -459,6 +471,11 @@ export function formatRegistryIndex(index: RegistryIndex): string {
 
 function isStringArray(value: unknown): value is string[] {
     return Array.isArray(value) && value.every((v) => typeof v === 'string');
+}
+
+function isSchemaList(value: unknown): value is RegistryIndexSchema[] {
+    return Array.isArray(value) && value.every((v) => isPlainObject(v) && typeof v['key'] === 'string'
+        && typeof v['name'] === 'string' && isValidSchemaName(v['name']) && typeof v['object'] === 'string');
 }
 
 function isPlainObject(value: unknown): value is { [key: string]: unknown } {
@@ -497,7 +514,7 @@ export function parseRegistryIndex(text: string): RegistryIndex {
                 || !isStringArray(r['parents']) || typeof r['file'] !== 'string'
                 || (r['note'] !== undefined && typeof r['note'] !== 'string')
                 || (r['tables'] !== undefined && !isStringArray(r['tables']))
-                || (r['schemas'] !== undefined && !isStringArray(r['schemas']))) {
+                || (r['schemas'] !== undefined && !isSchemaList(r['schemas']))) {
                 throw new Error(`registry index: a release of '${name}' is malformed`);
             }
             let expected: string;
@@ -516,7 +533,7 @@ export function parseRegistryIndex(text: string): RegistryIndex {
                 file: r['file'],
                 ...(r['note'] !== undefined ? { note: r['note'] as string } : {}),
                 ...(r['tables'] !== undefined ? { tables: r['tables'] as string[] } : {}),
-                ...(r['schemas'] !== undefined ? { schemas: r['schemas'] as string[] } : {}),
+                ...(r['schemas'] !== undefined ? { schemas: (r['schemas'] as RegistryIndexSchema[]).map((schema) => ({ key: schema.key, name: schema.name, object: schema.object })) } : {}),
             });
         }
         packages.push({ key: pkg['key'], name, kind: pkg['kind'], object: pkg['object'], releases });
@@ -581,6 +598,16 @@ export async function readReleaseNamed(registry: RegistryReader, name: RegistryN
     return { path: matches[0]!.file, text, kind: pkg.kind };
 }
 
+// The schemas a catalog release carries, as rpack list shows them: by name,
+// in order, with the start of its id after a name two of them share, as for
+// packages.
+function schemasShown(schemas: RegistryIndexSchema[], labels: SourceKeyLabels): string[] {
+    const shown = schemas.map((schema) => ({ schema, text: shownName({ key: schema.key, path: schema.name }, labels) }));
+    return shown
+        .map(({ schema, text }) => `${text}${shown.filter((other) => other.text === text).length > 1 ? `#${schema.object.slice(0, 8)}` : ''}`)
+        .sort();
+}
+
 // What a registry holds, as lines, with every key shown by the name `labels`
 // have for it, or by the start of its id.
 //   - with nothing asked: its keys, and what each publishes;
@@ -633,7 +660,7 @@ export async function listRegistry(
             [
                 ...(r.note !== undefined ? [`"${r.note}"`] : []),
                 ...(r.tables !== undefined ? [`tables: ${r.tables.join(', ')}`] : []),
-                ...(r.schemas !== undefined ? [`schemas: ${r.schemas.join(', ')}`] : []),
+                ...(r.schemas !== undefined ? [`schemas: ${schemasShown(r.schemas, labels).join(', ')}`] : []),
             ].join('  '),
         ])));
     }
@@ -774,12 +801,15 @@ export async function importSchemaFromRegistry(
         if (path !== importPath) await project.remove(path);
     }
 
+    // A source that doesn't parse is left as it is: where its import is, if it has one, can't be told. The
+    // lock and imports/ are written all the same, and a warning says what the source should list.
+    const parsedSource = parseScript(sourceText, { catalogVersionOptional: true });
     const updatedSource = await rewriteImportStatement(project, config, sourceText, name.text, schemaFile);
     if (updatedSource !== sourceText) {
         await project.write(sourcePath, updatedSource);
     }
 
-    const lines = [`imported ${name.text} ${version} (${releaseTag(release)}) into ${importPath} and ${sourcePath}`];
+    const lines = [`imported ${name.text} ${version} (${releaseTag(release)}) into ${importPath}${parsedSource.ok ? ` and ${sourcePath}` : ''}`];
     if (adds) lines.push(`added ${label} (#${name.key.slice(0, 8)}) to ${PUBLISHERS_FILE}`);
     if (anotherSchema) {
         lines.push(`${name.text} is now schema #${schema.slice(0, 8)}; removed ${dropped.join(', ')}`);
@@ -789,6 +819,11 @@ export async function importSchemaFromRegistry(
         lines.push(`replaced the lock at #${releaseTag(lockedEntry!)} and removed ${lockedPath}`, '');
         lines.push(...await staleImports(project, config, name.text, schemaFile));
         lines.push(`Warning: a release of ${config.name} made on the old ${name.text} ${version} has to be re-released (rpack release --force), then published with --force.`);
+    }
+    if (!parsedSource.ok) {
+        const first = parsedSource.diagnostics[0];
+        const at = first?.span !== undefined ? `${first.span.line}:${first.span.column}: ` : '';
+        lines.push(`Warning: ${sourcePath} doesn't parse (${at}${first?.message ?? 'it has errors'}), so it wasn't changed: its IMPORT SCHEMA ${name.text} should list VERSION ${renderLiteral(version)}`);
     }
     return { file: schemaFile, lines };
 }
@@ -866,24 +901,25 @@ async function rewriteImportStatement(
 
 // `text` with the IMPORT SCHEMA of `name`, a name as rpack.json locks it,
 // listing `versions`: the statement's versions replaced, or the statement
-// inserted before the first schema or catalog.
+// inserted before the first schema or catalog, or at the top of a source that
+// has none. A source that doesn't parse is returned as it is: where its import
+// is, if it has one, can't be told.
 export function upsertImportStatement(text: string, name: string, versions: string[], config: RpackConfig): string {
     const listed = `VERSION ${versions.map((v) => renderLiteral(v)).join(', ')}`;
     const stmtText = `IMPORT SCHEMA ${name} ${listed};`;
     const parsed = parseScript(text, { catalogVersionOptional: true });
-    if (parsed.ok) {
-        for (const stmt of parsed.value.statements) {
-            if (stmt.kind === 'import-schema' && importsName(stmt, name, config)) {
-                return text.slice(0, stmt.versionsSpan.start) + listed + text.slice(stmt.versionsSpan.end);
-            }
+    if (!parsed.ok) return text;
+    for (const stmt of parsed.value.statements) {
+        if (stmt.kind === 'import-schema' && importsName(stmt, name, config)) {
+            return text.slice(0, stmt.versionsSpan.start) + listed + text.slice(stmt.versionsSpan.end);
         }
-        const firstSchemaOrCatalog = parsed.value.statements.find(
-            (s) => s.kind === 'import-schema' || s.kind === 'create-schema' || s.kind === 'create-catalog',
-        );
-        if (firstSchemaOrCatalog !== undefined) {
-            const lineStart = text.lastIndexOf('\n', firstSchemaOrCatalog.span.start - 1) + 1;
-            return text.slice(0, lineStart) + `${stmtText}\n\n` + text.slice(lineStart);
-        }
+    }
+    const firstSchemaOrCatalog = parsed.value.statements.find(
+        (s) => s.kind === 'import-schema' || s.kind === 'create-schema' || s.kind === 'create-catalog',
+    );
+    if (firstSchemaOrCatalog !== undefined) {
+        const lineStart = text.lastIndexOf('\n', firstSchemaOrCatalog.span.start - 1) + 1;
+        return text.slice(0, lineStart) + `${stmtText}\n\n` + text.slice(lineStart);
     }
     return `${stmtText}\n\n${text}`;
 }

@@ -472,7 +472,7 @@ export const rpackTests = [
                 assertTrue(status.stdout.includes('Version: 1.0.0'), `names the folder's version (${status.stdout})`);
                 const outside = await rpack(repo, ['status']);
                 assertEquals(outside.code, 1, 'status at the top of the repository fails');
-                assertTrue(outside.stderr.includes('cd work/<version>'), `and says where to run it (${outside.stderr})`);
+                assertTrue(outside.stderr.includes('cd work/1.0.0, or pass -C work/1.0.0'), `and names the version folder to run it in (${outside.stderr})`);
                 ok(await rpack(folder, ['release', '--passphrase-stdin'], 'pw\n'), 'release in the version folder');
                 const deeper = await rpack(join(folder, '.released'), ['status']);
                 ok(deeper, 'status below the version folder');
@@ -616,7 +616,7 @@ export const rpackTests = [
                 assertTrue(published.stdout.includes(`to ${notesIn}/${file}`), `publish says where it filed the release (${published.stdout})`);
                 const text = await fs.readFile(join(registry, 'index.json'), 'utf8');
                 const index = JSON.parse(text) as { format: number; packages: { key: string; name: string; kind: string; object: string; releases: { version: string; release: string; file: string; tables: string[] }[] }[] };
-                assertEquals(index.format, 3, 'format 3');
+                assertEquals(index.format, 4, 'format 4');
                 assertEquals(index.packages.map((pkg) => pkg.name).join(','), 'hhs/notes', 'the package is listed');
                 const listed = index.packages[0]!;
                 assertEquals(listed.kind, 'schema', 'as a schema');
@@ -853,6 +853,49 @@ export const rpackTests = [
                 ok(await withEnv('RDB_KEYSTORE', libKeys, () => runBin('rhost', ['--app', app, 'init', '--catalog', 'friend:blog', '--registry', registry])),
                     'rhost init --catalog under a name of the developer');
                 assertEquals((await fs.readdir(join(app, 'catalogs'))).length, 1, 'which fetched the catalog');
+            } finally {
+                await fs.rm(dir, { recursive: true, force: true });
+            }
+        },
+    },
+    {
+        name: "[RDB_TOOLS80] rpack says what it can: publish names the key as the repository does, the refusal at a repository's root names its version folders, and init refuses a name with its key before it chooses a key",
+        invoke: async () => {
+            const dir = await fs.mkdtemp(join(tmpdir(), 'rpack-says-'));
+            try {
+                const keystore = join(dir, 'user-keys.json');
+                await (await KeyStore.open(keystore, hashSuite)).create('dev', 'pw');
+                const registry = join(dir, 'registry');
+                const repo = join(dir, 'thing');
+                await fs.mkdir(repo);
+                const rpack = (args: string[], at = repo, input?: string) => runBin('rpack', ['-C', at, '--keystore', keystore, ...args], input);
+
+                // publish names the key as the repository's publishers.json does
+                ok(await rpack(['init', '--schema', 'thing', '--key', 'dev']), 'rpack init --schema');
+                ok(await rpack(['new', '1.0.0']), 'rpack new 1.0.0');
+                ok(await rpack(['release', '--passphrase-stdin'], join(repo, 'work', '1.0.0'), 'pw\n'), 'release thing');
+                const published = await rpack(['publish', '--registry', registry]);
+                ok(published, 'publish thing');
+                assertTrue(published.stdout.startsWith('published $dev:thing 1.0.0 to '), `publish names the key $dev (${published.stdout})`);
+
+                // At the root, a command that runs in a version folder names the folders, and runs in none
+                const one = await rpack(['status']);
+                assertEquals(one.code, 1, 'status at the root fails');
+                assertTrue(one.stderr.includes('rpack status runs inside a version folder: cd work/1.0.0, or pass -C work/1.0.0\n'), `naming the one folder (${one.stderr})`);
+                ok(await rpack(['new', '1.1.0']), 'rpack new 1.1.0');
+                const two = await rpack(['import', 'dev:thing', '1.0.0', '--registry', registry]);
+                assertEquals(two.code, 1, 'import at the root fails too');
+                assertTrue(two.stderr.includes('rpack import runs inside a version folder: cd work/<version>, or pass -C work/<version>. The version folders are work/1.0.0, work/1.1.0.'),
+                    `naming both folders (${two.stderr})`);
+
+                // init refuses a name with its key before it chooses a key: no key is made, and nothing is written
+                const other = join(dir, 'other');
+                await fs.mkdir(other);
+                const keyed = await rpack(['init', 'mb:user', '--key', 'fresh'], other);
+                assertEquals(keyed.code, 1, 'init with a name and its key fails');
+                assertTrue(keyed.stderr.includes("'mb:user' is not a path: rpack init takes the path alone, 'user', and the key with --key"), `and says the path (${keyed.stderr})`);
+                assertEquals((await fs.readdir(other)).join(','), '', 'nothing is written');
+                assertEquals((await KeyStore.open(keystore, hashSuite)).list().map((record) => record.label).join(','), 'dev', 'and no key is made');
             } finally {
                 await fs.rm(dir, { recursive: true, force: true });
             }

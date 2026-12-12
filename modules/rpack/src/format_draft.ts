@@ -231,12 +231,24 @@ export function statusSummary(plan: ReleaseDraft): string {
     return phrases.length > 0 ? phrases.join(', ') : 'nothing to release';
 }
 
-// What `rpack release` prints before asking. Warnings follow the count under
-// one heading; with none, the count stands alone.
+// What `rpack release` prints before asking: the count, the imports the
+// release locks, each version with its tag, and the key that signs. Warnings
+// follow under one heading.
 export function formatReleaseConfirm(plan: ReleaseDraft): string[] {
     const lines = [statusSummary(plan)];
+    const imports = [...plan.desired.schemas].flatMap(([name, schema]) => (schema.origin?.kind === 'imported'
+        ? [`${name} ${schema.origin.packs.map((pack) => `${pack.manifest.version} (${releaseTag(pack.manifest.release)})`).join(' + ')}`]
+        : []));
+    if (imports.length > 0) lines.push(`imports ${imports.join(', ')}`);
+    lines.push(signedBy(plan.signer));
     if (plan.warnings.length > 0) lines.push('', 'Warning:', ...plan.warnings);
     return lines;
+}
+
+// The key a release is signed with, as a preview names it: the repository's
+// name for it, and the start of its id.
+export function signedBy(key: { label: string; keyId: string }): string {
+    return `signed by $${key.label} (#${key.keyId.slice(0, 8)})`;
 }
 
 // A released dependent of a re-release, built again on it.

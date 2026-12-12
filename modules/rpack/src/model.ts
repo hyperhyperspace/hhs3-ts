@@ -309,17 +309,17 @@ export function modelDifferences(a: CatalogModel, b: CatalogModel): string[] {
     for (const [name, group] of a.groups) {
         const other = b.groups.get(name);
         if (other === undefined) { out.push(`group ${name} is only on the first side`); continue; }
-        for (const field of groupDifferences(group, other)) out.push(`group ${name}: its ${field} differ`);
+        for (const field of groupDifferences(group, other)) out.push(`group ${name} differs in its ${field}`);
         const effA = effectiveGroupParams(group, a.schemas.get(group.schema));
         const effB = effectiveGroupParams(other, b.schemas.get(other.schema));
-        if (literalKey(effA) !== literalKey(effB)) out.push(`group ${name}: its params differ`);
+        if (literalKey(effA) !== literalKey(effB)) out.push(`group ${name} differs in its params`);
     }
     for (const name of b.groups.keys()) if (!a.groups.has(name)) out.push(`group ${name} is only on the second side`);
 
     for (const [name, files] of a.files) {
         const other = b.files.get(name);
         if (other === undefined) { out.push(`FILES ${name} is only on the first side`); continue; }
-        for (const field of filesDifferences(files, other)) out.push(`FILES ${name}: its ${field} differ`);
+        for (const field of filesDifferences(files, other)) out.push(`FILES ${name} differs in its ${field}`);
     }
     for (const name of b.files.keys()) if (!a.files.has(name)) out.push(`FILES ${name} is only on the second side`);
     return out;

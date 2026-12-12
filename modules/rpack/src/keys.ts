@@ -15,7 +15,8 @@
 // In a trial run, rpack stage's first release, the keystore holds stand-ins
 // under the labels of the keys they stand for. A name the keystore has then
 // means its stand-in, and so does the id of the key the repository gives
-// that name.
+// that name. That key is named as its stand-in is, too: a schema it signed,
+// imported, has the name the source gives it.
 
 import type { KeyId, OwnIdentity } from "@hhs3/crypto";
 import { serializePublicKeyToBase64 } from "@hhs3/mvt";
@@ -170,7 +171,9 @@ export class KeyDirectory {
 
     labels(): SourceKeyLabels {
         return {
-            keyId: (keyId) => this.byKeyId.get(keyId)?.label,
+            // In a trial run a key with a stand-in is named as its stand-in
+            // is, as resolveKey takes its id to the stand-in.
+            keyId: (keyId) => this.byKeyId.get(this.standInIds.get(keyId) ?? keyId)?.label,
             publicKey: (publicKey) => this.byPublicKey.get(publicKey)?.label,
         };
     }
