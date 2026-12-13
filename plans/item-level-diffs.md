@@ -1,6 +1,6 @@
 # Implementing HIP-39: item-level diffs in rpack
 
-- **Status:** in progress, started 2026-12-13. This file is `plans/item-level-diffs.md`, the name HIP plans take (`plans/checkpoint-consistency.md` was HIP-29's). Step 0 copies it into the clone, and from then on the clone's copy is the one kept up to date.
+- **Status:** implemented 2026-12-13, committed in `41a68b5`. This file is `plans/item-level-diffs.md`, the name HIP plans take (`plans/checkpoint-consistency.md` was HIP-29's). Step 0 copies it into the clone, and from then on the clone's copy is the one kept up to date.
 - **Written:** 2026-12-13, against `b979d2b`, hhs3-ts `main`, two commits ahead of `origin/main`. Line numbers are from that commit.
 - **Reviewed:** 2026-12-13, by an independent review in two rounds, both folded in the same day (see *Review*). The first found gaps in how items are built and rules filed when hand rules bring a table back, in the reset hint, in the preview's checks and in the exports. The second found implementation traps in the format check, the pseudo-code and the fork writer.
 - **Design:** HIP-39, *Item-level diffs in rpack*, the draft revised on 2026-12-13 after its two critiques and the response. It is untracked in hhs3-ts. Step 0 copies it into the clone.
@@ -588,3 +588,4 @@ An independent review of this plan, on 2026-12-13, in two rounds, both folded in
     - The preview checks the base a second time, only when the update has one. Avoiding that would change `updateProblem`, which the write also uses.
     - The strict format check of the update as a whole stays with the preview.
     - The count line still skips a column that only hand rules add and drop, by decision 6. The major-bump warning still names it.
+- **Commit**, 2026-12-13: committed as `41a68b5`. HIP-39's header and its index row name that commit. Its code references stay at `b979d2b`, the tree it changes, because its line numbers are to that tree (`schema_diff.ts:159`, for one, is the early return the HIP removes). Step 6 had said to point them at the new tree.

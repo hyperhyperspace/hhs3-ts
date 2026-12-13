@@ -1,12 +1,12 @@
 # HIP-39: Item-level diffs in rpack
 
 - **Type:** design
-- **Status:** draft
+- **Status:** implemented
 - **Modules:** rpack, rdb
 - **Requires:** —
 - **Superseded by:** —
-- **Implemented in:** —
-- **Code references:** to the tree at `b979d2b`
+- **Implemented in:** `41a68b5`
+- **Code references:** to the tree at `b979d2b`, which this HIP changes
 
 ## Summary
 
