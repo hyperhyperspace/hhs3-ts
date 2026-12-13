@@ -454,6 +454,13 @@ function applyRule(
             const columns = { ...def.columns };
             delete columns[rule.column];
             if (Object.keys(columns).length === 0) return `column '${rule.table}.${rule.column}' is the table's last column`;
+            // A table's identity provider is fixed for as long as the table
+            // lives (resolve.ts takes it from the table's add), so a column it
+            // names stays: the provider would name a column that may not hold
+            // a key. Changing such a column is a reset of the table.
+            if (def.idProvider !== undefined && (def.idProvider.keyIdColumn === rule.column || def.idProvider.publicKeyColumn === rule.column)) {
+                return `column '${rule.table}.${rule.column}' is named by the table's identity provider`;
+            }
             if ((def.fks ?? {})[rule.column] !== undefined) {
                 return `column '${rule.table}.${rule.column}' still has an FK (drop it first with set-fks)`;
             }

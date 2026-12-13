@@ -5,18 +5,20 @@
 import type { B64Hash } from "@hhs3/crypto";
 import { version as versionOf } from "@hhs3/mvt";
 import {
-    applyMigrationRules, compareSemver, isValidSemver, parseSemver,
-    type CatalogParamDecl, type ColumnType, type MigrationRule, type RSchemaImpl, type SchemaParamDecl,
+    compareSemver, isValidSemver, parseSemver,
+    type CatalogParamDecl, type RSchemaImpl, type SchemaParamDecl,
 } from "@hhs3/rdb";
 
 import { diffCatalog, type CatalogChange, type Pin } from "./catalog_diff.js";
 import { planImport, type ForkReport } from "./fork.js";
 import type { DevKey, KeyDirectory } from "./keys.js";
-import { tableDifferences, tablesOf, type CatalogModel, type FilesModel, type GroupModel, type SchemaModel, type SourceRule } from "./model.js";
+import type { CatalogModel, FilesModel, GroupModel, SchemaModel, SourceRule } from "./model.js";
 import { describeRelease, type BaseState, type Released, type ReleaseInfo } from "./released.js";
 import { SOURCE_FILE, UPGRADE_MANUAL_FILE, type RpackImportsLock } from "./project.js";
-import { diffSchemaParams, diffTables, isBreaking, type Refusal } from "./schema_diff.js";
-import { isBlankSql, namerOf, readNext, SourceError, unitKey, type ReadSource, type Where } from "./source.js";
+import { diffSchema, previewSchemaUpdate, tablesAfterHandRules, type SchemaItem } from "./schema_diff.js";
+import type { Refusal, Warning } from "./subject.js";
+import { describeItem, withFileHint } from "./draft_hints.js";
+import { isBlankSql, namerOf, readNext, SourceError, type ReadSource, type Where } from "./source.js";
 
 export type DraftRule = SourceRule;
 
@@ -36,6 +38,9 @@ export type SchemaStep =
         // back), then where the entry is written, its base, and what that
         // base is, for showing.
         imported?: { of: string; fork?: string; at: B64Hash[]; base?: B64Hash[]; on: string };
+        // The schema's items, for an update of a schema of the catalog's own.
+        // An entry on an imported schema has none.
+        items?: SchemaItem[];
     };
 
 export type ReleaseDraft = {
@@ -53,7 +58,7 @@ export type ReleaseDraft = {
     addFiles: FilesModel[];
     changes: CatalogChange[];
     params: CatalogParamDecl[];
-    warnings: string[];
+    warnings: Warning[];
     refusals: Refusal[];
     // Where each fork of an imported schema stands against what it is on.
     forks: ForkReport[];
@@ -154,7 +159,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     const same = released.releases().filter((r) => r.version === version);
     if (same.length > 0) refuse(`release ${version} already exists (${same.map((r) => r.tag).join(', ')})`);
     if (desired.name !== inputs.catalog) {
-        refuse(`${SOURCE_FILE} creates catalog '${desired.name}', but rpack.json names '${inputs.catalog}'`, { ...at(source.locate(unitKey.catalog())) });
+        refuse(`${SOURCE_FILE} creates catalog '${desired.name}', but rpack.json names '${inputs.catalog}'`, { ...at(source.locate({ kind: 'catalog' })) });
     }
     if (plan.first && released.releases().length > 0) {
         refuse(`every release after the first has parents, and no release is below ${version}`);
@@ -169,7 +174,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         for (const schema of desired.schemas.values()) {
             if (!used.groups.has(schema.name)) {
                 // an import that only the catalog's fork of it is written on needs no pin
-                if (!used.forked.has(schema.name)) refuse(`schema ${schema.name} is used by no group, so no release can ship it`, { ...at(source.locate(unitKey.schema(schema.name))) });
+                if (!used.forked.has(schema.name)) refuse(`schema ${schema.name} is used by no group, so no release can ship it`, { ...at(source.locate({ kind: 'schema', schema: schema.name })) });
                 continue;
             }
             if (schema.origin === undefined || schema.origin.kind === 'inline') addNewSchema(plan, schema, schemaVersion(schema.name));
@@ -238,7 +243,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     for (const wanted of [...desired.schemas.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
         if (wanted.origin === undefined || wanted.origin.kind === 'inline') continue;
         const name = wanted.name;
-        const where = at(source.locate(unitKey.schema(name)));
+        const where = at(source.locate({ kind: 'schema', schema: name }));
         const importName = wanted.of ?? name;
         const before = base.schemas.get(name);
         const handRules = hand.rules.get(name) ?? [];
@@ -265,7 +270,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
             continue;
         }
         if (wanted.origin !== undefined && wanted.origin.kind !== 'inline') continue;
-        const where = at(source.locate(unitKey.schema(name)));
+        const where = at(source.locate({ kind: 'schema', schema: name }));
         const handRules = hand.rules.get(name) ?? [];
 
         if (inputs.imports?.[name] !== undefined || baseSchema.of !== undefined) {
@@ -281,31 +286,19 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
             continue;
         }
 
-        const paramDiff = diffSchemaParams(name, baseSchema.params, wanted.params, (p) => source.locate(unitKey.schemaParam(name, p)) ?? where.where);
-        if (paramDiff.refusals.length > 0) { plan.refusals.push(...paramDiff.refusals); continue; }
-
-        const paramTypes = new Map<string, ColumnType>();
-        for (const [pName, decl] of baseSchema.params) paramTypes.set(pName, decl.type);
-        for (const decl of paramDiff.added) paramTypes.set(decl.name, decl.type);
-        const resolveParam = (pName: string) => paramTypes.get(pName);
-
-        const working = new Map(baseSchema.tables);
-        const applied = applyMigrationRules(working, handRules.map((h) => h.rule), resolveParam, restorable.get(name));
-        if (!applied.ok) {
-            refuse(`ALTER SCHEMA ${name}: ${applied.reason}`, { ...at(handRules[applied.index]?.where) });
+        // Every refusal of the schema at once: its params' and its tables'.
+        const diff = diffSchema(name, baseSchema, wanted, { handRules, restorable: restorable.get(name), locate: source.locate });
+        if (diff.refusals.length > 0) {
+            const hints = { alterName: name, sourceFile: SOURCE_FILE, working: tablesAfterHandRules(baseSchema, wanted, handRules, restorable.get(name)), desired: wanted.tables };
+            plan.refusals.push(...diff.refusals.map((refusal) => withFileHint(refusal, hints)));
             continue;
         }
 
-        const diff = diffTables(name, working, wanted.tables, {
-            table: (t) => source.locate(unitKey.table(name, t)),
-            column: (t, c) => source.locate(unitKey.column(name, t, c)),
-        });
-        if (diff.refusals.length > 0) { plan.refusals.push(...diff.refusals); continue; }
-
-        const rules: DraftRule[] = [...handRules.map((h) => ({ rule: h.rule, where: h.where })), ...diff.rules.map((rule) => ({ rule }))];
+        const update = diff.update!;
         const stated = source.schemaVersions.get(name);
         const current = baseSchema.view.getVersions();
-        if (rules.length === 0 && paramDiff.added.length === 0) {
+        // asked before the preview: an unchanged schema's VERSION is one it has
+        if (update.rules.length === 0 && update.params.length === 0) {
             if (stated !== undefined && !current.includes(stated)) {
                 refuse(`schema ${name}: VERSION '${stated}' but nothing in it changes (it is at ${current.join(', ')}); a version needs a change`, where);
                 continue;
@@ -325,15 +318,11 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
             continue;
         }
         // The update as the schema would take it: what it refuses is refused here.
-        const preview = await baseSchema.object.previewUpdate(rules.map((r) => r.rule), {
-            version: stepVersion, at: versionOf(...baseSchema.at), ...(paramDiff.added.length > 0 ? { params: paramDiff.added } : {}),
-        });
-        if (preview.refused !== undefined) {
-            refuse(`ALTER SCHEMA ${name}: ${preview.refused}`, where);
+        const step = await previewSchemaUpdate(diff, { object: baseSchema.object, at: versionOf(...baseSchema.at), version: stepVersion });
+        if (step.kind !== 'ready') {
+            if (step.kind === 'refused') plan.refusals.push(...step.refusals.map((refusal) => ({ ...refusal, ...where })));
             continue;
         }
-        const left = tableDifferences(name, tablesOf(preview.view), wanted.tables);
-        if (left.length > 0) throw new DraftError(`the generated rules for ${name} don't reach ${SOURCE_FILE} (a bug in rpack): ${left.join('; ')}`);
         // An update signed by another key than the schema's author would be a
         // fork, under another name: the source states those with FORK TO.
         if (baseSchema.view.getAuthor() !== signer.keyId) {
@@ -343,13 +332,15 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         plan.schemas.push({
             kind: 'update',
             schema: name,
-            rules,
-            ...(paramDiff.added.length > 0 ? { params: paramDiff.added } : {}),
+            rules: update.rules,
+            ...(update.params.length > 0 ? { params: update.params } : {}),
             version: stepVersion,
+            items: diff.items,
         });
         plan.pins.set(name, { kind: 'update' });
-        const lost = rules.filter((r) => isBreaking(r.rule) && r.rule.rule !== 'add-table' && baseSchema.tables.has(r.rule.table));
-        if (lost.length > 0) breaking.set(name, lost.map((r) => describeBreaking(r.rule)));
+        // each breaking item once, by what the update does to it
+        const lost = diff.items.filter((item) => item.breaking);
+        if (lost.length > 0) breaking.set(name, lost.map(describeItem));
     }
 
     for (const schema of desired.schemas.values()) {
@@ -361,7 +352,7 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
         const schema = desired.schemas.get(name);
         return schema === undefined ? undefined : objectOf(schema);
     });
-    plan.refusals.push(...catalogDiff.refusals);
+    plan.refusals.push(...catalogDiff.refusals.map((refusal) => withFileHint(refusal)));
     plan.add = catalogDiff.add;
     plan.addFiles = catalogDiff.addFiles;
     plan.changes = catalogDiff.changes;
@@ -371,16 +362,18 @@ export async function draftRelease(inputs: DraftInputs): Promise<ReleaseDraft> {
     const major = (v: string) => parseSemver(v)?.major ?? 0;
     if (major(version) <= major(highest.version)) {
         for (const [schema, lost] of breaking) {
-            plan.warnings.push(`${schema} ${lost.join(', ')}, and ${version} is not a major bump from ${highest.version}`);
+            plan.warnings.push({ message: `${schema} ${lost.join(', ')}, and ${version} is not a major bump from ${highest.version}` });
         }
     }
     plan.warnings.push(...catalogDiff.warnings);
-    for (const param of plan.params) plan.warnings.push(`:${param.name} is new: deploying ${version} needs a value for it`);
+    for (const param of plan.params) plan.warnings.push({ message: `:${param.name} is new: deploying ${version} needs a value for it` });
     for (const lower of await released.outside(version, parents.map((p) => p.hash))) {
         const including = await released.maximal([...parents.map((p) => p.hash), lower.hash]);
         const selectors = including.map((h) => released.get(h)!.version).join(' + ');
-        plan.warnings.push(`${describeRelease(lower)} is below ${version} and not in its past: an instance running it would run it alongside ${version}`
-            + ` (\`rpack set base ${selectors}\` includes it)`);
+        plan.warnings.push({
+            message: `${describeRelease(lower)} is below ${version} and not in its past: an instance running it would run it alongside ${version}`
+                + ` (\`rpack set base ${selectors}\` includes it)`,
+        });
     }
 
     const nothing = plan.schemas.length === 0 && plan.add.length === 0 && plan.addFiles.length === 0
@@ -408,15 +401,4 @@ export function knownKeys(imports: RpackImportsLock | undefined): string[] {
 
 function at(where: Where | undefined): { where?: Where } {
     return where === undefined ? {} : { where };
-}
-
-function describeBreaking(rule: MigrationRule): string {
-    switch (rule.rule) {
-        case 'drop-table': return `drops table ${rule.table}`;
-        case 'drop-column': return `drops column ${rule.table}.${rule.column}`;
-        case 'set-fks': return `changes the foreign keys of ${rule.table}`;
-        case 'set-restrictions': return `changes the restrictions of ${rule.table}`;
-        case 'set-concurrent-deletes': return `changes the concurrent deletes of ${rule.table}`;
-        default: return rule.rule;
-    }
 }

@@ -52,7 +52,8 @@ import { CreateRSchemaPayload, SchemaUpdatePayload, RSCHEMA_TYPE_ID, DEFAULT_SCH
 import { TableDef, MigrationRule, SchemaParamDecl } from "./payload.js";
 import { compareSemver, nextPatch } from "../semver.js";
 import { restorableAt, returningWith, updateProblem, validateRSchemaPayload, type UpdateContent } from "./validate_ops.js";
-import { resolveSchemaState, resolveWithUpdate, positionKey, lineOf, sameLine, SchemaLine, SchemaState } from "./resolve.js";
+import { schemaUpdateFormatProblem, type SchemaUpdateFields } from "./validate.js";
+import { baseProblem, resolveSchemaState, resolveWithUpdate, positionKey, lineOf, sameLine, SchemaLine, SchemaState } from "./resolve.js";
 import { RSchemaViewImpl } from "./view.js";
 import { RSchemaDelta, RSchemaDeltaAccumulator, computeRSchemaDelta } from "./delta.js";
 
@@ -244,9 +245,23 @@ export class RSchemaImpl implements RSchemaContract {
         return { at, content };
     }
 
+    // The write's checks, in the write's order and words. An update that is
+    // malformed, or whose base is not in its history, has no state to
+    // resolve: the view is then the schema as it is, and nothing comes back.
     async previewUpdate(migration: MigrationRule[], options: SchemaUpdateOptions = {}): Promise<UpdatePreview> {
         const { at, content } = await this.updateContent(migration, options);
+        // the fields as updateSchema signs them: a name and a note only when there is one
+        const fields: SchemaUpdateFields = { ...content };
+        if (options.note !== undefined) fields.note = options.note;
+        if (options.name !== undefined && options.name !== this.getName()) fields.name = options.name;
+        const malformed = schemaUpdateFormatProblem(fields);
+        if (malformed !== undefined) return { view: await this.getView(at, at), refused: malformed, returning: [] };
+
         const refused = await updateProblem(content, this, at);
+        const badBase = content.base === undefined ? undefined : baseProblem(await this.loadEntries(), at, new Set(json.fromSet(content.base)));
+        if (badBase !== undefined) {
+            return { view: await this.getView(at, at), refused: refused ?? `schema-update base is invalid: ${badBase}`, returning: [] };
+        }
         return {
             view: new RSchemaViewImpl(this, resolveWithUpdate(await this.loadEntries(), at, content), at, at),
             ...(refused !== undefined ? { refused } : {}),

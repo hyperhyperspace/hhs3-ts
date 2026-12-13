@@ -50,6 +50,7 @@ import {
 } from "./model.js";
 import { keyOf, nameText, NameError, pathOf, resolveKey, type NameKeys } from "./names.js";
 import { SOURCE_FILE, unknownKeyMessage, UPGRADE_MANUAL_FILE } from "./project.js";
+import { subjectKey, type Subject } from "./subject.js";
 
 export type Where = { file: string; line: number; column: number };
 
@@ -74,19 +75,22 @@ function issuesOf(file: string, diagnostics: LangDiagnostic[]): SourceIssue[] {
     return diagnostics.map((d) => ({ message: d.message, ...(d.span !== undefined ? { where: whereOf(file, d.span) } : {}) }));
 }
 
-// Positions of the units of target-catalog.sql, for messages.
-export type Locator = (unit: string) => Where | undefined;
+// Where a source file has a subject, for messages. A table's setting is
+// found at its table, and a group's param at its group.
+export type Locator = (subject: Subject) => Where | undefined;
 
-export const unitKey = {
-    schema: (schema: string) => `schema ${schema}`,
-    schemaParam: (schema: string, param: string) => `schema-param ${schema} ${param}`,
-    table: (schema: string, table: string) => `table ${schema} ${table}`,
-    column: (schema: string, table: string, column: string) => `column ${schema} ${table} ${column}`,
-    group: (group: string) => `group ${group}`,
-    files: (files: string) => `files ${files}`,
-    param: (param: string) => `param ${param}`,
-    catalog: () => 'catalog',
-};
+// The locator of a file whose units, each a subject's, are at `units`, by
+// subjectKey.
+export function unitLocator(file: string, units: Map<string, TextSpan>): Locator {
+    return (subject) => whereOf(file, units.get(subjectKey(unitOf(subject))));
+}
+
+// The unit a subject is found at.
+function unitOf(subject: Subject): Subject {
+    if (subject.kind === 'table-setting') return { kind: 'table', schema: subject.schema, table: subject.table };
+    if (subject.kind === 'group-param') return { kind: 'group', group: subject.group };
+    return subject;
+}
 
 export type ReadSource = {
     text: string;
@@ -660,29 +664,30 @@ function statementLabel(statement: AstStatement): string {
 
 function locatorOf(script: AstScript, file: string, named: Namer): Locator {
     const units = new Map<string, TextSpan>();
+    const unit = (subject: Subject, span: TextSpan) => units.set(subjectKey(subject), span);
     for (const statement of script.statements) {
         if (statement.kind === 'create-schema') {
-            const name = named(statement.name, statement.nameKey, statement.span);
-            units.set(unitKey.schema(name), statement.span);
-            for (const p of statement.params ?? []) units.set(unitKey.schemaParam(name, p.name), p.span);
+            const schema = named(statement.name, statement.nameKey, statement.span);
+            unit({ kind: 'schema', schema }, statement.span);
+            for (const p of statement.params ?? []) unit({ kind: 'schema-param', schema, param: p.name }, p.span);
             for (const table of statement.tables) {
-                units.set(unitKey.table(name, table.name), table.span);
-                for (const column of table.columns) units.set(unitKey.column(name, table.name, column.name), column.span);
+                unit({ kind: 'table', schema, table: table.name }, table.span);
+                for (const column of table.columns) unit({ kind: 'column', schema, table: table.name, column: column.name }, column.span);
             }
         } else if (statement.kind === 'import-schema') {
-            units.set(unitKey.schema(named(statement.name, statement.nameKey, statement.span)), statement.span);
+            unit({ kind: 'schema', schema: named(statement.name, statement.nameKey, statement.span) }, statement.span);
         } else if (statement.kind === 'alter-schema' && statement.fork !== undefined) {
             // the catalog's fork of an import is where its first ALTER SCHEMA is
-            const fork = unitKey.schema(named(statement.fork, statement.forkKey, statement.span));
+            const fork = subjectKey({ kind: 'schema', schema: named(statement.fork, statement.forkKey, statement.span) });
             if (!units.has(fork)) units.set(fork, statement.span);
         } else if (statement.kind === 'create-catalog') {
-            units.set(unitKey.catalog(), statement.span);
-            for (const group of statement.groups) units.set(unitKey.group(group.name), group.span);
-            for (const files of statement.files) units.set(unitKey.files(files.name), files.span);
-            for (const param of statement.params) units.set(unitKey.param(param.name), param.span);
+            unit({ kind: 'catalog' }, statement.span);
+            for (const group of statement.groups) unit({ kind: 'group', group: group.name }, group.span);
+            for (const files of statement.files) unit({ kind: 'files', files: files.name }, files.span);
+            for (const param of statement.params) unit({ kind: 'param', param: param.name }, param.span);
         }
     }
-    return (unit) => whereOf(file, units.get(unit));
+    return unitLocator(file, units);
 }
 
 // A hand-written rule, with where upgrade-manual.sql has it.

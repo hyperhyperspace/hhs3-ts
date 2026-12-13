@@ -36,13 +36,16 @@ export type Returning = { table: string; column?: string };
 
 // What an update would do if it were written, found without writing it.
 export type UpdatePreview = {
-    // The schema it results in.
+    // The schema it results in. For an update that is malformed, or whose
+    // base is not in its history, the schema as it is.
     view: RSchemaView;
-    // Why the schema would refuse it, when it would.
+    // Why the schema would refuse it, when it would: the write's first
+    // refusal, in the write's words.
     refused?: string;
     // The tables and columns it would bring back: dropped or reset by the
     // entries it discards, and live again in its result. An update is valid
-    // only with a restore rule for each.
+    // only with a restore rule for each. Empty when `view` is the schema as
+    // it is.
     returning: Returning[];
 };
 

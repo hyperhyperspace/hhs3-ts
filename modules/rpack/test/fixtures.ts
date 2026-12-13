@@ -2,12 +2,13 @@
 // and a developer keystore.
 
 import { MemoryKeyVault, RdbRuntime } from "@hhs3/rdb_runtime";
-import type { RSchemaView, RSchema } from "@hhs3/rdb";
+import type { RSchemaImpl, RSchemaView, RSchema } from "@hhs3/rdb";
 
 import { KeyDirectory } from "../src/keys.js";
 import { draftRelease, type ReleaseDraft } from "../src/draft.js";
 import { produceRelease, type ProducedRelease } from "../src/produce.js";
 import type { Released, ReleaseInfo } from "../src/released.js";
+import { tablesOf } from "../src/model.js";
 import { readSource } from "../src/source.js";
 
 export const USER_SCHEMA = `CREATE SCHEMA $dev:hhs/user AS (
@@ -86,6 +87,21 @@ export async function schemaView(vault: MemoryKeyVault, sql: string, name: strin
     });
     const view = await (root.schema as RSchema).getView();
     return { view, close: () => runtime.close() };
+}
+
+// A schema object made in a scratch runtime by `sql`, under the key `dev`,
+// with its tables at its frontier. `path` is the schema's path.
+export async function scratchSchema(vault: MemoryKeyVault, sql: string, path: string) {
+    const runtime = await RdbRuntime.openMemory({ keyVault: vault });
+    await runtime.session.unlockKey('dev', PASSPHRASE);
+    runtime.session.selectAuthor('dev');
+    await runtime.execute(sql);
+    const span = { start: 0, end: 0, line: 1, column: 1 };
+    const root = await runtime.workspace.roots.resolveSchema({ kind: 'name', text: path, parts: path.split('/'), key: { kind: 'variable', name: 'dev', span }, span });
+    const object = root.schema as unknown as RSchemaImpl;
+    const at = await (await object.getScopedDag()).getFrontier();
+    const tables = tablesOf(await object.getView(at, at));
+    return { runtime, object, at, tables, close: () => runtime.close() };
 }
 
 export async function draftFor(

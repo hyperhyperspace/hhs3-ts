@@ -40,8 +40,12 @@ import { formatForkReport, planImport, type ForkReport } from "./fork.js";
 import { paramDifferences, paramsOf, tableDifferences, tablesOf, type SchemaModel, type SourceRule } from "./model.js";
 import { SCHEMA_SOURCE_FILE, UPGRADE_MANUAL_FILE } from "./project.js";
 import { describeRelease, ReleaseSelectionError, sortReleases, type ReleaseInfo } from "./released.js";
-import { diffSchemaParams, diffTables, isBreaking, type Refusal } from "./schema_diff.js";
-import { formatWhere, isBlankSql, readImport, readNext, SourceError, unitKey, type Locator, type Namer, type SourceIssue, type Where } from "./source.js";
+import { diffSchema, previewSchemaUpdate, tablesAfterHandRules } from "./schema_diff.js";
+import { describeItem, withFileHint } from "./draft_hints.js";
+import { refusalLines } from "./format_draft.js";
+import type { Refusal, Warning } from "./subject.js";
+import { formatWhere, isBlankSql, readImport, readNext, SourceError, unitLocator, type Locator, type Namer, type SourceIssue, type Where } from "./source.js";
+import { subjectKey } from "./subject.js";
 import { memoryReplica, verifyRelease } from "./verify.js";
 
 const SCHEMA_UPGRADE_HEADER = [
@@ -166,11 +170,12 @@ export function readSchemaSource(
     }
 
     const units = new Map<string, TextSpan>();
-    units.set(unitKey.schema(stmt.name), stmt.span);
-    for (const p of stmt.params ?? []) units.set(unitKey.schemaParam(stmt.name, p.name), p.span);
+    const schema = stmt.name;
+    units.set(subjectKey({ kind: 'schema', schema }), stmt.span);
+    for (const p of stmt.params ?? []) units.set(subjectKey({ kind: 'schema-param', schema, param: p.name }), p.span);
     for (const table of stmt.tables) {
-        units.set(unitKey.table(stmt.name, table.name), table.span);
-        for (const column of table.columns) units.set(unitKey.column(stmt.name, table.name, column.name), column.span);
+        units.set(subjectKey({ kind: 'table', schema, table: table.name }), table.span);
+        for (const column of table.columns) units.set(subjectKey({ kind: 'column', schema, table: table.name, column: column.name }), column.span);
     }
 
     const model: SchemaModel = {
@@ -186,7 +191,7 @@ export function readSchemaSource(
         statement: stmt,
         model,
         ...(stmt.version !== undefined ? { statedVersion: stmt.version } : {}),
-        locate: (unit) => whereOf(file, units.get(unit)),
+        locate: unitLocator(file, units),
     };
 }
 
@@ -404,7 +409,7 @@ export type SchemaReleaseDraft = {
     first: boolean;
     rules: SourceRule[];
     params: SchemaParamDecl[];
-    warnings: string[];
+    warnings: Warning[];
     refusals: Refusal[];
     desired: SchemaModel;
     base?: SchemaBaseState;
@@ -599,7 +604,7 @@ export async function draftForkRelease(inputs: {
     if (parents.length > 0 && placed.lost.length > 0) {
         const highest = parents.reduce((a, b) => (compareSemver(a.version, b.version) >= 0 ? a : b));
         const major = (v: string) => parseSemver(v)?.major ?? 0;
-        if (major(version) <= major(highest.version)) plan.warnings.push(`${schema} ${placed.lost.join(', ')}, and ${version} is not a major bump from ${highest.version}`);
+        if (major(version) <= major(highest.version)) plan.warnings.push({ message: `${schema} ${placed.lost.join(', ')}, and ${version} is not a major bump from ${highest.version}` });
     }
     return plan;
 }
@@ -656,7 +661,7 @@ export async function draftSchemaRelease(inputs: {
             const anyone = await createIdentity(SIGNING_ED25519, ctx.getHashSuite());
             await ctx.createObject(await createOf(plan, anyone) as unknown as json.LiteralMap);
         } catch (err) {
-            refuse(err instanceof Error ? err.message : String(err), located(source.locate(unitKey.schema(schema))));
+            refuse(err instanceof Error ? err.message : String(err), located(source.locate({ kind: 'schema', schema })));
         } finally {
             await ctx.destroy();
         }
@@ -691,68 +696,47 @@ export async function draftSchemaRelease(inputs: {
         return plan;
     }
 
-    const where = located(source.locate(unitKey.schema(schema)));
-    const paramDiff = diffSchemaParams(schema, base.params, desired.params, (p) => source.locate(unitKey.schemaParam(schema, p)) ?? where.where);
-    if (paramDiff.refusals.length > 0) {
-        plan.refusals.push(...paramDiff.refusals);
-        return plan;
-    }
-
-    const paramTypes = new Map<string, ColumnType>();
-    for (const [pName, decl] of base.params) paramTypes.set(pName, decl.type);
-    for (const decl of paramDiff.added) paramTypes.set(decl.name, decl.type);
-    const resolveParam = (pName: string) => paramTypes.get(pName);
-
+    const where = located(source.locate({ kind: 'schema', schema }));
+    // Every refusal of the schema at once: its params' and its tables'. Its
+    // upgrade-manual.sql names the repository's schema by its key and path.
     const handRules = hand.rules.get(schema) ?? [];
-    const working = new Map(base.tables);
-    const applied = applyMigrationRules(working, handRules.map((h) => h.rule), resolveParam, restorable);
-    if (!applied.ok) {
-        refuse(`ALTER SCHEMA ${schema}: ${applied.reason}`, { ...located(handRules[applied.index]?.where) });
-        return plan;
-    }
-
-    const diff = diffTables(schema, working, desired.tables, {
-        table: (t) => source.locate(unitKey.table(schema, t)),
-        column: (t, c) => source.locate(unitKey.column(schema, t, c)),
-    });
+    const diff = diffSchema(schema, base, desired, { handRules, restorable, locate: source.locate });
     if (diff.refusals.length > 0) {
-        plan.refusals.push(...diff.refusals);
+        const hints = { alterName: `$${key}:${schema}`, sourceFile: SCHEMA_SOURCE_FILE, working: tablesAfterHandRules(base, desired, handRules, restorable), desired: desired.tables };
+        plan.refusals.push(...diff.refusals.map((refusal) => withFileHint(refusal, hints)));
         return plan;
     }
 
-    const rules: SourceRule[] = [...handRules.map((h) => ({ rule: h.rule, where: h.where })), ...diff.rules.map((rule) => ({ rule }))];
-    if (rules.length === 0 && paramDiff.added.length === 0) {
+    // The update as the schema would take it: what it refuses is refused here.
+    const step = await previewSchemaUpdate(diff, { object, at, version });
+    if (step.kind === 'unchanged') {
         refuse(parents.length === 1
             ? `nothing to release: ${SCHEMA_SOURCE_FILE} and ${UPGRADE_MANUAL_FILE} describe ${describeRelease(parents[0])} as it is`
             : `nothing to release: ${SCHEMA_SOURCE_FILE} and ${UPGRADE_MANUAL_FILE} add no migration rules or parameters to the parents' merge; a schema step must change something`);
         return plan;
     }
-
-    // The update as the schema would take it: what it refuses is refused here.
-    const preview = await object.previewUpdate(rules.map((r) => r.rule), {
-        version, at, ...(paramDiff.added.length > 0 ? { params: paramDiff.added } : {}),
-    });
-    if (preview.refused !== undefined) {
-        refuse(`ALTER SCHEMA ${schema}: ${preview.refused}`);
+    if (step.kind === 'refused') {
+        plan.refusals.push(...step.refusals.map((refusal) => ({ ...refusal, ...where })));
         return plan;
     }
-    const left = tableDifferences(schema, tablesOf(preview.view), desired.tables);
-    if (left.length > 0) throw new Error(`the generated rules for ${schema} don't reach ${SCHEMA_SOURCE_FILE}: ${left.join('; ')}`);
 
-    plan.rules = rules;
-    plan.params = paramDiff.added;
+    plan.rules = step.update.rules;
+    plan.params = step.update.params;
 
     const highest = parents.reduce((a, b) => (compareSemver(a.version, b.version) >= 0 ? a : b));
     const major = (v: string) => parseSemver(v)?.major ?? 0;
-    const lost = rules.filter((r) => isBreaking(r.rule) && r.rule.rule !== 'add-table' && base.tables.has(r.rule.table));
+    // each breaking item once, by what the update does to it
+    const lost = diff.items.filter((item) => item.breaking);
     if (lost.length > 0 && major(version) <= major(highest.version)) {
-        plan.warnings.push(`${schema} ${lost.map((r) => describeBreaking(r.rule)).join(', ')}, and ${version} is not a major bump from ${highest.version}`);
+        plan.warnings.push({ message: `${schema} ${lost.map(describeItem).join(', ')}, and ${version} is not a major bump from ${highest.version}` });
     }
     for (const lower of released.outside(version, parents.map((p) => p.hash))) {
         const including = released.maximal([...parents.map((p) => p.hash), lower.hash]);
         const selectors = including.map((h) => released.get(h)!.version).join(' + ');
-        plan.warnings.push(`${describeRelease(lower)} is below ${version} and not in its past: an instance running it would run it alongside ${version}`
-            + ` (\`rpack set base ${selectors}\` includes it)`);
+        plan.warnings.push({
+            message: `${describeRelease(lower)} is below ${version} and not in its past: an instance running it would run it alongside ${version}`
+                + ` (\`rpack set base ${selectors}\` includes it)`,
+        });
     }
 
     return plan;
@@ -760,17 +744,6 @@ export async function draftSchemaRelease(inputs: {
 
 function located(where: Where | undefined): { where?: Where } {
     return where === undefined ? {} : { where };
-}
-
-function describeBreaking(rule: MigrationRule): string {
-    switch (rule.rule) {
-        case 'drop-table': return `drops table ${rule.table}`;
-        case 'drop-column': return `drops column ${rule.table}.${rule.column}`;
-        case 'set-fks': return `changes the foreign keys of ${rule.table}`;
-        case 'set-restrictions': return `changes the restrictions of ${rule.table}`;
-        case 'set-concurrent-deletes': return `changes the concurrent deletes of ${rule.table}`;
-        default: return rule.rule;
-    }
 }
 
 export function formatSchemaDraftSql(plan: SchemaReleaseDraft): string[] {
@@ -839,10 +812,7 @@ export function formatSchemaDraft(plan: SchemaReleaseDraft): string[] {
 
     if (plan.refusals.length > 0) {
         lines.push('', 'refused');
-        for (const refusal of plan.refusals) {
-            lines.push(`  ${formatWhere(refusal.where)}${refusal.message}`);
-            if (refusal.hint !== undefined) lines.push(`    ${refusal.hint}`);
-        }
+        for (const refusal of plan.refusals) lines.push(...refusalLines(refusal));
         return lines;
     }
 
@@ -851,7 +821,7 @@ export function formatSchemaDraft(plan: SchemaReleaseDraft): string[] {
 
     if (plan.warnings.length > 0) {
         lines.push('', 'warnings');
-        for (const warning of plan.warnings) lines.push(`  ${warning}`);
+        for (const warning of plan.warnings) lines.push(`  ${warning.message}`);
     }
     return lines;
 }
@@ -889,7 +859,7 @@ export function schemaRereleaseWarning(replaced: ReleaseInfo[]): string[] {
 
 export function formatSchemaReleasePreview(preview: SchemaReleasePreview): string[] {
     const { draft, replaces, rebuilt, repointed } = preview;
-    const warnings = (plan: SchemaReleaseDraft) => (plan.warnings.length > 0 ? ['', 'warnings', ...plan.warnings.map((w) => `  ${w}`)] : []);
+    const warnings = (plan: SchemaReleaseDraft) => (plan.warnings.length > 0 ? ['', 'warnings', ...plan.warnings.map((w) => `  ${w.message}`)] : []);
     const lines = [`Re-releasing ${draft.version} replaces ${replaces.name}.`, ...warnings(draft)];
     if (rebuilt.length > 0) {
         const n = rebuilt.length;

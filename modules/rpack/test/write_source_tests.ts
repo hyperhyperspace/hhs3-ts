@@ -1,11 +1,11 @@
 import { assertEquals, assertTrue } from "@hhs3/util/dist/test.js";
 
 import type { KeyDirectory } from "../src/keys.js";
-import type { TableDef } from "@hhs3/rdb";
+import { applyMigrationRules, type TableDef } from "@hhs3/rdb";
 
-import { modelDifferences, type CatalogModel, type SchemaModel } from "../src/model.js";
+import { modelDifferences, tableDifferences, type CatalogModel, type SchemaModel } from "../src/model.js";
 import { readSource } from "../src/source.js";
-import { renderSource, writeSource } from "../src/write_source.js";
+import { forkRules, renderSource, synthesizeFork, writeSource } from "../src/write_source.js";
 import { EDITOR_SOURCE, devKeys, expectThrows } from "./fixtures.js";
 
 const COMMENTS = ['-- The editor app.', '-- the pages of a document', '-- :admin becomes the first manager.'];
@@ -145,6 +145,49 @@ export const writeSourceTests = [
             await expectThrows(async () => renderSource(model), 'is a fork of $alice:hhs/notes that no longer differs from it', 'a fork that is its import again');
             model.schemas.delete(notes.name);
             await expectThrows(async () => renderSource(model), 'is a fork of $alice:hhs/notes, which the target does not have', 'a fork with no import');
+        },
+    },
+    {
+        name: '[RPACK67] the fork written for columns a parent release reset: its rules clear first what names them, pass the rule check on the upstream tables and reach the target; a fork no rules reach is refused',
+        invoke: async () => {
+            const tables = (...defs: TableDef[]) => new Map(defs.map((def) => [def.name, def]));
+            const b: TableDef = { name: 'b', columns: { k: { type: 'string' } } };
+            const c: TableDef = { name: 'c', columns: { n: { type: 'string' } }, restrictions: [{ on: 'insert', rule: { p: 'exists', table: 'a', where: { owner: 'z' } } as never }] };
+            const a = (owner: TableDef['columns'][string]): TableDef => ({ name: 'a', columns: { x: { type: 'string' }, owner }, fks: { owner: 'b' } });
+            const reaches = (upstream: Map<string, TableDef>, target: Map<string, TableDef>, what: string) => {
+                const rules = forkRules('$alice:s', upstream, target);
+                const working = new Map(upstream);
+                const applied = applyMigrationRules(working, rules.map((r) => r.rule));
+                assertTrue(applied.ok, `${what}: the rules apply on the upstream tables (${applied.ok ? '' : applied.reason})`);
+                assertEquals(tableDifferences('s', working, target).join('; '), '', `${what}: and reach the target`);
+                return rules;
+            };
+
+            // a column with a foreign key, which another table's EXISTS reads
+            const upstream = tables(b, a({ type: 'string', nullable: true, pub: true }), c);
+            const target = tables(b, a({ type: 'string', nullable: true, pub: true, default: 'none' }), c);
+            const rules = reaches(upstream, target, 'a reset column with a foreign key');
+            assertEquals(rules.map((r) => `${r.rule.rule} ${'table' in r.rule ? r.rule.table : r.rule.def.name}`).join(', '),
+                'set-fks a, set-restrictions c, drop-column a, add-column a, set-fks a, set-restrictions c',
+                'what names the column is cleared before its drop, and put back after its add');
+            const block = synthesizeFork('$alice:s', '$dev:s', upstream, target);
+            assertTrue(block.includes('DROP COLUMN a.owner, -- column a.owner was reset in a parent release'), `the drop says why:\n${block}`);
+
+            // two columns of one table with a foreign key each: one clearing rule
+            const p = (nullable: boolean): TableDef => ({ name: 'p', columns: { u: { type: 'string', nullable }, w: { type: 'string', nullable }, z: { type: 'string', nullable: true } }, fks: { u: 'b', w: 'b' } });
+            const both = reaches(tables(b, p(false)), tables(b, p(true)), 'two reset columns with a foreign key each');
+            assertEquals(both.filter((r) => r.rule.rule === 'set-fks').length, 2, 'one rule clears both keys, and one puts both back');
+
+            // a column that can't be reset on its own
+            const solo = (def: TableDef['columns'][string]): TableDef => ({ name: 'solo', columns: { v: def } });
+            await expectThrows(async () => forkRules('$alice:s', tables(solo({ type: 'string' })), tables(solo({ type: 'integer', nullable: true }))),
+                "column solo.v was reset, and it is its table's only column", "a table's only column");
+
+            // a target that no rules reach: an EXISTS compares a column that is no longer PUB
+            const caps = (pub: boolean): TableDef => ({ name: 'caps', columns: { grantee: { type: 'string', pub: true }, label: { type: 'string', ...(pub ? { pub: true } : { nullable: true }) } } });
+            const pages: TableDef = { name: 'pages', columns: { body: { type: 'string' } }, restrictions: [{ on: 'insert', rule: { p: 'exists', table: 'caps', where: { label: 'x' } } as never }] };
+            await expectThrows(async () => forkRules('$alice:s', tables(caps(true), pages), tables(caps(false), pages)),
+                "EXISTS field 'caps.label' is not a pub column", 'a merge that no fork can state');
         },
     },
 ];

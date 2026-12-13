@@ -46,14 +46,22 @@ export {
 } from "./model.js";
 export { KeyDirectory, createStandIns, replaceKeys, type DevKey, type KeyOrigin, type StandIns } from "./keys.js";
 export {
-    readSource, readNext, isBlankSql, formatWhere, SourceError, unitKey,
+    readSource, readNext, isBlankSql, formatWhere, SourceError,
     type ReadSource, type ReadNext, type HandRule, type SourceIssue, type SourceExpect, type Where, type Locator,
 } from "./source.js";
 export {
     Released, ReleaseSelectionError, sortReleases, describeRelease,
     type ReleaseInfo, type BaseState, type BaseSchema, type BaseGroup,
 } from "./released.js";
-export { diffTables, diffSchemaParams, localReferences, isBreaking, type Refusal, type SchemaDiff, type SchemaLocator } from "./schema_diff.js";
+export {
+    diffSchema, previewSchemaUpdate, localReferences,
+    type SchemaDiff, type SchemaSide, type SchemaItem, type ItemDef, type ItemStatus, type SchemaUpdate, type SchemaUpdateStep, type DiffSchemaOptions,
+} from "./schema_diff.js";
+export { resetRules, type ResetRule, type Resets } from "./schema_reset.js";
+export {
+    subjectKey,
+    type Subject, type TableSetting, type Refusal, type DiffRefusal, type Warning, type DiffWarning, type RefusalCode, type WarningCode,
+} from "./subject.js";
 export { diffCatalog, type Pin, type CatalogChange, type CatalogDiff } from "./catalog_diff.js";
 export { draftRelease, DraftError, type ReleaseDraft, type DraftInputs, type SchemaStep, type DraftRule } from "./draft.js";
 export {

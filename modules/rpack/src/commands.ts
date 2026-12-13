@@ -7,7 +7,7 @@ import type { B64Hash, OwnIdentity } from "@hhs3/crypto";
 import { compareSemver, isValidSemver } from "@hhs3/rdb";
 import type { KeyVault } from "@hhs3/rdb_runtime";
 
-import { hintReadOnlyFiles } from "./catalog_diff.js";
+import { hintReadOnlyFiles } from "./draft_hints.js";
 import { formatDraft, formatForks, formatStatus, formatStatusError, formatUpgrade, signedBy, statusHeader, statusSummary, type RebuiltRelease, type ReleasePreview } from "./format_draft.js";
 import { parseReleaseFile, parseSchemaReleaseFile, releaseName, releaseTag, type ReleaseFile, type SchemaReleaseFile } from "./format.js";
 import { KeyDirectory } from "./keys.js";
@@ -743,7 +743,7 @@ export async function buildVersion(ctx: RpackContext, folderName: string): Promi
             lines.push(...formatForks(draft));
             if (draft.warnings.length > 0) {
                 lines.push('', 'warnings');
-                for (const warning of draft.warnings) lines.push(`  ${warning}`);
+                for (const warning of draft.warnings) lines.push(`  ${warning.message}`);
             }
             lines.push(...nameWarnings(repo.keys));
             return result;
@@ -1250,7 +1250,7 @@ async function forkSourceOn(project: RpackProject, repo: SchemaRepo, parents: Re
         if (paramDifferences(config.name, upstream.model.params, merged.params).length > 0) {
             throw new WriteSourceError(`their merge changes the parameters of ${name}, which an ALTER SCHEMA cannot express`);
         }
-        block = synthesizeFork(name, upstream.forkName, upstream.model.tables, merged.tables);
+        block = synthesizeFork(name, upstream.forkName, upstream.model.tables, merged.tables, upstream.model.params);
     } catch (err) {
         if (err instanceof WriteSourceError) throw new RpackError(`The merge of ${merge} can't be written as one ${SCHEMA_SOURCE_FILE}: ${err.message}`);
         throw err;
@@ -1494,7 +1494,7 @@ async function buildSchemaVersion(
             // a fork's build says where the fork stands, and what the draft warns of, as a catalog's does
             if (draft.fork !== undefined) {
                 if (draft.fork.report !== undefined) result.lines.push('', ...formatForkReport(draft.fork.report));
-                if (draft.warnings.length > 0) result.lines.push('', 'warnings', ...draft.warnings.map((warning) => `  ${warning}`));
+                if (draft.warnings.length > 0) result.lines.push('', 'warnings', ...draft.warnings.map((warning) => `  ${warning.message}`));
                 result.lines.push(...nameWarnings(repo.keys));
             }
             if (folder.release !== undefined) {

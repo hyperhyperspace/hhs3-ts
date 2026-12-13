@@ -2,12 +2,12 @@ import { assertTrue, assertFalse, assertEquals } from "@hhs3/util/dist/test.js";
 import { createBasicCrypto, HASH_SHA256, createIdentity, SIGNING_ED25519 } from "@hhs3/crypto";
 import type { OwnIdentity } from "@hhs3/crypto";
 import { json } from "@hhs3/json";
-import { signPayload } from "@hhs3/mvt";
+import { signPayload, version, type Version } from "@hhs3/mvt";
 
 import { createMockRContext } from "./mock_rcontext.js";
 import { RSchemaImpl, rSchemaFactory, signSchemaUpdate } from "../src/rschema/rschema.js";
 import { applyMigrationRules } from "../src/rschema/validate_ops.js";
-import type { TableDef } from "../src/rschema/payload.js";
+import { MAX_NOTE_LENGTH, type MigrationRule, type SchemaParamDecl, type TableDef } from "../src/rschema/payload.js";
 
 const crypto = createBasicCrypto();
 const hashSuite = crypto.hash(HASH_SHA256);
@@ -663,6 +663,109 @@ export const rschemaTests = {
                 const merged = await schema.getView();
                 assertEquals(merged.getParam('tag')?.type, 'integer', 'higher schema version wins concurrent param declaration');
                 assertEquals(merged.getParam('tag')?.default, 42, 'winning default is kept');
+            }
+        },
+        {
+            name: '[RSCHEMA17] previewUpdate refuses what the write refuses, with its first refusal in its words, and does not throw',
+            invoke: async () => {
+                const { schema, admin } = await createTestEnv();
+                const at = await (await schema.getScopedDag()).getFrontier();
+                const note = { rule: 'add-column', table: 'orders', column: 'note', def: { type: 'string', nullable: true } } as MigrationRule;
+
+                type Case = { what: string; migration: MigrationRule[]; version: string; params?: SchemaParamDecl[]; base?: Version; name?: string; note?: string; refused: string };
+                const cases: Case[] = [
+                    {
+                        what: 'a new column every row must have, with no default',
+                        migration: [{ rule: 'add-column', table: 'orders', column: 'm', def: { type: 'string' } }], version: '0.0.2',
+                        refused: "schema-update migration rule 0 is invalid: adding non-nullable column 'm' without default is not allowed",
+                    },
+                    {
+                        what: 'a new param whose default is not of its type',
+                        migration: [], version: '0.0.2', params: [{ name: 'limit', type: 'integer', default: 'abc' }],
+                        refused: "schema-update params are invalid: default value for parameter ':limit' does not match type 'integer'",
+                    },
+                    { what: 'a fork name that is not well formed', migration: [note], version: '0.0.2', name: 'bad:fork', refused: "schema-update fork name 'bad:fork' is invalid" },
+                    { what: 'a version that is not a semver', migration: [note], version: '1.0', refused: "schema-update version '1.0' is not a semver" },
+                    {
+                        what: 'a base that is not in the history', migration: [note], version: '0.0.2', base: version('nonexistent_hash'),
+                        refused: "schema-update base is invalid: entry 'nonexistent_hash' is not at or below the update's position",
+                    },
+                    { what: 'an update that changes nothing', migration: [], version: '0.0.2', refused: 'schema-update migration is empty' },
+                    {
+                        what: 'a column definition with a field the format does not list',
+                        migration: [{ rule: 'add-column', table: 'orders', column: 'n', def: { type: 'string', nullable: true, backfill: 'x' } }], version: '0.0.2',
+                        refused: 'schema-update payload format is invalid',
+                    },
+                    {
+                        what: 'a maxLength outside the Int32 range',
+                        migration: [{ rule: 'add-column', table: 'orders', column: 'n', def: { type: 'string', nullable: true, constraints: { maxLength: 2 ** 40 } } }], version: '0.0.2',
+                        refused: 'schema-update payload format is invalid',
+                    },
+                    { what: 'a note over its cap', migration: [note], version: '0.0.2', note: 'x'.repeat(MAX_NOTE_LENGTH + 1), refused: 'schema-update payload format is invalid' },
+                    {
+                        what: 'a version that is not above the schema\'s, with a base that is not in the history', migration: [note], version: '0.0.1', base: version('nonexistent_hash'),
+                        refused: "schema-update version '0.0.1' is not above '0.0.1'",
+                    },
+                ];
+
+                for (const c of cases) {
+                    let preview;
+                    try {
+                        preview = await schema.previewUpdate(c.migration, {
+                            version: c.version, ...(c.params !== undefined ? { params: c.params } : {}), ...(c.base !== undefined ? { base: c.base } : {}),
+                            ...(c.name !== undefined ? { name: c.name } : {}), ...(c.note !== undefined ? { note: c.note } : {}),
+                        });
+                    } catch (err) {
+                        throw new Error(`${c.what}: the preview throws: ${err instanceof Error ? err.message : String(err)}`);
+                    }
+                    assertEquals(preview.refused, c.refused, `${c.what}: the preview's refusal`);
+                    assertEquals(preview.view.getVersions().join(','), '0.0.1', `${c.what}: the view is the schema as it is`);
+                    assertEquals(preview.returning.length, 0, `${c.what}: nothing comes back`);
+
+                    // the write gives the same first refusal, in the same words
+                    const signed = await signSchemaUpdate({
+                        action: 'schema-update', version: c.version, migration: c.migration,
+                        ...(c.params !== undefined ? { params: c.params } : {}), ...(c.base !== undefined ? { base: json.toSet(c.base) } : {}),
+                        ...(c.name !== undefined ? { name: c.name } : {}), ...(c.note !== undefined ? { note: c.note } : {}),
+                    }, admin, at);
+                    const written = await schema.validatePayload(signed, at);
+                    assertFalse(written.valid, `${c.what}: the write refuses it`);
+                    if (!written.valid) assertEquals(written.why.reason, c.refused, `${c.what}: the write's refusal`);
+                }
+
+                const valid = await schema.previewUpdate([note], { version: '0.0.2' });
+                assertEquals(valid.refused, undefined, 'a valid update is not refused');
+                assertTrue(valid.view.getTable('orders')!.columns['note'] !== undefined, 'and its view has the new column');
+            }
+        },
+        {
+            name: '[RSCHEMA18] a column that a table\'s identity provider names cannot be dropped',
+            invoke: async () => {
+                const identities: TableDef = {
+                    name: 'identities',
+                    columns: {
+                        keyId: { type: 'string', pub: true, readonly: true },
+                        publicKey: { type: 'string', pub: true, readonly: true },
+                        name: { type: 'string', nullable: true },
+                    },
+                    idProvider: { keyIdColumn: 'keyId', publicKeyColumn: 'publicKey' },
+                };
+                const tables = () => new Map<string, TableDef>([['identities', identities]]);
+                const drop = (column: string): MigrationRule => ({ rule: 'drop-column', table: 'identities', column });
+
+                for (const column of ['keyId', 'publicKey']) {
+                    const dropped = applyMigrationRules(tables(), [drop(column)]);
+                    assertFalse(dropped.ok, `the provider's ${column} cannot be dropped`);
+                    if (!dropped.ok) assertEquals(dropped.reason, `column 'identities.${column}' is named by the table's identity provider`, 'the reason names the provider');
+                }
+                const retyped = applyMigrationRules(tables(), [drop('publicKey'), { rule: 'add-column', table: 'identities', column: 'publicKey', def: { type: 'integer', nullable: true } }]);
+                assertFalse(retyped.ok, 'nor dropped and added again as a nullable integer');
+                if (!retyped.ok) assertEquals(retyped.index, 0, 'the drop is the refused rule');
+                assertTrue(applyMigrationRules(tables(), [drop('name')]).ok, 'a column the provider does not name can be dropped');
+
+                const { schema } = await createTestEnv([identities]);
+                const preview = await schema.previewUpdate([drop('publicKey')], { version: '0.0.2' });
+                assertTrue(preview.refused !== undefined, 'the preview refuses the drop too');
             }
         },
     ],

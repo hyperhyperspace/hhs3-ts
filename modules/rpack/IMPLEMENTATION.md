@@ -101,7 +101,18 @@ The generated rules of one schema update run in five phases, each sorted by tabl
 4. `drop-table`, referencing tables first.
 5. `drop-column`.
 
-Everything is added before anything refers to it, and after phase 3 nothing that stays refers to what phases 4 and 5 remove. The draft applies the rules with Rdb's `applyMigrationRules`. The tables that come out have to equal `target-catalog.sql`.
+Everything is added before anything refers to it, and after phase 3 nothing that stays refers to what phases 4 and 5 remove.
+
+Both drafts, a catalog's and a schema repository's, take these steps through two functions of `schema_diff.ts`, which the README's *Comparing two models from another program* describes from the outside:
+
+- `diffSchema` applies the hand rules to the parents' tables with Rdb's `applyMigrationRules`, then the rules of any reset the caller allows (`schema_reset.ts`, which a draft never passes), then runs the table diff, which stops at no refusal.
+- It gives every table, column, setting and param an item, with a status taken from the parents and `target-catalog.sql` and from what the update drops, never from the tables as the hand rules leave them.
+- Every rule goes under one item. A rule that adds, drops or restores a table goes under the table, and so does any rule of a table without column and setting items. A column's rule goes under the column, and any other `set-…` under its setting. A reset's own rules go under the reset item, and so does the rule that puts back a setting it cleared, when the parents have that setting as `target-catalog.sql` does.
+- It checks each new param with Rdb's `validateSchemaParams`, as the write checks the update's params, so a param Rdb refuses is a refusal on its item. A schema repository's reader compiles its params without that check; a catalog's builds its schemas, which runs it.
+- When nothing is refused, it applies the table diff's rules with the same rule check, so a rule Rdb refuses is a refusal on its item, and an update that is offered has had every rule applied.
+- `previewSchemaUpdate` previews the update on the schema object. Rdb refuses there in the write's words. The tables the preview leaves have to equal `target-catalog.sql`.
+
+A draft checks its own versions before it previews, and adds the hints that name its files (`draft_hints.ts`): the reset a refused column needs, printed with every rule it takes, and where a removed group or `FILES` goes back.
 
 Groups match by name. A new group is added after the groups it binds. A group whose definition changed, or that disappeared, is refused. `tableMaps` are part of the definition. Parameter values are not: they are revised on the change that moves the group's schema pin.
 
@@ -113,7 +124,7 @@ A schema this release creates or changes takes the `VERSION` stated in `target-c
 
 Warnings, which still release:
 
-- `drop-table`, `drop-column`, or any `set-*` rule, when the bump is not major.
+- A breaking item when the bump is not major: a table or column dropped or reset, or a setting changed, each named once.
 - New parameters, which a deploy then needs values for.
 - Lower releases outside the new release's past.
 - A `FILES` that becomes read-only (below).
@@ -455,7 +466,7 @@ rhost_browser             IndexedDB, browser mesh, origin-private files, Web Loc
 rhost_client_browser      other tabs, over a BroadcastChannel
 ```
 
-The producer is `modules/rpack/src`: `project.ts` (the `rpack.json` and `publishers.json` shapes), `names.ts` (a name as text), `keys.ts` (the names a command goes by, and the stand-ins), `model.ts` (the catalog model), `source.ts` (reading `target-catalog.sql`, including imports and their forks), `fork.ts` (placing an import in a release, and the fork report), `schema_line.ts` (how a schema version is shown), `schema_pack.ts` (schema repositories, and those that release a fork), `released.ts` (the installed release files), `schema_diff.ts` and `catalog_diff.ts`, `draft.ts`, `format_draft.ts`, `produce.ts`, `write_source.ts`, `commands.ts`, `format.ts`, `export.ts`, `install.ts`, `verify.ts`, `inspect.ts`, `registry.ts`, `http_registry.ts`. The file-system project, the publishers file beside the keystore and `stage` are `rdb_tools/src/rpack`. Callers pass an `RpackProject`, a `KeyVault`, and the developer's publishers. A schema repository reads the vault only to release.
+The producer is `modules/rpack/src`: `project.ts` (the `rpack.json` and `publishers.json` shapes), `names.ts` (a name as text), `keys.ts` (the names a command goes by, and the stand-ins), `model.ts` (the catalog model), `source.ts` (reading `target-catalog.sql`, including imports and their forks), `fork.ts` (placing an import in a release, and the fork report), `schema_line.ts` (how a schema version is shown), `schema_pack.ts` (schema repositories, and those that release a fork), `released.ts` (the installed release files), `schema_diff.ts` (the schema diff, its items, and the two functions the drafts and other programs call), `schema_reset.ts` (resets allowed by item), `subject.ts` (what a refusal or a warning is about), `catalog_diff.ts`, `draft_hints.ts` (the hints the drafts add, which name files), `draft.ts`, `format_draft.ts`, `produce.ts`, `write_source.ts`, `commands.ts`, `format.ts`, `export.ts`, `install.ts`, `verify.ts`, `inspect.ts`, `registry.ts`, `http_registry.ts`. The file-system project, the publishers file beside the keystore and `stage` are `rdb_tools/src/rpack`. Callers pass an `RpackProject`, a `KeyVault`, and the developer's publishers. A schema repository reads the vault only to release.
 
 ```ts
 const project = new MemoryProject();

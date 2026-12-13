@@ -1,6 +1,7 @@
 // Validation for RSchema payloads and schema model elements.
 //
 //   validateRSchemaPayloadFormat — json.Format + position-independent semantics
+//   schemaUpdateFormatProblem    — the same for an update's fields alone, which a preview checks too
 //   validate_ops.ts              — position-dependent semantics (signatures, applicability)
 
 import { json } from "@hhs3/json";
@@ -836,32 +837,50 @@ export function validateRSchemaPayloadFormat(payload: json.Literal): ValidationR
 
     if (action === 'schema-update') {
         if (!json.checkFormat(schemaUpdateFormat, payload)) return validationFailure("schema-update payload format is invalid");
-        const update = payload as SchemaUpdatePayload;
-        if (!isValidSemver(update.version)) return validationFailure(`schema-update version '${update.version}' is not a semver`);
-        if (update.params !== undefined) {
-            if (update.params.length === 0) return validationFailure("schema-update params must be omitted when empty");
-            const paramsReason = validateSchemaParams(update.params, true);
-            if (paramsReason !== undefined) return validationFailure(`schema-update params are invalid: ${paramsReason}`);
-        }
-        if (update.name !== undefined && !isValidSchemaName(update.name)) {
-            return validationFailure(`schema-update fork name '${update.name}' is invalid`);
-        }
-        if (update.base !== undefined && json.isEmptySet(update.base)) {
-            return validationFailure("schema-update base must be omitted when empty");
-        }
-        // An update changes something: it has rules, new parameters or a base.
-        // With a base and no rules it is a merge back.
-        if (update.migration.length === 0 && update.params === undefined && update.base === undefined) {
-            return validationFailure("schema-update migration is empty");
-        }
-        for (const [index, rule] of update.migration.entries()) {
-            const ruleReason = validateMigrationRule(rule);
-            if (ruleReason !== undefined) {
-                return validationFailure(`schema-update migration rule ${index} is invalid: ${ruleReason}`);
-            }
-        }
-        return validationOk();
+        const problem = schemaUpdateFormatProblem(payload as SchemaUpdatePayload);
+        return problem === undefined ? validationOk() : validationFailure(problem);
     }
 
     return validationFailure(`unknown RSchema action '${String(action)}'`);
+}
+
+// What an update says, its action and its signature aside.
+export type SchemaUpdateFields = Pick<SchemaUpdatePayload, 'version' | 'migration' | 'params' | 'base' | 'name' | 'note'>;
+
+// The format of those fields: the payload's, without the action and what
+// signing adds.
+const SCHEMA_UPDATE_FIELDS_FORMAT: json.Format = Object.fromEntries(
+    Object.entries(schemaUpdateFormat as { [key: string]: json.OptionFormat })
+        .filter(([key]) => key !== 'action' && key !== 'author' && key !== 'authorKey' && key !== 'signature'),
+);
+
+// Why an update is malformed, in the write's words, or undefined: every
+// check the write runs on an update before it reads the schema, in the
+// write's order. The format is checked on an object of the fields alone, so
+// a signed payload can be passed as it is. A field that is absent stays out
+// of that object, since a field that is there as undefined fails the format.
+export function schemaUpdateFormatProblem(update: SchemaUpdateFields): string | undefined {
+    const fields: { [key: string]: json.Literal } = { version: update.version, migration: update.migration as unknown as json.Literal };
+    if (update.params !== undefined) fields['params'] = update.params as unknown as json.Literal;
+    if (update.base !== undefined) fields['base'] = update.base;
+    if (update.name !== undefined) fields['name'] = update.name;
+    if (update.note !== undefined) fields['note'] = update.note;
+    if (!json.checkFormat(SCHEMA_UPDATE_FIELDS_FORMAT, fields)) return "schema-update payload format is invalid";
+
+    if (!isValidSemver(update.version)) return `schema-update version '${update.version}' is not a semver`;
+    if (update.params !== undefined) {
+        if (update.params.length === 0) return "schema-update params must be omitted when empty";
+        const paramsReason = validateSchemaParams(update.params, true);
+        if (paramsReason !== undefined) return `schema-update params are invalid: ${paramsReason}`;
+    }
+    if (update.name !== undefined && !isValidSchemaName(update.name)) return `schema-update fork name '${update.name}' is invalid`;
+    if (update.base !== undefined && json.isEmptySet(update.base)) return "schema-update base must be omitted when empty";
+    // An update changes something: it has rules, new parameters or a base.
+    // With a base and no rules it is a merge back.
+    if (update.migration.length === 0 && update.params === undefined && update.base === undefined) return "schema-update migration is empty";
+    for (const [index, rule] of update.migration.entries()) {
+        const ruleReason = validateMigrationRule(rule);
+        if (ruleReason !== undefined) return `schema-update migration rule ${index} is invalid: ${ruleReason}`;
+    }
+    return undefined;
 }

@@ -259,7 +259,7 @@ export const forkPackageTests = [
             const back = r4.draft.schemas[0]!;
             assertTrue(back.kind === 'update' && back.schema === '$sb:comms/chat' && back.rules.length === 0 && back.imported?.base?.length === 1,
                 `an entry with sb's release as its base and no rules: ${JSON.stringify(r4.draft.schemas)}`);
-            assertTrue(r4.draft.warnings.some((w) => w.includes('drops column messages.pinned')), `the draft says what the merge hides: ${r4.draft.warnings.join('; ')}`);
+            assertTrue(r4.draft.warnings.some((w) => w.message.includes('drops column messages.pinned')), `the draft says what the merge hides: ${r4.draft.warnings.map((w) => w.message).join('; ')}`);
             assertEquals(`${r4.feed} | ${r4.mod}`, '$mb:comms/chat [body,kind] | $sb:comms/chat [body,kind,flagged]', "mod is on sb's fork again, as sb released it");
             assertTrue(r4.verified, 'and the release verifies');
         },
@@ -354,7 +354,7 @@ export const forkPackageTests = [
             await expectThrows(() => setBase(ctx, '1.4.0', ['1.3.1']), 'differs from', 'work in the folder stops a change of base');
             const built = await buildVersion(ctx, '1.4.0');
             assertEquals(built.draft.refusals.length, 0, `the version builds: ${JSON.stringify(built.draft.refusals)}`);
-            assertTrue(!built.draft.warnings.some((w) => w.includes('drops')), `and drops nothing: ${built.draft.warnings.join('; ')}`);
+            assertTrue(!built.draft.warnings.some((w) => w.message.includes('drops')), `and drops nothing: ${built.draft.warnings.map((w) => w.message).join('; ')}`);
             const released = await releaseVersion(ctx, '1.4.0', fork.unlock);
             assertEquals(await fork.columns(released.produced.hash), 'archived,body,edited,flagged,kind,pinned,topic', 'the release has both branches, both releases\' rules and its own');
         },

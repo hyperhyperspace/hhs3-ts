@@ -35,7 +35,7 @@ import { holdsEntry } from "./format.js";
 import { paramsOf, tablesOf, type SchemaModel, type SourceRule } from "./model.js";
 import { pathOf, shownName } from "./names.js";
 import { SOURCE_FILE } from "./project.js";
-import type { Refusal } from "./schema_diff.js";
+import type { Refusal, Warning } from "./subject.js";
 import { describeSchemaAt } from "./schema_line.js";
 import { isRestore } from "./source.js";
 
@@ -78,7 +78,7 @@ export type ImportPlan = {
     // are dropped, or reset (there again, without their rows or values).
     lost: string[];
     report?: ForkReport;
-    warnings: string[];
+    warnings: Warning[];
     refusals: Refusal[];
 };
 
@@ -304,14 +304,14 @@ export async function planImport(schema: RSchemaImpl, wanted: SchemaModel, pinne
 
     // 4. What the draft says of it: what comes back, what the parents had that
     //    is lost, and what the newly imported entries wrote that the fork writes too.
-    for (const restore of needed) plan.warnings.push(`schema ${name}: ${describeReturn(restore.rule, upstream)}`);
+    for (const restore of needed) plan.warnings.push({ message: `schema ${name}: ${describeReturn(restore.rule, upstream)}` });
     if (pinned.length > 0) {
         const before = await schema.getView(versionOf(...pinned), versionOf(...pinned));
         plan.lost = lostBetween(before, preview.view).map(({ item, gone }) => `${gone ? 'drops' : 'resets'} ${item.column === undefined ? 'table' : 'column'} ${nameOf(item)}`);
         if (forked) {
             const incoming = slotsWrittenBetween(await schema.loadEntries(), versionOf(...pinned), position);
             for (const slot of overridden(incoming, rules)) {
-                plan.warnings.push(`schema ${name}: the newly imported versions change ${describeSlot(slot)}, which the fork ${fork} also writes: the fork's rule stands`);
+                plan.warnings.push({ message: `schema ${name}: the newly imported versions change ${describeSlot(slot)}, which the fork ${fork} also writes: the fork's rule stands` });
             }
         }
     }

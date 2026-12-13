@@ -33,7 +33,7 @@ export const sourceTests = [
             assertEquals(model.schemas.get('$dev:hhs/user')!.author, dev.keyId, "a schema's author is the real key");
             const text = modelText(model);
             assertTrue(read.standIns.length > 0 && read.standIns.every((s) => !text.includes(s)), 'no stand-in key is left in the model');
-            assertEquals(read.locate('table $dev:hhs/doc pages')?.line, 20, 'units are located in target-catalog.sql');
+            assertEquals(read.locate({ kind: 'table', schema: '$dev:hhs/doc', table: 'pages' })?.line, 20, 'units are located in target-catalog.sql');
 
             const rows = EDITOR_SOURCE.replace("caps (label = 'manager', grantee = :admin)",
                 "caps (label = 'manager', grantee = :admin),\n      caps (label = 'writer', grantee = $alice)");

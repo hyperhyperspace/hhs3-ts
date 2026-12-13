@@ -42,3 +42,4 @@ A HIP proposes a change to Hyper Hyper Space: to its design, its implementation,
 | [36](0036-merging-back-forks.md) | Getting a fork back to a mergeable state | design | implemented |
 | [37](0037-catalogs-signed-by-their-author.md) | Catalogs signed by their author | design | implemented |
 | [38](0038-names-rooted-at-keys.md) | Names rooted at keys | design | implemented |
+| [39](0039-item-level-diffs.md) | Item-level diffs in rpack | design | draft |

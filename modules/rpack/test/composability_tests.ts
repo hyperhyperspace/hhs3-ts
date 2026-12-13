@@ -618,15 +618,15 @@ CREATE CATALOG $dev:${name} AS (
             const followed = blog.files.get(workPath('1.1.0', 'build/update.sql'))!;
             assertTrue(/ALTER SCHEMA \$alice:hhs\/notes FORK TO \$dev:blog\/notes VERSION '1\.1\.1' BASE \{#[^}]+\} AS \(   -- base: \$alice:hhs\/notes 1\.1\.0/.test(followed),
                 `the fork's entry names its base: ${followed}`);
-            assertTrue(warned.draft.warnings.some((w) => w.includes('the restrictions of table notes') && w.includes('the fork $dev:blog/notes also writes')),
-                `an upstream restriction change the fork writes over warns: ${warned.draft.warnings.join('; ')}`);
+            assertTrue(warned.draft.warnings.some((w) => w.message.includes('the restrictions of table notes') && w.message.includes('the fork $dev:blog/notes also writes')),
+                `an upstream restriction change the fork writes over warns: ${warned.draft.warnings.map((w) => w.message).join('; ')}`);
 
             // A column reset is stated in the fork itself
             await blog.write(workPath('1.1.0', SOURCE_FILE), catalogOf('blog', `IMPORT SCHEMA $alice:hhs/notes VERSION '1.1.0';`,
                 `ALTER SCHEMA $alice:hhs/notes FORK TO $dev:blog/notes AS (\n  ADD COLUMN notes.modNote string NULL,\n  DROP COLUMN notes.body,\n  ADD COLUMN notes.body integer NULL\n);`));
             const reset = await buildVersion(blogCtx, '1.1.0');
             assertEquals(reset.draft.refusals.length, 0, `column reset builds: ${JSON.stringify(reset.draft.refusals)}`);
-            assertTrue(reset.draft.warnings.some((w) => w.includes('resets column notes.body')), `and the draft says what it resets: ${reset.draft.warnings.join('; ')}`);
+            assertTrue(reset.draft.warnings.some((w) => w.message.includes('resets column notes.body')), `and the draft says what it resets: ${reset.draft.warnings.map((w) => w.message).join('; ')}`);
             assertTrue(/mergeable: no\n    notes\.body\s+reset: the fork has a column of its own in its place\. Upstream requires it: RESTORE COLUMN notes\.body BACKFILL <value>/.test(reset.lines.join('\n')),
                 `the report names it as what a merge lacks:\n${reset.lines.join('\n')}`);
 
@@ -823,8 +823,8 @@ CREATE CATALOG $dev:blog AS (
             const leaving = left.draft.schemas[0]!;
             assertTrue(leaving.kind === 'update' && leaving.rules.length === 0 && leaving.imported?.base?.length === 1 && leaving.imported.fork === undefined,
                 `with an entry that has the import as its base and no rules: ${JSON.stringify(leaving)}`);
-            assertTrue(left.draft.warnings.some((w) => w.includes('drops column notes.flagged') && w.includes('drops column notes.extra') && w.includes('not a major bump')),
-                `and the draft says what the branch's columns come to: ${left.draft.warnings.join('; ')}`);
+            assertTrue(left.draft.warnings.some((w) => w.message.includes('drops column notes.flagged') && w.message.includes('drops column notes.extra') && w.message.includes('not a major bump')),
+                `and the draft says what the branch's columns come to: ${left.draft.warnings.map((w) => w.message).join('; ')}`);
             const leftRelease = await releaseVersion(histCtx, '1.1.0', unlock);
             assertEquals((await shipped(hist, leftRelease.produced.name, 'hhs/notes')).line, '$alice:hhs/notes 1.1.0', 'the schema is at 1.1.0 alone');
 
@@ -843,13 +843,13 @@ CREATE CATALOG $dev:blog AS (
             await warn.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA $alice:hhs/notes VERSION '1.2.0';\n\n${allow('true')}`, 'TABLEGROUP notes USING SCHEMA @notes'));
             const edited = await buildVersion(warnCtx, '1.1.0');
             assertEquals(edited.draft.refusals.length, 0, `edited fork builds: ${JSON.stringify(edited.draft.refusals)}`);
-            const overridden = edited.draft.warnings.filter((w) => w.includes('the fork $dev:blog/notes also writes'));
-            assertTrue(overridden.length === 1 && overridden[0]!.includes('the restrictions of table notes'),
-                `the warning names only the slot both wrote, and not the column upstream added: ${edited.draft.warnings.join('; ')}`);
+            const overridden = edited.draft.warnings.filter((w) => w.message.includes('the fork $dev:blog/notes also writes'));
+            assertTrue(overridden.length === 1 && overridden[0]!.message.includes('the restrictions of table notes'),
+                `the warning names only the slot both wrote, and not the column upstream added: ${edited.draft.warnings.map((w) => w.message).join('; ')}`);
             await warn.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA $alice:hhs/notes VERSION '1.2.0';`, 'TABLEGROUP notes USING SCHEMA @notes'));
             const removed = await buildVersion(warnCtx, '1.1.0');
             assertEquals(removed.draft.refusals.length, 0, `dropping the ALTER SCHEMA merges the fork back: ${JSON.stringify(removed.draft.refusals)}`);
-            assertTrue(!removed.draft.warnings.some((w) => w.includes('also writes')), `and no fork is left to warn about: ${removed.draft.warnings.join('; ')}`);
+            assertTrue(!removed.draft.warnings.some((w) => w.message.includes('also writes')), `and no fork is left to warn about: ${removed.draft.warnings.map((w) => w.message).join('; ')}`);
 
             const { project: added, ctx: addedCtx } = await catalogRepo(dev, 'blog');
             await newVersion(addedCtx, '1.0.0');
@@ -860,8 +860,8 @@ CREATE CATALOG $dev:blog AS (
             await importSchema(added, registry, '1.1.0', 'alice:hhs/notes', '1.2.0');
             await added.write(workPath('1.1.0', SOURCE_FILE), catalog('blog', `IMPORT SCHEMA $alice:hhs/notes VERSION '1.2.0';\n\n${allow('true')}`, 'TABLEGROUP notes USING SCHEMA @notes'));
             const introduced = await buildVersion(addedCtx, '1.1.0');
-            assertTrue(introduced.draft.warnings.some((w) => w.includes('the restrictions of table notes') && w.includes('the fork $dev:blog/notes also writes')),
-                `a fork that starts with the upstream change it writes over warns: ${introduced.draft.warnings.join('; ')}`);
+            assertTrue(introduced.draft.warnings.some((w) => w.message.includes('the restrictions of table notes') && w.message.includes('the fork $dev:blog/notes also writes')),
+                `a fork that starts with the upstream change it writes over warns: ${introduced.draft.warnings.map((w) => w.message).join('; ')}`);
         },
     },
     {
@@ -1593,7 +1593,7 @@ CREATE CATALOG $dev:chat_server AS (
             assertTrue(f2.kind === 'update' && f2.imported?.fork === '$dev:sb/chat' && f2.imported.base?.length === 1 && f2.version === '1.2.3',
                 `F2 is sb/chat 1.2.3, with 1.2.2 as its base: ${JSON.stringify(f2)}`);
             assertEquals(r3.line, '$dev:sb/chat 1.2.3, on $alice:mb/chat 1.2.2', '1.2.0 is on the fork, on the newer upstream');
-            assertEquals(r3.draft.warnings.filter((w) => w.includes('mb/chat')).length, 0, `nothing is lost or written over: ${r3.draft.warnings.join('; ')}`);
+            assertEquals(r3.draft.warnings.filter((w) => w.message.includes('mb/chat')).length, 0, `nothing is lost or written over: ${r3.draft.warnings.map((w) => w.message).join('; ')}`);
             assertTrue(r3.lines.join('\n').includes("fork $dev:sb/chat on $alice:mb/chat 1.2.2\n  mergeable: yes\n  a merge would hide\n    messages.flagged   the fork's own column"),
                 `the build says where the fork stands:\n${r3.lines.join('\n')}`);
 
@@ -1603,7 +1603,7 @@ CREATE CATALOG $dev:chat_server AS (
             assertTrue(r.kind === 'update' && r.rules.length === 0 && r.imported?.fork === undefined && r.imported?.base?.length === 1,
                 `R has a base and no rules: ${JSON.stringify(r)}`);
             assertEquals(r4.line, '$alice:mb/chat 1.2.2', '1.3.0 is on mb/chat 1.2.2 again');
-            assertTrue(r4.draft.warnings.some((w) => w.includes('drops column messages.flagged')), `the draft says what the merge hides: ${r4.draft.warnings.join('; ')}`);
+            assertTrue(r4.draft.warnings.some((w) => w.message.includes('drops column messages.flagged')), `the draft says what the merge hides: ${r4.draft.warnings.map((w) => w.message).join('; ')}`);
             assertEquals(r4.draft.forks.length, 0, 'and no fork is left to report');
 
             // 1.4.0 follows upstream to 1.3.0, and needs no entry of its own
@@ -1687,8 +1687,8 @@ CREATE CATALOG $dev:chat_server AS (
             assertEquals(restored.draft.refusals.length, 0, `the restore builds: ${refusal(restored)}`);
             const written = project.files.get(workPath('1.1.0', 'build/update.sql'))!;
             assertTrue(written.includes("RESTORE COLUMN messages.kind BACKFILL 'text'") && written.includes(FLAGGED), `the release writes the restore:\n${written}`);
-            assertTrue(restored.draft.warnings.some((w) => w.includes("column messages.kind comes back with the values it held; rows written meanwhile read 'text'")),
-                `the draft says what comes back and what the rows written meanwhile read: ${restored.draft.warnings.join('; ')}`);
+            assertTrue(restored.draft.warnings.some((w) => w.message.includes("column messages.kind comes back with the values it held; rows written meanwhile read 'text'")),
+                `the draft says what comes back and what the rows written meanwhile read: ${restored.draft.warnings.map((w) => w.message).join('; ')}`);
             assertTrue(restored.lines.join('\n').includes('fork $dev:sb/chat on $alice:mb/chat 1.2.2\n  mergeable: yes'), `and the fork is mergeable now:\n${restored.lines.join('\n')}`);
             await releaseVersion(ctx, '1.1.0', unlock);
 
@@ -1910,7 +1910,7 @@ CREATE CATALOG $dev:chat_server AS (
             const back = merged.draft.schemas[0]!;
             assertTrue(back.kind === 'update' && back.schema === '$alice:mb/chat' && back.rules.length === 0 && back.imported?.fork === undefined && back.imported?.base?.length === 1,
                 `it writes an entry with the import as its base and no rules: ${JSON.stringify(back)}`);
-            assertTrue(merged.draft.warnings.some((w) => w.includes('drops column messages.flagged')), `and says what staff loses: ${merged.draft.warnings.join('; ')}`);
+            assertTrue(merged.draft.warnings.some((w) => w.message.includes('drops column messages.flagged')), `and says what staff loses: ${merged.draft.warnings.map((w) => w.message).join('; ')}`);
             const r4 = await releaseVersion(ctx, '1.3.0', unlock);
             const last = await Released.open([...project.files].filter(([path]) => path.startsWith('releases/')).map(([, file]) => parseReleaseFile(file)), 'chat_server', labels);
             try {

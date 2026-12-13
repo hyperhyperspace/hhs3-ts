@@ -19,9 +19,9 @@
 // is the target rendered whole.
 
 import type { AlterSchemaStatement, CreateCatalogStatement, CreateSchemaStatement, ImportSchemaStatement, SourceKeyLabels, TextSpan } from "@hhs3/rdb_lang";
-import type { TableDef } from "@hhs3/rdb";
+import { applyMigrationRules, type MigrationRule, type SchemaParamDecl, type TableDef } from "@hhs3/rdb";
 import {
-    parseScript, renderColumnDef, renderLiteral, renderMigrationRule, renderSchemaParamDecl, renderSchemaParamDecls, renderSourceCatalog, renderSourceFiles, renderSourceGroup, renderSourceParam, renderSourceParams,
+    parseScript, renderColumnDef, renderIdent, renderLiteral, renderMigrationRule, renderSchemaParamDecl, renderSchemaParamDecls, renderSourceCatalog, renderSourceFiles, renderSourceGroup, renderSourceParam, renderSourceParams,
     renderSourceSchema, renderTableDef, renderTableOptions, sourceName,
 } from "@hhs3/rdb_lang";
 
@@ -33,6 +33,7 @@ import {
 } from "./model.js";
 import { SOURCE_FILE } from "./project.js";
 import { diffTables } from "./schema_diff.js";
+import { columnResetBlocker, resetRules } from "./schema_reset.js";
 import { isBlankSql, readSource, type SourceExpect } from "./source.js";
 
 export class WriteSourceError extends Error {
@@ -190,7 +191,7 @@ function renderSchemaEntry(schema: SchemaModel, target: CatalogModel, versions?:
     if (schema.of !== undefined && !taken) {
         const upstream = target.schemas.get(schema.of);
         if (upstream === undefined) throw new WriteSourceError(`schema ${schema.name} is a fork of ${schema.of}, which the target does not have`);
-        const block = synthesizeFork(schema.of, schema.name, upstream.tables, schema.tables);
+        const block = synthesizeFork(schema.of, schema.name, upstream.tables, schema.tables, upstream.params);
         if (block.length === 0) throw new WriteSourceError(`schema ${schema.name} is a fork of ${schema.of} that no longer differs from it: its groups run ${schema.of}`);
         return block;
     }
@@ -450,7 +451,7 @@ async function reconcileForks(
         if (paramDifferences(name, imported.params, wanted.params).length > 0) {
             throw new WriteSourceError(`schema ${wanted.name} changes the parameters of ${name}, which an ALTER SCHEMA in ${SOURCE_FILE} cannot express`);
         }
-        const block = synthesizeFork(name, wanted.name, imported.tables, wanted.tables);
+        const block = synthesizeFork(name, wanted.name, imported.tables, wanted.tables, imported.params);
         if (block.length === 0) throw new WriteSourceError(`schema ${wanted.name} is a fork of ${name} that no longer differs from it: its groups run ${name}`);
         edits.push(...forkEdits(text, statement, alters, block));
     }
@@ -479,56 +480,73 @@ export function writeForkRules(text: string, statement: ImportSchemaStatement, a
     return applyEdits(text, forkEdits(text, statement, alters, block));
 }
 
+// A rule as rpack writes it in a source file: as rdb_lang renders it, except
+// that an empty set of restrictions prints as `()`, which rdb_lang spreads
+// over a blank line.
+export function renderRule(rule: MigrationRule): string {
+    if (rule.rule === 'set-restrictions' && rule.restrictions.length === 0) return `SET ALLOW RULES ${renderIdent(rule.table)} ()`;
+    return renderMigrationRule(rule);
+}
+
 // The ALTER SCHEMA ... FORK TO that takes the tables of the import `name` to
 // `target`, the tables of its fork `fork`, or nothing when they are the same.
-export function synthesizeFork(name: string, fork: string, upstream: Map<string, TableDef>, target: Map<string, TableDef>): string {
+// `params` are the schema's, which a fork does not change.
+export function synthesizeFork(name: string, fork: string, upstream: Map<string, TableDef>, target: Map<string, TableDef>, params?: Map<string, SchemaParamDecl>): string {
+    const lines = forkRules(name, upstream, target, params).map(({ rule, comment }) => `  ${renderRule(rule)},${comment !== undefined ? ` -- ${comment}` : ''}`);
+    if (lines.length === 0) return '';
+    lines[lines.length - 1] = lines[lines.length - 1]!.replace(/,\s*$/, '');
+    return `ALTER SCHEMA ${name} FORK TO ${fork} AS (\n${lines.join('\n')}\n);`;
+}
+
+const CANNOT_RESET = {
+    'reset-only-column': "it is its table's only column",
+    'reset-id-provider-column': "its table's identity provider names it",
+    'column-needs-default': 'its new definition is required and has no default',
+};
+
+// The rules of the fork that takes `upstream` to `target`. A column that
+// `target` redefines was reset in a parent release: it gets the reset's
+// rules, which clear first what names it. The table diff then writes the
+// rest, which puts back what was cleared. Every rule is checked with rdb's
+// rule check on the upstream tables: a merge of releases resolves each part
+// on its own, and can leave a state that no rules reach.
+export function forkRules(
+    name: string, upstream: Map<string, TableDef>, target: Map<string, TableDef>, params?: Map<string, SchemaParamDecl>,
+): { rule: MigrationRule; comment?: string }[] {
     for (const [table, def] of upstream) {
         const wanted = target.get(table);
         if (wanted !== undefined && !sameIdProvider(def, wanted)) {
             throw new WriteSourceError(`schema ${name} changes its IDENTITY PROVIDER, which ALTER SCHEMA cannot express`);
         }
     }
-    for (const [table, def] of target) {
-        const had = upstream.get(table);
-        if (had !== undefined && !sameIdProvider(had, def)) {
-            throw new WriteSourceError(`schema ${name} changes its IDENTITY PROVIDER, which ALTER SCHEMA cannot express`);
-        }
-    }
-    const working = new Map<string, TableDef>();
-    const desired = new Map<string, TableDef>();
-    const reset: string[] = [];
+    const columns: { table: string; column: string }[] = [];
     for (const [table, def] of upstream) {
-        const columns = { ...def.columns };
         const wanted = target.get(table);
-        if (wanted !== undefined) {
-            for (const [column, col] of Object.entries(def.columns)) {
-                const after = wanted.columns[column];
-                if (after !== undefined && !sameColumn(col, after)) {
-                    delete columns[column];
-                    reset.push(`  ${renderMigrationRule({ rule: 'drop-column', table, column })}, -- column ${table}.${column} was reset in a parent release`);
-                    reset.push(`  ${renderMigrationRule({ rule: 'add-column', table, column, def: after })},`);
-                }
+        if (wanted === undefined) continue;
+        for (const [column, col] of Object.entries(def.columns)) {
+            const after = wanted.columns[column];
+            if (after === undefined || sameColumn(col, after)) continue;
+            const blocker = columnResetBlocker(def, wanted, column);
+            if (blocker !== undefined) {
+                throw new WriteSourceError(`schema ${name}: column ${table}.${column} was reset, and ${CANNOT_RESET[blocker]}, which an ALTER SCHEMA of its columns cannot express`);
             }
+            columns.push({ table, column });
         }
-        working.set(table, { ...def, columns });
     }
-    for (const [table, def] of target) {
-        const columns = { ...def.columns };
-        const had = upstream.get(table);
-        if (had !== undefined) {
-            for (const column of Object.keys(def.columns)) {
-                const before = had.columns[column];
-                if (before !== undefined && !sameColumn(before, def.columns[column]!)) delete columns[column];
-            }
-        }
-        desired.set(table, { ...def, columns });
-    }
-    const diff = diffTables(name, working, desired);
+
+    const typeOf = (param: string) => params?.get(param)?.type;
+    const resets = resetRules(name, upstream, target, { columns, tables: [] });
+    const working = new Map(upstream);
+    const reset = applyMigrationRules(working, resets.map((r) => r.rule), typeOf);
+    if (!reset.ok) throw new WriteSourceError(`schema ${name}: ${reset.reason}`);
+    const diff = diffTables(name, working, target);
     if (diff.refusals.length > 0) throw new WriteSourceError(diff.refusals.map((r) => r.message).join('; '));
-    const lines = [...reset, ...diff.rules.map((rule) => `  ${renderMigrationRule(rule)},`)];
-    if (lines.length === 0) return '';
-    lines[lines.length - 1] = lines[lines.length - 1]!.replace(/,\s*$/, '');
-    return `ALTER SCHEMA ${name} FORK TO ${fork} AS (\n${lines.join('\n')}\n);`;
+    const check = applyMigrationRules(working, diff.rules, typeOf);
+    if (!check.ok) throw new WriteSourceError(`no rules take schema ${name} from its imported versions to these tables: ${check.reason}`);
+    return [
+        ...resets.map(({ rule }) => (rule.rule === 'drop-column' ? { rule, comment: `column ${rule.table}.${rule.column} was reset in a parent release` } : { rule })),
+        ...diff.rules.map((rule) => ({ rule })),
+    ];
 }
 
 // `text` edited to describe `target`. `keys` and `signer` read the text and

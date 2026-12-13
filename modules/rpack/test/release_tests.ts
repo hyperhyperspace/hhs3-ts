@@ -9,6 +9,7 @@ import { checkReleaseFile, RELEASE_FILE_FORMAT, RELEASE_FILE_MAX_DEPTH } from ".
 import { formatReleaseConfirm, formatReleasePreview, formatStatus, type ReleasePreview } from "../src/format_draft.js";
 import { folderVersion, formatVersionFile, MemoryProject, parseRpackConfig, parseVersionFile } from "../src/project.js";
 import { verifyRelease } from "../src/verify.js";
+import { subjectKey, type DiffRefusal } from "../src/subject.js";
 import { stripCatalogVersion } from "../src/write_source.js";
 import { EDITOR_SOURCE, PASSPHRASE, devKeys, expectThrows, type DevKeys } from "./fixtures.js";
 
@@ -53,45 +54,6 @@ async function rpackError(fn: () => Promise<unknown>, what: string): Promise<Rpa
         throw err;
     }
     throw new Error(`${what}: expected an RpackError`);
-}
-
-// The count line `status` should print for a draft that is not refused.
-function statusCounts(draft: ReleaseDraft): string {
-    let addedSchemas = 0, addedTables = 0, addedColumns = 0, droppedColumns = 0;
-    let foreignKeys = 0, restrictions = 0, concurrentDeletes = 0, droppedTables = 0;
-    for (const step of draft.schemas) {
-        if (step.kind === 'create') {
-            addedSchemas += 1;
-            addedTables += step.schema.tables.size;
-            continue;
-        }
-        for (const { rule } of step.rules) {
-            switch (rule.rule) {
-                case 'add-table': addedTables += 1; break;
-                case 'drop-table': droppedTables += 1; break;
-                case 'add-column': addedColumns += 1; break;
-                case 'drop-column': droppedColumns += 1; break;
-                case 'set-fks': foreignKeys += 1; break;
-                case 'set-restrictions': restrictions += 1; break;
-                case 'set-concurrent-deletes': concurrentDeletes += 1; break;
-            }
-        }
-    }
-    const phrase = (n: number, verb: string, one: string, many: string) => n === 0 ? undefined : `${verb} ${n} ${n === 1 ? one : many}`;
-    const phrases = [
-        phrase(addedSchemas, 'added', 'schema', 'schemas'),
-        phrase(addedTables, 'added', 'table', 'tables'),
-        phrase(addedColumns, 'added', 'column', 'columns'),
-        phrase(foreignKeys, 'changed', 'foreign key', 'foreign keys'),
-        phrase(restrictions, 'changed', 'restriction', 'restrictions'),
-        phrase(concurrentDeletes, 'changed', 'concurrent delete', 'concurrent deletes'),
-        phrase(droppedTables, 'dropped', 'table', 'tables'),
-        phrase(droppedColumns, 'dropped', 'column', 'columns'),
-        phrase(draft.add.length, 'added', 'group', 'groups'),
-        phrase(draft.changes.length, 'set', 'group', 'groups'),
-        phrase(draft.params.length, 'added', 'param', 'params'),
-    ].filter((p) => p !== undefined);
-    return phrases.length > 0 ? phrases.join(', ') : 'nothing to release';
 }
 
 // The release chain: 1.0.0, 1.1.0, 2.0.0 (a drop and a reset), 1.1.1 on
@@ -143,9 +105,7 @@ export async function releaseChain(dev: DevKeys, project: MemoryProject, check =
         assertEquals(status.lines[0], 'Catalog "editor"', 'status names the catalog');
         assertEquals(status.lines[2], 'Version: 2.0.0', 'status names the version');
         assertTrue(/^Base: 1\.1\.0 \([0-9a-f]{8}\)$/.test(status.lines[3]!), `status names the base:\n${status.lines[3]}`);
-        assertEquals(status.lines[5], statusCounts(plan200.draft), `the count matches the draft:\n${status.lines.join('\n')}`);
-        assertTrue(status.lines[5]!.includes('dropped 1 table') && status.lines[5]!.includes('added 1 column') && status.lines[5]!.includes('dropped 1 column'),
-            `2.0.0 drops blocks and resets title:\n${status.lines[5]}`);
+        assertEquals(status.lines[5], 'reset 1 column, dropped 1 table, set 1 group', `2.0.0 resets title and drops blocks, counted by item:\n${status.lines.join('\n')}`);
         assertEquals(status.lines.length, 6, 'a draft without warnings has no warning line');
         const saved = project.files.get(at('2.0.0', 'target-catalog.sql'))!;
         await project.write(at('2.0.0', 'target-catalog.sql'), 'NOT SQL\n');
@@ -271,9 +231,9 @@ export const releaseTests = [
             const more = baseline.replace('deleted boolean', 'deleted boolean,\n    more string NULL');
             await project.write(at('2.1.0', 'target-catalog.sql'), more);
             const narrow = await buildVersion(ctx, '2.1.0');
-            assertTrue(narrow.draft.warnings.some((w) => w.startsWith('1.1.1') && w.includes('not in its past'))
-                && narrow.draft.warnings.some((w) => w.startsWith('2.0.1') && w.includes('(`rpack set base 2.0.1` includes it)')),
-            `lower releases left out are warned about: ${narrow.draft.warnings.join('; ')}`);
+            assertTrue(narrow.draft.warnings.some((w) => w.message.startsWith('1.1.1') && w.message.includes('not in its past'))
+                && narrow.draft.warnings.some((w) => w.message.startsWith('2.0.1') && w.message.includes('(`rpack set base 2.0.1` includes it)')),
+            `lower releases left out are warned about: ${narrow.draft.warnings.map((w) => w.message).join('; ')}`);
             assertTrue(narrow.lines[0] === 'Generated build/update.sql' && narrow.lines.includes('warnings'), `build lists the warnings:\n${narrow.lines.join('\n')}`);
 
             const stopped = await expectThrows(() => setBase(ctx, '2.1.0', ['2.0.1']), 'differs from 2.0.0', 'work stops a change of base');
@@ -385,7 +345,7 @@ export const releaseTests = [
             const aborted = await rpackError(() => releaseVersion(ctx, '1.1.0', unlock, {
                 confirm: async ({ draft }) => {
                     assertTrue(draft.warnings.length > 0, 'a new param is a warning');
-                    assertEquals(formatReleaseConfirm(draft).join('\n'), [summaryOf(draft), signed, '', 'Warning:', ...draft.warnings].join('\n'),
+                    assertEquals(formatReleaseConfirm(draft).join('\n'), [summaryOf(draft), signed, '', 'Warning:', ...draft.warnings.map((w) => w.message)].join('\n'),
                         'warnings follow a blank line and one heading');
                     return false;
                 },
@@ -425,7 +385,7 @@ export const releaseTests = [
 
             await project.write(at('1.1.0', 'target-catalog.sql'), EDITOR_SOURCE);
             const second = await releaseVersion(ctx, '1.1.0', unlock);
-            assertTrue(second.draft.warnings.some((w) => w.startsWith('FILES media becomes read-only in 1.1.0')), `the release warns: ${second.draft.warnings.join('; ')}`);
+            assertTrue(second.draft.warnings.some((w) => w.message.startsWith('FILES media becomes read-only in 1.1.0')), `the release warns: ${second.draft.warnings.map((w) => w.message).join('; ')}`);
 
             await newVersion(ctx, '1.0.1', { base: ['1.0.0'] });
             assertEquals(project.files.get(at('1.0.1', 'target-catalog.sql')), media, "a parent where the FILES is writable writes it");
@@ -551,8 +511,8 @@ export const releaseTests = [
             await expectThrows(() => releaseVersion(ctx, '1.1.0', unlock, { force: true, confirm: async (p) => { preview = p; return false; } }), 'aborted', 'no aborts');
             assertEquals(snapshot(project), snap, 'a no writes nothing');
             assertEquals(preview!.rebuilt.map((r) => r.draft.version).join(','), '1.2.0,1.3.0', 'the preview has both dependents, by version');
-            assertTrue(preview!.rebuilt[0]!.draft.warnings.some((w) => w.includes('drops column pages.extra')),
-                `1.2.0 drops the new column: ${preview!.rebuilt[0]!.draft.warnings.join('; ')}`);
+            assertTrue(preview!.rebuilt[0]!.draft.warnings.some((w) => w.message.includes('drops column pages.extra')),
+                `1.2.0 drops the new column: ${preview!.rebuilt[0]!.draft.warnings.map((w) => w.message).join('; ')}`);
             assertEquals(preview!.rebuilt.map((r) => r.edited).join(','), 'false,true', "1.3.0's working edits are marked");
             assertEquals(preview!.repointed.join(','), '1.4.0', 'the unreleased folder on 1.3.0');
             const text = formatReleasePreview(preview!).join('\n');
@@ -783,6 +743,157 @@ export const releaseTests = [
             assertEquals([...project.files.keys()].join(', '), '', 'nothing is written');
             await initProject(project, 'mb/chat', 'dev');
             assertEquals(parseRpackConfig(project.files.get('rpack.json')!).name, 'mb/chat', 'a path is taken');
+        },
+    },
+    {
+        name: "[RPACK63] the drafts on the two functions: every refusal of a schema at once, the count by item, the breaking warning by item, and a schema repository's refusals placed and hinted as a catalog's",
+        invoke: async () => {
+            const dev = await devKeys();
+            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const blocksEnd = "    content string\n  ) ALLOW all IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author)\n);";
+            const withDocTables = (source: string, tables: string) => source.replace(blocksEnd, blocksEnd.replace(/\n\);$/, `,\n\n${tables}\n);`));
+            const withLimit = (source: string, params: string) => source.replace('CREATE SCHEMA $dev:hhs/doc AS (', `CREATE SCHEMA $dev:hhs/doc PARAMS (${params}) AS (`);
+            assertTrue(withDocTables(EDITOR_SOURCE, 'TABLE x (y string)') !== EDITOR_SOURCE && withLimit(EDITOR_SOURCE, ':limit integer DEFAULT 10') !== EDITOR_SOURCE, 'the edits apply');
+
+            // a catalog repository at 1.0.0, with a param in its doc schema
+            const V100 = withLimit(EDITOR_SOURCE, ':limit integer DEFAULT 10');
+            const project = new MemoryProject();
+            const ctx: RpackContext = { project, vault: dev.vault };
+            await initProject(project, 'editor', 'dev');
+            await newVersion(ctx, '1.0.0');
+            await project.write(at('1.0.0', 'target-catalog.sql'), V100);
+            await releaseVersion(ctx, '1.0.0', unlock);
+            await newVersion(ctx, '1.1.0');
+            const statusWith = async (source: string, manual = '') => {
+                await project.write(at('1.1.0', 'target-catalog.sql'), source);
+                await project.write(at('1.1.0', 'upgrade-manual.sql'), manual);
+                return statusOf(ctx, '1.1.0');
+            };
+
+            // a refused param and a refused column of one schema: status shows both
+            const both = (await statusWith(V100.replace('DEFAULT 10', 'DEFAULT 20').replace('    title string,\n', '    title integer,\n'))).lines.join('\n');
+            assertTrue(both.includes("param :limit changes definition, and a schema param can't change") && both.includes('pages.title: its definition changes'),
+                `every refusal of the schema at once:\n${both}`);
+            assertTrue(both.includes('\n    to reset the column, add to upgrade-manual.sql:  ALTER SCHEMA $dev:hhs/doc AS (DROP COLUMN pages.title);'), `with the column's hint:\n${both}`);
+
+            // the count line counts items
+            const cycle = await statusWith(withDocTables(V100, '  TABLE p (qId string NULL REFERENCES q),\n  TABLE q (pId string NULL REFERENCES p)'));
+            assertEquals(cycle.lines[5], 'added 2 tables, set 1 group', `two new tables that reference each other are two added tables:\n${cycle.lines.join('\n')}`);
+            const param = await statusWith(withLimit(EDITOR_SOURCE, ':limit integer DEFAULT 10, :more integer DEFAULT 1'));
+            assertEquals(param.lines[5], 'set 1 group', `a new schema param is not counted, as before:\n${param.lines.join('\n')}`);
+
+            // a hand-written reset of a column with a foreign key, in a minor release: the reset is named once
+            const reset = await statusWith(V100.replace('    pageId string READONLY REFERENCES pages,', '    pageId string NULL READONLY REFERENCES pages,'),
+                'ALTER SCHEMA $dev:hhs/doc AS (\n  SET FKS blocks (),\n  DROP COLUMN blocks.pageId\n);\n');
+            const warnings = reset.draft.warnings.map((w) => w.message).join('\n');
+            assertEquals(reset.draft.refusals.length, 0, `the reset builds: ${JSON.stringify(reset.draft.refusals)}`);
+            assertEquals(warnings.split('resets column blocks.pageId').length - 1, 1, `the warning names the reset once:\n${warnings}`);
+            assertTrue(warnings.includes('is not a major bump from 1.0.0'), `in a minor release:\n${warnings}`);
+
+            // a schema repository: the same refusals, a setting's refusal at its table, and a hint that names the schema by its key and path
+            const THING = 'CREATE SCHEMA $me:thing PARAMS (:limit integer DEFAULT 10) AS (\n  TABLE t (\n    a string,\n    b integer NULL\n  ),\n'
+                + '  TABLE ids (\n    keyId string PUB READONLY,\n    publicKey string PUB READONLY\n  )\n);\n';
+            const repo = new MemoryProject();
+            const rctx: RpackContext = { project: repo, vault: dev.vault };
+            await initProject(repo, 'thing', 'dev', { kind: 'schema' });
+            await newVersion(rctx, '1.0.0');
+            await repo.write(at('1.0.0', 'target-schema.sql'), THING);
+            await releaseVersion(rctx, '1.0.0', unlock);
+            await newVersion(rctx, '1.1.0');
+            await repo.write(at('1.1.0', 'target-schema.sql'), THING.replace('DEFAULT 10', 'DEFAULT 20').replace('    a string,', '    a integer,')
+                .replace('    publicKey string PUB READONLY\n  )', '    publicKey string PUB READONLY\n  ) IDENTITY PROVIDER'));
+            const schemaStatus = (await statusOf(rctx, '1.1.0')).lines.join('\n');
+            assertTrue(schemaStatus.includes("param :limit changes definition") && schemaStatus.includes('thing t.a: its definition changes')
+                && schemaStatus.includes('thing ids: its identity provider changes'), `every refusal of the schema at once:\n${schemaStatus}`);
+            assertTrue(/target-schema\.sql:6:\d+: thing ids: its identity provider changes/.test(schemaStatus), `the setting's refusal is placed at its table:\n${schemaStatus}`);
+            assertTrue(schemaStatus.includes('ALTER SCHEMA $dev:thing AS (DROP COLUMN t.a);') && schemaStatus.includes('ALTER SCHEMA $dev:thing AS (DROP TABLE ids);'),
+                `the hints name the schema by its key and its path:\n${schemaStatus}`);
+            // and the hint, pasted into upgrade-manual.sql, builds
+            await repo.write(at('1.1.0', 'target-schema.sql'), THING.replace('    a string,', '    a integer NULL,'));
+            await repo.write(at('1.1.0', 'upgrade-manual.sql'), 'ALTER SCHEMA $dev:thing AS (DROP COLUMN t.a);\n');
+            const built = await buildVersion(rctx, '1.1.0');
+            assertEquals(built.draft.refusals.map((r) => r.message).join('; '), '', 'the pasted hint builds');
+        },
+    },
+    {
+        name: "[RPACK68] the command line's reset hint has every rule the reset needs: what names the column first, its table's reset when it can't be reset alone, and a note when its new definition needs a default; pasted, it builds",
+        invoke: async () => {
+            const dev = await devKeys();
+            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const blocksEnd = "    content string\n  ) ALLOW all IF EXISTS (user.caps WHERE user.caps.label = 'writer' AND user.caps.grantee = $author)\n);";
+            const V100 = EDITOR_SOURCE.replace(blocksEnd, blocksEnd.replace(/\n\);$/, ',\n\n  TABLE solo (v string)\n);'));
+            assertTrue(V100 !== EDITOR_SOURCE, 'the edit applies');
+            const project = new MemoryProject();
+            const ctx: RpackContext = { project, vault: dev.vault };
+            await initProject(project, 'editor', 'dev');
+            await newVersion(ctx, '1.0.0');
+            await project.write(at('1.0.0', 'target-catalog.sql'), V100);
+            await releaseVersion(ctx, '1.0.0', unlock);
+            await newVersion(ctx, '1.1.0');
+            const hintOf = async (source: string, about: string) => {
+                await project.write(at('1.1.0', 'target-catalog.sql'), source);
+                const status = await statusOf(ctx, '1.1.0');
+                const refusal = status.draft.refusals.find((r) => r.message.includes(about));
+                assertTrue(refusal?.hint !== undefined, `${about} is refused with a hint:\n${status.lines.join('\n')}`);
+                return { hint: refusal!.hint!, text: status.lines.join('\n') };
+            };
+
+            // a column with a foreign key: the hint clears the key before the drop
+            const pageId = V100.replace('    pageId string READONLY REFERENCES pages,', '    pageId string NULL READONLY REFERENCES pages,');
+            const fk = await hintOf(pageId, 'blocks.pageId');
+            assertEquals(fk.hint, 'to reset the column, add to upgrade-manual.sql:\n  ALTER SCHEMA $dev:hhs/doc AS (\n    SET FKS blocks (),\n    DROP COLUMN blocks.pageId\n  );',
+                'the hint has both rules, one to a line');
+            assertTrue(fk.text.includes('\n    to reset the column, add to upgrade-manual.sql:\n      ALTER SCHEMA $dev:hhs/doc AS (\n        SET FKS blocks (),\n        DROP COLUMN blocks.pageId\n      );'),
+                `status prints every line of it, indented under the refusal:\n${fk.text}`);
+
+            // pasted into upgrade-manual.sql, it builds; in a minor release, the warning names the reset once
+            await project.write(at('1.1.0', 'upgrade-manual.sql'), `${fk.hint.split('\n').slice(1).join('\n')}\n`);
+            const built = await buildVersion(ctx, '1.1.0');
+            assertEquals(built.draft.refusals.map((r) => r.message).join('; '), '', 'the pasted hint builds');
+            const warnings = built.draft.warnings.map((w) => w.message).join('\n');
+            assertEquals(warnings.split('resets column blocks.pageId').length - 1, 1, `the warning names the reset once:\n${warnings}`);
+            assertTrue(warnings.includes('is not a major bump from 1.0.0'), `as one a minor release makes:\n${warnings}`);
+            await project.write(at('1.1.0', 'upgrade-manual.sql'), '');
+
+            // a table's only column: the hint resets the table
+            const solo = await hintOf(V100.replace('  TABLE solo (v string)', '  TABLE solo (v integer NULL)'), 'solo.v');
+            assertEquals(solo.hint, "the column can't be reset on its own, since it is the table's only column; to reset the table, add to upgrade-manual.sql:  ALTER SCHEMA $dev:hhs/doc AS (DROP TABLE solo);",
+                'a column that cannot be reset alone gets its table\'s reset');
+
+            // a new definition every row must have, with no default: the column's own reset, and a note
+            const title = await hintOf(V100.replace('    title string,\n', '    title integer,\n'), 'pages.title');
+            assertEquals(title.hint, 'to reset the column, add to upgrade-manual.sql:  ALTER SCHEMA $dev:hhs/doc AS (DROP COLUMN pages.title);\n'
+                + 'and give it a DEFAULT, or make it NULL, in target-catalog.sql: the rows already there need a value', 'the column is still reset on its own, with a note');
+        },
+    },
+    {
+        name: "[RPACK70] a schema repository's new param whose default rdb refuses is refused by the diff, at its declaration and in rdb's words",
+        invoke: async () => {
+            const dev = await devKeys();
+            const unlock = (label: string) => dev.vault.unlock(label, PASSPHRASE);
+            const THING = 'CREATE SCHEMA $me:thing AS (\n  TABLE t (a string)\n);\n';
+            const withParam = (decl: string) => THING.replace('$me:thing AS (', `$me:thing PARAMS (\n  ${decl}\n) AS (`);
+            const repo = new MemoryProject();
+            const ctx: RpackContext = { project: repo, vault: dev.vault };
+            await initProject(repo, 'thing', 'dev', { kind: 'schema' });
+            await newVersion(ctx, '1.0.0');
+            await repo.write(at('1.0.0', 'target-schema.sql'), THING);
+            await releaseVersion(ctx, '1.0.0', unlock);
+            await newVersion(ctx, '1.1.0');
+            // the repository's reader compiles a param without rdb's check of its default, so this one reaches the diff
+            await repo.write(at('1.1.0', 'target-schema.sql'), withParam(":limit integer DEFAULT 'abc'"));
+            const status = await statusOf(ctx, '1.1.0');
+            const text = status.lines.join('\n');
+            assertTrue(/target-schema\.sql:2:\d+: ALTER SCHEMA thing: default value for parameter ':limit' does not match type 'integer'/.test(text),
+                `the refusal is the diff's, at the param's declaration:\n${text}`);
+            assertFalse(text.includes('schema-update params are invalid'), `not the preview's, at the schema:\n${text}`);
+            const refusals = (status.draft as unknown as { refusals: DiffRefusal[] }).refusals;
+            assertEquals(refusals.map((r) => `${r.code} ${subjectKey(r.subject)}`).join('; '), `schema-param-refused ${subjectKey({ kind: 'schema-param', schema: 'thing', param: 'limit' })}`,
+                'its code and its subject');
+            // with a default of its type, the param is taken
+            await repo.write(at('1.1.0', 'target-schema.sql'), withParam(':limit integer DEFAULT 10'));
+            const fixed = await statusOf(ctx, '1.1.0');
+            assertEquals((fixed.draft as unknown as { refusals: DiffRefusal[] }).refusals.map((r) => r.message).join('; '), '', `the fixed param is taken:\n${fixed.lines.join('\n')}`);
         },
     },
 ];

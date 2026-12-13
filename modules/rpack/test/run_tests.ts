@@ -18,6 +18,7 @@ import { diffTests } from "./diff_tests.js";
 import { publishersTests } from "./publishers_tests.js";
 import { forkPackageTests } from "./fork_package_tests.js";
 import { releaseTests } from "./release_tests.js";
+import { resetTests } from "./reset_tests.js";
 import { sourceTests } from "./source_tests.js";
 import { writeSourceTests } from "./write_source_tests.js";
 
@@ -258,7 +259,7 @@ const tests = [
     },
 ];
 
-tests.push(...diffTests, ...sourceTests, ...writeSourceTests, ...releaseTests, ...composabilityTests, ...publishersTests, ...forkPackageTests);
+tests.push(...diffTests, ...resetTests, ...sourceTests, ...writeSourceTests, ...releaseTests, ...composabilityTests, ...publishersTests, ...forkPackageTests);
 
 async function main() {
     const filters = process.argv.slice(2);
